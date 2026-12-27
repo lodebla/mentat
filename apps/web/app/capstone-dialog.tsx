@@ -1,8 +1,9 @@
 'use client';
 
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { assignment, competencies, draftKey, workNotes, type Assignment } from './capstone';
+import { CapstoneAccount } from './capstone-storage';
 import { CapstoneEditor } from './capstone-editor';
 import { advanceWork, restoreWork, startWork, type Work, type WorkEvent } from './capstone-work';
 import type { DashboardSnapshot } from './dashboard-events';
@@ -74,9 +75,10 @@ function Criteria({ task }: { task: Assignment }) {
 type Session = { work: Work; saving: 'temporary' | 'saved' | 'failed' };
 
 function Task({ task, anchor, pending, close, back }: {
-  task: Assignment; anchor: VerifyAnchor; pending: boolean; close: () => void; back: () => void;
+  task: Assignment; anchor: VerifyAnchor; pending: 'turn' | 'contestation' | null; close: () => void; back: () => void;
 }) {
-  const key = draftKey(anchor, task.goal.id);
+  const accountId = useContext(CapstoneAccount);
+  const key = `${draftKey(anchor, task.goal.id)}:${accountId}`;
   const [keep, setKeep] = useState(false);
   const [session, setSession] = useState<Session>();
   const draft = useMemo(() => pending || session ? null : readDraft(key, task.ready), [key, pending, session, task.ready]);
@@ -117,7 +119,8 @@ function Task({ task, anchor, pending, close, back }: {
   </Panel>;
   if (pending) return <Panel close={leave} step="pending">
     <h3 data-first tabIndex={-1}>{task.goal.description}</h3>
-    <p role="status">Controllo i requisiti dopo una contestazione. Se l’attesa continua, ricarica la pagina.</p>
+    <p role="status">{pending === 'turn' ? 'Il Tutor sta rispondendo. Il compito riprenderà alla fine del turno.'
+      : 'Controllo i requisiti dopo una contestazione. Se l’attesa continua, ricarica la pagina.'}</p>
     {session && session.saving !== 'saved' && <p>Se ricarichi, perdi le modifiche non salvate.</p>}
   </Panel>;
   if (!task.ready) return <Panel close={close} step="blocked">
@@ -185,7 +188,8 @@ export function CapstoneDialog({ snapshot, anchor, topic, close }: {
   const { roadmap, focus } = snapshot;
   const task = useMemo(() => selected && assignment(roadmap, focus.availability, selected), [roadmap, focus.availability, selected]);
   if (task) {
-    const pending = focus.pendingContestations?.some((id) => task.nodes.some((node) => node.targets.some((target) => target.id === id))) ?? false;
+    const contested = focus.pendingContestations?.some((id) => task.nodes.some((node) => node.targets.some((target) => target.id === id)));
+    const pending = contested ? 'contestation' : snapshot.conversation?.status === 'responding' ? 'turn' : null;
     return <Task key={task.ready ? 'ready' : 'blocked'} task={task} anchor={anchor} pending={pending}
       back={() => setSelected(undefined)} close={close} />;
   }

@@ -101,6 +101,11 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
       if ('refusal' in anchored) return anchored.refusal;
       return administerExerciseInTransaction(scope, { ...input, sessionId: input.study.sessionId });
     }
+    // The run can still be preparing a question or waiting between trials.
+    if (input.testOut) {
+      const run = await scope.client.query<{ id: string }>("SELECT id FROM assessment_runs WHERE project_id = $1 AND status = 'running'", [input.projectId]);
+      if (run.rows[0]) return { kind: 'conflict', conflictType: 'assessment_running', factId: run.rows[0].id, message: 'Concludi prima la verifica in corso.' };
+    }
     // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
     const openTrial = input.testOut
       ? await scope.client.query<{ id: string }>(`SELECT id FROM exercise_administrations a WHERE a.project_id = $1 AND a.session_id IS NULL AND a.evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${abandonedTrial('a')} ORDER BY a.shown_at DESC, a.id DESC LIMIT 1`, [input.projectId])
@@ -127,8 +132,21 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
      LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
      WHERE e.project_id = $1
        AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted
-       AND ((e.teach_back IS NULL AND COALESCE(e.node_id, s.node_id) = $2)
-         OR (e.teach_back->>'role' = 'socratic' AND e.teach_back->>'conceptId' = $2))
+       AND CASE
+         WHEN e.worked_example IS NOT NULL THEN (
+           -- /example can itself be the source of another /example. Follow the point, not the chat section.
+           WITH RECURSIVE source AS (
+             SELECT id, rephrase_of, question_node_id, teach_back, node_id FROM tutor_entries WHERE id = e.rephrase_of
+             UNION ALL
+             SELECT p.id, p.rephrase_of, p.question_node_id, p.teach_back, p.node_id
+               FROM tutor_entries p JOIN source ON p.id = source.rephrase_of
+           )
+           SELECT CASE WHEN teach_back->>'role' = 'socratic' THEN teach_back->>'conceptId'
+                       ELSE COALESCE(question_node_id, node_id, s.node_id) END FROM source WHERE rephrase_of IS NULL
+         )
+         WHEN e.teach_back IS NULL THEN COALESCE(e.node_id, s.node_id)
+         WHEN e.teach_back->>'role' = 'socratic' THEN e.teach_back->>'conceptId'
+       END = $2
      ORDER BY e.seq`, [projectId, target.conceptId],
   );
   const help: SelectionHelp[] = [];
@@ -165,7 +183,8 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     }
     const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
-    const studyChat = input.testOut && !input.assessmentRunId && !input.preparationCompleted && session.rows[0]?.kind === 'study' ? session.rows[0].id : sessionId;
+    const singleTestOut = input.testOut && !input.assessmentRunId && !input.preparationCompleted;
+    const studyChat = singleTestOut && session.rows[0]?.kind === 'study' ? session.rows[0].id : sessionId;
     let booked: string[] = [];
     // A review session serves only its plan: any other administration waits for a study session.
     if (studyChat && !input.review) {
@@ -182,12 +201,14 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
         if (!input.preparationCompleted) {
           const practice = await practiceConflict(client, studyChat, !!input.study);
           if (practice) return { conflict: practice };
-          const trials = await chatTrialsBooked(client, input.projectId, studyChat);
-          const elsewhere = trials.find((trial) => trial.targetId !== target.id);
-          if (elsewhere) return { conflict: bookingConflict(elsewhere.workId) };
-          booked = trials.map((trial) => trial.workId);
         }
       }
+    }
+    if (singleTestOut || (studyChat && !input.review && !input.assessmentRunId && !input.preparationCompleted)) {
+      const trials = await chatTrialsBooked(client, input.projectId, studyChat);
+      const elsewhere = trials.find((trial) => trial.targetId !== target.id);
+      if (elsewhere) return { conflict: bookingConflict(elsewhere.workId) };
+      booked = trials.map((trial) => trial.workId);
     }
     const evidence = await readProjectEvidence(client, input.projectId);
     const validityEvents = await readEvidenceValidityEvents(client, input.projectId);
@@ -195,10 +216,11 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const level = input.testOut ? target.requiredLevel
       : input.level ?? studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence, validityEvents, now: input.now,
         pretestVerified: (await readPretestVerifiedTargets(client, input.projectId, input.now)).has(target.id) });
-    // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
+    // Practice material, like a retired item, can explain past evidence but must never be selected.
     const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean; probe: boolean }>(
-      `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired, p.purpose = 'pretest_probe' AS probe
-       FROM assessment_pool p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
+      `SELECT p.final_item, x.work_id IS NULL OR EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired, p.purpose = 'pretest_probe' AS probe
+       FROM exercise_preparations p LEFT JOIN assessment_pool x ON x.work_id = p.work_id
+       WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const lastExercise = await readLastExercise(client, input.projectId);
     // TAUGHT, one gate for every origin of a study exercise (side panel, the Tutor's action): its target is covered (explained by the

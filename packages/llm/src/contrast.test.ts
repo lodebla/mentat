@@ -33,6 +33,8 @@ it('separa confronto, esempio svolto e valutazione', () => {
 });
 
 it.each([
+  { situation: situation + ' Il caso B è il controesempio.' }, { claim: 'Il caso A non è il controesempio.' },
+  { caseA: caseA + ' Il caso A è il controesempio.', counterexample: 'A' }, { caseB: caseB + ' Il caso B è il controesempio.' },
   { caseA: '1.000 ms', caseB: '1000 ms' }, { caseA: '1 000 ms', caseB: '1000 ms' },
   { rule: '\u3164' }, { claim: '\u3164.' }, { caseA: '\u3164', caseB: 'Caso visibile' }, { situation: '\u200b\u3164' },
   { caseA: caseB }, { caseB: ` ${caseA.toUpperCase()}!` }, { caseA: '01', caseB: '1,0' }, { caseA: '−0', caseB: '0' },
@@ -45,6 +47,7 @@ it.each([
 });
 
 it.each([
+  ['Nel caso A la replica è aggiornata.', 'Nel caso B la scrittura è in coda.'],
   ['1.000 ms', '1 ms'], ['2.500 ms', '2,5 ms'], ['x ∈ A', 'x ∉ A'], ['A → B', 'A ← B'], ['5 €', '5 $'], ['p', '¬p'],
   ['x < 3', 'x > 3'], ['−1', '1'], ['x = 0', 'x ≠ 0'], ['2', '2,5'], ['x²', 'x2'], ['x - 3', 'x + 3'],
   ['La replica ha applicato 1 modifica', 'La replica ha ricevuto 1 modifica'], ['entro 2 ore', 'dopo 2 ore'], ['1 di 2', '2 di 1'],

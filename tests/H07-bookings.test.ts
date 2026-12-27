@@ -126,3 +126,30 @@ it.each(['test-out', 'pretest'] as const)('il %s non nasconde la domanda della c
     await expect(practice('a1', at)).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
   } finally { await db.end(); await close(); }
 }, 150_000);
+
+it.each([true, false])('una verifica di nodo in preparazione ferma la verifica singola (chat attiva: %s)', async (active) => {
+  const { project, client, environment, close } = await studyEnvironment();
+  try {
+    const { projectId, sessionId } = await project('Verifiche concorrenti');
+    if (!active) await client.endSession(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await environment.stopWorkersGracefully();
+    const run = await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'b' });
+    expect(run.status).toBe('accepted');
+    expect(run.refs.workId).toBeTruthy();
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'a1', testOut: true }))
+      .rejects.toMatchObject({ status: 409, details: { conflictType: 'assessment_running', factId: run.refs.runId } });
+  } finally { await close(); }
+}, 120_000);
+
+it('senza chat attiva la verifica singola prenotata impedisce altre verifiche', async () => {
+  const { project, client, environment, close } = await studyEnvironment();
+  try {
+    const { projectId, sessionId } = await project('Verifiche senza chat');
+    await client.endSession(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await environment.stopWorkersGracefully();
+    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'a1', testOut: true });
+    expect(first.status).toBe('accepted');
+    await expect.soft(client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'b' })).rejects.toMatchObject(busy);
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'a2', testOut: true })).rejects.toMatchObject(busy);
+  } finally { await close(); }
+}, 120_000);

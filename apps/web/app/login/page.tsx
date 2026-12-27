@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import type { PublicAuthConfiguration } from '@mentat/contract';
+import { pruneCapstoneDrafts } from '../capstone-storage';
 import { Disclosure, Field } from '../ui';
 import { Feedback, failed, ok, type Notice } from '../settings-kit';
 import { originMismatch } from '../origin-mismatch';
@@ -41,7 +42,8 @@ export default function LoginPage() {
     setBusy('login');
     setNotice(ok('Accesso in corso…'));
     try {
-      await client.login({ identifier, password });
+      const session = await client.login({ identifier, password });
+      await pruneCapstoneDrafts(session.accountId);
       window.location.assign('/');
     } catch (error) {
       // F23: a pending deletion blocks the login; the learner who asked can cancel it here with the same credentials.

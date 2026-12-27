@@ -370,16 +370,18 @@ export async function exerciseInFlight(client: Queryable, projectId: string, ses
   const result = await client.query<{ open: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
        AND evaluation_status IN ('awaiting_answer','pending') AND NOT ${exerciseLeftBehind('exercise_administrations')})
-     OR EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
-       AND administration_request->>'sessionId'=$2::text AND administration_request->>'tutorTurnId' IS NOT NULL) AS open`, [projectId, sessionId]);
+     OR EXISTS (SELECT 1 FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id
+       WHERE ep.project_id=$1 AND ep.administration_request->>'sessionId'=$2::text
+         AND ep.administration_request->>'tutorTurnId' IS NOT NULL AND ${trialBookingDue('ep', 'w')}) AS open`, [projectId, sessionId]);
   return result.rows[0]!.open;
 }
 
 export async function blocksStudyHelp(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
   const assessment = await client.query(
     `SELECT 1 FROM assessment_runs WHERE project_id=$1 AND status='running'
-     UNION ALL SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
-       AND (administration_request->>'sessionId'=$2 OR (administration_request->>'testOut'='true' AND administration_request->>'assessmentRunId' IS NULL))
+     UNION ALL SELECT 1 FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id
+       WHERE ep.project_id=$1 AND (ep.administration_request->>'sessionId'=$2 OR ep.administration_request->>'sessionId' IS NULL)
+         AND ${trialBookingDue('ep', 'w')}
      UNION ALL SELECT 1 FROM exercise_administrations WHERE project_id=$1
        AND (session_id IS NOT NULL OR NOT ${concludedRunTrial('exercise_administrations')})
        AND evaluation_status IN ('awaiting_answer','pending') AND NOT ${exerciseLeftBehind('exercise_administrations')}
@@ -600,7 +602,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
          WHERE a.id=$1 AND a.session_id=$2 AND (
            (${OPEN_QUESTION}) OR
            (a.author='tutor' AND a.action='ask' AND NOT a.interrupted AND a.options ? $3
-             AND NOT EXISTS (SELECT 1 FROM tutor_study_entries e WHERE e.session_id=a.session_id AND e.seq>a.seq)))`,
+             AND NOT EXISTS (SELECT 1 FROM tutor_study_entries e WHERE e.session_id=a.session_id AND e.seq>a.seq AND NOT e.interrupted)))`,
         [replyToEntryId, sessionId, text],
       );
       if (!question.rowCount) return { kind: 'conflict', conflictType: 'question_not_open', factId: replyToEntryId, message: 'The question is no longer open.' };
@@ -677,13 +679,11 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     let teachBackEntryId: string | null = teachBack ? randomUUID() : null;
     let exampleEntryId: string | null = isolated ? randomUUID() : null;
     let defense: { focus: CriticFocus; choiceId: string } | undefined;
-    let socratic = teachBack?.strategy === 'socratic';
     if (retry) {
-      const latest = await scope.client.query<{ id: string; status: string; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null; socratic: boolean;
+      const latest = await scope.client.query<{ id: string; status: string; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null;
         activity_technique: StudyActivity['technique'] | null; teach_back_entry_id: string | null; example_entry_id: string | null; stopped_by_learner: boolean; activation_version: number; node_id: string | null }>(
         `SELECT t.id, t.status, t.confirmed_reads, t.exercise_id, t.trigger_key, t.activity_technique, t.teach_back_entry_id, t.stopped_by_learner, t.activation_version, t.node_id,
-           t.example_entry_id,
-           EXISTS (SELECT 1 FROM tutor_entries origin WHERE origin.id=t.teach_back_entry_id AND origin.teach_back->>'strategy'='socratic') AS socratic
+           t.example_entry_id
          FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
          WHERE t.session_id=$1 GROUP BY t.id ORDER BY
            (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
@@ -700,7 +700,6 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         technique = previous.activity_technique ?? undefined;
         teachBackEntryId = previous.teach_back_entry_id;
         exampleEntryId = previous.example_entry_id;
-        socratic = previous.socratic;
       }
       confirmedReads = latest.rows[0].confirmed_reads;
       if (latest.rows[0].exercise_id) retriedReturn = { exerciseId: latest.rows[0].exercise_id, kind: exerciseReturnKind(latest.rows[0].trigger_key) };
@@ -753,10 +752,10 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
            AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = $1 AND c.turn_id = t.id)) LIMIT 1`, [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
-    if ((socratic || exampleEntryId) && await blocksStudyHelp(scope.client, projectId, sessionId)) {
+    if ((teachBackEntryId || exampleEntryId) && await blocksStudyHelp(scope.client, projectId, sessionId)) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'Concludi la prova prima di chiedere la spiegazione.' };
     }
-    if (!socratic && (technique || teachBackEntryId) && await exerciseInFlight(scope.client, projectId, sessionId)) {
+    if (technique && await exerciseInFlight(scope.client, projectId, sessionId)) {
       return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'Concludi la prova prima di avviare un’attività.' };
     }
     const turnId = randomUUID();
@@ -883,7 +882,7 @@ export function trialBookingDue(ep: string, w: string): string {
 }
 
 /** The trials due beside this study chat (`trialBookingDue`): those booked for it and a test-out of no run, first booked first. */
-export async function chatTrialsBooked(client: Queryable, projectId: string, sessionId: string): Promise<{ workId: string; targetId: string }[]> {
+export async function chatTrialsBooked(client: Queryable, projectId: string, sessionId: string | null): Promise<{ workId: string; targetId: string }[]> {
   const booked = await client.query<{ work_id: string; target_id: string }>(
     `SELECT ep.work_id, ep.target_id FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id
      WHERE ep.project_id = $1 AND (ep.administration_request->>'sessionId' = $2::text OR ep.administration_request->>'sessionId' IS NULL)
@@ -892,7 +891,7 @@ export async function chatTrialsBooked(client: Queryable, projectId: string, ses
 }
 
 /** The first trial due beside this study chat, if any: no other trial or practice starts there meanwhile. */
-export async function chatTrialBooked(client: Queryable, projectId: string, sessionId: string): Promise<string | null> {
+export async function chatTrialBooked(client: Queryable, projectId: string, sessionId: string | null): Promise<string | null> {
   return (await chatTrialsBooked(client, projectId, sessionId))[0]?.workId ?? null;
 }
 

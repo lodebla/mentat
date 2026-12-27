@@ -161,10 +161,11 @@ it('dopo due errori solo la spiegazione sul concetto interessato permette al Tut
 }, 95_000);
 
 it.each([
-  { restart: false, assessment: true },
-  { restart: true, assessment: true },
-  { restart: true, assessment: false },
-])('consegna l’aiuto una sola volta e solo fuori dalla prova (riavvio $restart, prova $assessment)', async ({ restart, assessment }) => {
+  { restart: false, assessment: true, valid: false },
+  { restart: false, assessment: true, valid: true },
+  { restart: true, assessment: true, valid: true },
+  { restart: true, assessment: false, valid: true },
+])('consegna l’aiuto una sola volta e solo fuori dalla prova (riavvio $restart, prova $assessment, risposta valida $valid)', async ({ restart, assessment, valid }) => {
   const { project, connect, requests, environment, enqueue, close } = await studyEnvironment();
   let client = connect();
   const db = createDatabase(environment.databaseUrl).pool;
@@ -174,7 +175,7 @@ it.each([
     await admit(db, projectId, 'b1', 'recall');
     await send('Partiamo.', ask);
     const chat = async () => (await client.getProject(projectId)).conversation!;
-    enqueue({ ...direct('b'), hold: hold.promise });
+    enqueue({ ...(valid ? direct('b') : ask), hold: hold.promise });
     const receipt = await client.sendTutorMessage(projectId, {
       commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Beta',
       teachBack: { afterTurnId: (await chat()).turnId!, conceptId: 'a', strategy: 'socratic', point: 'topic' },

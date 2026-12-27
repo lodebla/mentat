@@ -1,10 +1,12 @@
 import { expect, it } from 'vitest';
 import { HINT_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { createDatabase, listSessions, probeExerciseAdministration, readConversation, readHistory, readSummarySources, searchHistory } from '../packages/db/src/index';
+import { dataExportCategories } from '../packages/db/src/data-export-categories';
 import { readLimits } from '../packages/instance/src/limits';
 import { newCommandId } from '../packages/sdk/src/index';
 import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
 import { admit, recordStudyOutcome, teach } from './fixtures/adaptive';
+import { challengeAnswer, challengeSource } from './fixtures/challenge';
 import { contrastAnswer } from './fixtures/contrast';
 import { studyEnvironment } from './fixtures/study';
 import { workedAnswer } from './fixtures/worked-example';
@@ -238,5 +240,56 @@ it('non sostituisce il passo proposto e non sblocca esercizi dopo due errori', a
     await send('Spiegami il ritardo.', teach('La replica legge il nuovo valore dopo aver applicato la scrittura.'));
     expect((await chat()).nextStep).toBeUndefined();
     expect(await probe()).toEqual({ available: true });
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('il Markdown della sessione include i casi mostrati, ma non le soluzioni ancora chiuse', async () => {
+  const { project, client, environment, enqueue, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Esempi nella conversazione');
+    const source = await send('Partiamo.', teach(challengeSource));
+    const base = { sessionId, expectedActivationVersion: 1 };
+    const accountId = (await db.query('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0].account_id;
+    const sessions = dataExportCategories().find((category) => category.id === 'sessions')!;
+    async function markdown() {
+      const connection = await db.connect();
+      try {
+        await connection.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        let text = '';
+        for await (const file of sessions.files!({ client: connection, accountId })) {
+          if (file.path.at(-1) === sessionId + '.md') for await (const chunk of file.chunks) text += chunk.toString();
+        }
+        return text;
+      } finally { await connection.query('ROLLBACK'); connection.release(); }
+    }
+    const ids = new Map<string, string>();
+    enqueue(workedAnswer, contrastAnswer, challengeAnswer);
+    for (const choice of ['example', 'contrast', 'challenge'] as const) {
+      await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), entryId: source.entryId, choice,
+        ...(choice === 'example' ? { guided: true as const } : {}) });
+      const last = async () => (await client.getProject(projectId)).conversation!.entries.at(-1)!;
+      await expect.poll(async () => (await last()).example?.phase).toBe(choice === 'example' ? 'completion' : choice);
+      ids.set(choice, (await last()).entryId);
+    }
+    const { completion, independent } = workedAnswer.args.example;
+    const { facts, decision, solution, connection, limit } = challengeAnswer.args.example;
+    const before = await markdown();
+    for (const shown of [completion.step, cases.claim, cases.caseA, cases.caseB, facts, decision]) expect(before).toContain(shown);
+    for (const hidden of [completion.result, independent.step, independent.result, rule, solution, connection, limit]) expect(before).not.toContain(hidden);
+    const reveal = (part: 'completion' | 'independent' | 'contrast' | 'challenge') => client.revealExample(projectId, {
+      ...base, commandId: newCommandId(), entryId: ids.get(part === 'completion' || part === 'independent' ? 'example' : part)!, part,
+    });
+    await reveal('completion');
+    const middle = await markdown();
+    expect(middle).toContain(completion.result);
+    expect(middle).toContain(independent.given);
+    expect(middle).not.toContain(independent.result);
+    expect(middle).not.toContain(independent.step);
+    await reveal('independent');
+    await reveal('contrast');
+    await reveal('challenge');
+    const after = await markdown();
+    for (const shown of [independent.step, independent.result, 'Controesempio: B', rule, solution, connection, limit]) expect(after).toContain(shown);
   } finally { await db.end(); await close(); }
 }, 95_000);

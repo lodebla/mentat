@@ -673,7 +673,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
-      if (!valid.rowCount || (turn.example_entry_id && await blocksStudyHelp(pool, turn.project_id, turn.session_id))) {
+      if (!valid.rowCount || ((turn.teach_back_entry_id || turn.example_entry_id) && await blocksStudyHelp(pool, turn.project_id, turn.session_id))) {
         throw new Error('Tutor turn was superseded.');
       }
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
@@ -880,7 +880,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await client.query('COMMIT');
         return 'superseded';
       }
-      if ((action.socratic || turn.example_entry_id) && await blocksStudyHelp(client, turn.project_id, turn.session_id)) {
+      if ((turn.teach_back_entry_id || turn.example_entry_id) && await blocksStudyHelp(client, turn.project_id, turn.session_id)) {
         await markTutorTurnFailed(client, runtime, turnId, turn, null);
         await client.query('COMMIT');
         return 'superseded';
@@ -935,7 +935,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
           VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18,$19::jsonb,$20)`,
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
-          covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
+          covered, question, question || action.action === 'ask' ? action.args.conceptId : null, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
           turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent, ...action.socratic }) : null,
           action.action === 'explain' ? action.args.criticMove ?? null : null, feedbackQuestionId, example ? JSON.stringify(example) : null,
           example ? ('decision' in example ? 'challenge' : 'counterexample' in example ? 'contrast' : 'completion') : null]);

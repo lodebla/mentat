@@ -6,7 +6,7 @@ test('su telefono un significato libero richiede un contesto e non si riapre all
   const provider = await startProvider((kind) => kind === 'tutor' ? explainAnswer('Partiamo da Alfa.') : undefined);
   try {
     const chat = await openStudy(page, provider, { email: 'v01-telefono@example.test', topic: 'Un termine con più significati' });
-    await expect(chat.getByText('Partiamo da Alfa.', { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Partiamo da Alfa.' })).toBeVisible();
     const phone = await browser.newContext({ storageState: await page.context().storageState(), hasTouch: true, viewport: { width: 320, height: 568 }, colorScheme: 'dark', reducedMotion: 'reduce' });
     try {
       const tab = await phone.newPage();
@@ -87,6 +87,23 @@ test('su telefono un significato libero richiede un contesto e non si riapre all
       await expect(dialog.locator('summary')).toHaveCount(0);
       await dialog.getByRole('button', { name: 'Torna alla chat' }).tap();
       await expect(input).toBeFocused();
+      await input.fill('/verify Reti');
+      await input.press('Enter');
+      await context.fill('nei trasporti pubblici');
+      const desktop = chat.getByLabel('Messaggio al Tutor');
+      await desktop.fill('/verify Reti');
+      await desktop.press('Enter');
+      await page.getByLabel(/Precisa il contesto/).fill('nella pesca');
+      await page.getByRole('button', { name: 'Usa questo contesto' }).click();
+      const other = await page.context().newPage();
+      await other.goto(page.url());
+      await other.getByRole('button', { name: 'Altre azioni della sessione' }).click();
+      await other.getByRole('button', { name: 'Metti in pausa' }).click();
+      await expect(other.getByTestId('session-closure')).toBeVisible();
+      await other.close();
+      const copy = 'Copia il tuo testo prima di chiudere';
+      await expect(tab.getByLabel(copy)).toHaveValue('Reti\nnei trasporti pubblici');
+      await expect(page.getByLabel(copy)).toHaveValue('Reti\nnella pesca');
       expect(writes).toEqual([]);
     } finally { await phone.close(); }
   } finally { await provider.close(); }

@@ -24,7 +24,7 @@ import { PrepareCodeQuestion } from './coding-block';
 import { ArtifactSession, ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
-import { cancelledDraft, canRephrase, commandDraft, commandTarget, foreignQuestion, isolatedOf, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyEntry, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
+import { cancelledDraft, canRephrase, commandDraft, commandTarget, foreignQuestion, isolatedOf, isVerificationDraft, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyEntry, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
 import { currentRephrase, studyPoint, useRephrases } from './pending-rephrase';
 import { ExampleGuide } from './worked-example';
 import { providerRecipients } from './attachments-view';
@@ -125,9 +125,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   useEffect(() => {
     if (textKey.current !== draftKey) return;
     try {
-      if (text) window.sessionStorage.setItem(draftKey, text);
+      const save = text && !isVerificationDraft(text);
+      if (save) window.sessionStorage.setItem(draftKey, text);
       else window.sessionStorage.removeItem(draftKey);
-      if (text && draftQuestion) window.sessionStorage.setItem(`question:${draftKey}`, draftQuestion);
+      if (save && draftQuestion) window.sessionStorage.setItem(`question:${draftKey}`, draftQuestion);
       else window.sessionStorage.removeItem(`question:${draftKey}`);
     } catch { /* the draft stays only on screen */ }
   }, [draftKey, text, draftQuestion]);
@@ -199,7 +200,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const activeSession = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId);
   const activeNodeId = activeSession?.nodeId;
   const activeTitle = nodeTitle(activeNodeId);
-  const latest = everyEntry.findLast(studyEntry);
+  // A stopped turn leaves a marker in the log, not a new message that replaces the current question.
+  const latest = everyEntry.findLast((entry) => !entry.interrupted && studyEntry(entry));
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
   const ofThisChat = chatExercise(snapshot, sessionId, sections.at(-1)?.seq ?? 0);
   const exercise = away ? undefined : snapshot.exercises?.findLast(ofThisChat);
@@ -216,7 +218,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast(canRephrase);
   // A question in an explanation counts for clarification, but does not by itself require confirmation before an exercise.
-  const currentQuestion = latest?.author === 'tutor' && !latest.interrupted && (latest.action === 'ask' || latest.hasQuestion) ? latest : undefined;
+  const currentQuestion = latest?.author === 'tutor' && (latest.action === 'ask' || latest.hasQuestion) ? latest : undefined;
   const waitingQuestion = currentQuestion?.action === 'ask' ? currentQuestion : everyEntry.findLast((entry) => entry.open);
   const reserving = practice.gate.kind === 'preparing';
   const askBlocked = pending || practice.reserved || practice.busy || !!practice.recovery || shown?.commentingExercise === true;
@@ -231,7 +233,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // The Tutor opens a chat, and each section the chat moves to (ONECHAT): it starts when the current section has no entry yet.
   const sectionStart = sections.at(-1)?.seq ?? 0;
   const parsed = parseDraft(text);
-  const draftTarget = latest?.hasQuestion && !latest.interrupted ? latest : waitingQuestion;
+  const draftTarget = latest?.hasQuestion ? latest : waitingQuestion;
   // A later clarification may ask another question without carrying the activity label.
   // A reload may also have paged the original question out of the log; its id is still
   // checked by the server when the learner explicitly chooses to answer it.
@@ -280,7 +282,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const localAnchor = activityReady && !practice.locked && !away ? verifyAnchor : null;
   const spontaneous = useSpontaneousRecall(localAnchor, composer);
   const [capstone, setCapstone] = useState<{ anchor: VerifyAnchor; topic?: string } | null>(null);
-  if (capstone && !currentContext(capstone.anchor, localAnchor)) setCapstone(null);
+  // A task belongs to the study section, not to one Tutor turn. Another tab can start
+  // and finish an ordinary turn without discarding the editor's unsaved work.
+  if (capstone && (!study || exerciseInFlight || practice.reserved || verifyEntry === 'assessment'
+    || shown?.sessionId !== draftSession || snapshot.roadmap?.status !== 'approved'
+    || !currentContext(capstone.anchor, { ...section, afterTurnId: capstone.anchor.afterTurnId,
+      projectId: snapshot.projectId, roadmapVersion: snapshot.roadmap.version, snapshotId: snapshot.repositorySource?.snapshot.snapshotId }))) {
+    setCapstone(null);
+  }
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
       ? { kind: 'unavailable' as const, reason: commandPending ? 'Invio in corso.' : 'Prima riprova o annulla la richiesta precedente.' }
@@ -700,11 +709,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (entry.author === 'learner' && entry.teachBack) explanations.set(entry.entryId, entry);
   }
   const original = teachBack.available && latest?.teachBack && 'role' in latest.teachBack ? explanations.get(latest.teachBack.entryId) : undefined;
-  const lastMessage = latest?.interrupted ? everyEntry.findLast((entry) => !entry.interrupted && studyEntry(entry)) : latest;
-  const answerableQuestion = latest?.action === 'ask' && !latest.interrupted && latest.seq > sectionStart && study && !exerciseInFlight && !responding
+  const answerableQuestion = latest?.action === 'ask' && latest.seq > sectionStart && study && !exerciseInFlight && !responding
     ? latest : undefined;
-  const guidedQuestion = lastMessage?.teachBack && 'questionSeq' in lastMessage.teachBack ? lastMessage.teachBack.questionSeq : undefined;
-  const returnPoint = lastMessage?.teachBack && lastMessage.seq > sectionStart && study && !exerciseInFlight && !responding
+  const guidedQuestion = latest?.teachBack && 'questionSeq' in latest.teachBack ? latest.teachBack.questionSeq : undefined;
+  const returnPoint = latest?.teachBack && latest.seq > sectionStart && study && !exerciseInFlight && !responding
     ? guidedQuestion && guidedQuestion > sectionStart ? { seq: guidedQuestion, question: true }
       : studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined)
     : null;
@@ -841,7 +849,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     }}>
     {teachBack.dialog}
     {spontaneous.dialog}
-    {capstone && <CapstoneDialog {...capstone} snapshot={snapshot} close={() => {
+    {capstone && <CapstoneDialog {...capstone} anchor={localAnchor ?? capstone.anchor} snapshot={snapshot} close={() => {
       setCapstone(null);
       requestAnimationFrame(() => composer.current?.focus());
     }} />}

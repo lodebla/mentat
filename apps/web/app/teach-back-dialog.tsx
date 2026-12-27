@@ -107,18 +107,22 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
   const outdated = !!reference && !notes?.data?.sources.some((source) => source.sourceId === reference.sourceId && source.version === reference.version);
   const guided = state.phase === 'guiding' || ('request' in state && state.request.teachBack.strategy === 'socratic');
   const target = !outdated && (!guided || guideReady) && (ready || state.phase === 'uncertain') ? anchor : null;
-  if ('request' in state && state.hidden && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
+  if (guided && 'request' in state && state.hidden && state.request.expectedActivationVersion !== section.expectedActivationVersion) dispatch({ type: 'reset' });
   const open = (seed?: Partial<Explanation>, feedback?: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, seed, feedback }); };
   const answer = (choice: string, question: string) => { if (ready && anchor) dispatch({ type: 'open', anchor, defense: { choice, question } }); };
   const guide = (point: GuidePoint) => { if (ready && anchor && guideReady) dispatch({ type: 'guide', anchor, point }); };
   function close() {
+    if (state.phase === 'refused') persist(state.request, 'forget');
     dispatch({ type: 'close' });
     requestAnimationFrame(() => { if (guided) focusComposer(); else if (document.activeElement === document.body) triggerRef.current?.focus(); });
   }
-  function persist(request: Submission, operation: 'save' | 'forget') {
+  function persist(request: Submission, operation: 'save' | 'forget' | 'refused', reason?: string) {
     try {
       if (operation === 'save') sessionStorage.setItem(key, JSON.stringify(request));
-      else if (JSON.parse(sessionStorage.getItem(key) ?? 'null')?.commandId === request.commandId) sessionStorage.removeItem(key);
+      else if (JSON.parse(sessionStorage.getItem(key) ?? 'null')?.commandId === request.commandId) {
+        if (operation === 'forget') sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, JSON.stringify({ commandId: request.commandId, refused: request, reason }));
+      }
     } catch { /* storage disabled */ }
   }
   async function send() {
@@ -137,13 +141,14 @@ export function useTeachBack({ client, projectId, section, anchor, ready, title,
       if (guided) requestAnimationFrame(() => { if (document.activeElement === document.body) focusComposer(); });
       dispatch({ type: 'accepted', commandId });
     } catch (error) {
-      if (!(error instanceof MentatApiError) || error.status >= 500) {
+      if (!(error instanceof MentatApiError) || error.status >= 500
+          || (state.phase === 'uncertain' && (error.status === 401 || error.status === 403))) {
         dispatch({ type: 'uncertain', commandId });
         return;
       }
-      persist(request, 'forget');
       const conflict = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
       const reason = conflict === 'notebook_passage_unavailable' ? 'passage' : conflict === 'exercise_answer_required' ? 'exercise' : undefined;
+      persist(request, guided ? 'forget' : 'refused', reason);
       dispatch({ type: 'refused', commandId, reason });
     }
   }

@@ -21,11 +21,11 @@ function conflict(conflictType: string, factId: string, message: string): { refu
   return { refusal: { kind: 'conflict', conflictType, factId, message } };
 }
 
-export async function studyTrialConflict(client: Queryable, projectId: string, sessionId: string) {
+export async function studyTrialConflict(client: Queryable, projectId: string, sessionId: string | null) {
   const booked = await chatTrialBooked(client, projectId, sessionId);
   if (booked) return conflict('exercise_preparation_in_progress', booked, 'Sto già preparando una prova per questa chat.');
   const blocked = await client.query<{ blocked: boolean }>(`SELECT ${trialBlocks('$1::uuid', '$2::uuid')} AS blocked`, [projectId, sessionId]);
-  if (blocked.rows[0]!.blocked) return conflict('exercise_answer_required', sessionId, 'Concludi la prova in corso prima di iniziare altro.');
+  if (blocked.rows[0]!.blocked) return conflict('exercise_answer_required', sessionId ?? projectId, 'Concludi la prova in corso prima di iniziare altro.');
 }
 
 export async function checkPracticeAnchor(client: Queryable, input: { accountId: string; projectId: string; targetId: string; anchor: PracticeAnchor }): Promise<{ target: AnchoredTarget } | { refusal: CommandOutcome }> {

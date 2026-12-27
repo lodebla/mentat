@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { isTutorTopic, type ProjectSnapshot } from '@mentat/contract';
-import { TOPIC_MAX_LENGTH } from './tutor-commands';
+import { TOPIC_MAX_LENGTH, unrevealedStudy } from './tutor-commands';
 import { currentVerification, exposed, markKey, matches, openVerification, startEntry, transition, verificationEntry, verificationLabels, type TabMark, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
 import { nextCase, type Case } from './verify-path';
 import { copyAnswers, VerificationTask } from './verify-questions';
@@ -15,11 +15,11 @@ const explanation = {
   apply: 'In base all’ultimo esercizio ti propongo un caso. Puoi cambiarlo se lo conosci.',
 };
 
-function Choose({ state, source, dispatch, labels }: {
+function Choose({ state, source, dispatch, labels, context, setContext }: {
   state: Extract<VerifyState, { phase: 'search' }>; source: VerifySource; dispatch(event: VerifyEvent): void; labels: Map<string, string>;
+  context: string; setContext(value: string): void;
 }) {
   const id = useId();
-  const [context, setContext] = useState('');
   const title = state.query.trim();
   const results = matches(source, state.query);
   const distinct = results.filter((node) => labels.has(node.id));
@@ -92,6 +92,7 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
   const id = useId();
   const [state, setState] = useState(() => openVerification(source, opened.topic));
   const [stale, setStale] = useState(false);
+  const [context, setContext] = useState('');
   const [practice, setPractice] = useState('');
   const path = state.phase === 'run' ? state.path : undefined;
   const question = path?.phase === 'question' ? path.current.step : path?.phase === 'extend' ? 'extend' : undefined;
@@ -102,7 +103,11 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
     }
     finish(path && nextCase(path));
   }
-  if (!stale && !currentVerification(opened.anchor, current, state, source)) setStale(true);
+  // Showing a solution in another tab updates the card without starting a new turn.
+  const [hidden, setHidden] = useState<Set<string>>();
+  const revealed = useMemo(() => hidden && source.conversation?.entries.some((entry) =>
+    hidden.has(entry.entryId) && !unrevealedStudy(entry)), [hidden, source.conversation]);
+  if (!stale && (revealed || !currentVerification(opened.anchor, current, state, source))) setStale(true);
   const labels = useMemo(() => verificationLabels(source.roadmap), [source.roadmap]);
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -117,6 +122,7 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
     if (field && field.getBoundingClientRect().bottom > element.getBoundingClientRect().bottom) field.scrollIntoView({ block: 'nearest' });
   }, [state.phase, question, stale]);
   function dispatch(event: VerifyEvent) {
+    if (event.type === 'change') setContext('');
     setState((previous) => transition(previous, event, source));
   }
   const subject = state.phase === 'search' ? null : state.subject;
@@ -125,18 +131,29 @@ function VerifyConceptDialog({ source, opened, current, firstCase, finish }: {
     const { anchor } = opened;
     const mark = reserveMark(markKey(anchor, state.subject), anchor.afterTurnId);
     const entry = startEntry(source.conversation!.entries, anchor, state.subject, mark);
+    if (entry === 'fresh') {
+      const { subject } = state;
+      const cards = source.conversation!.entries.filter((card) => card.example && unrevealedStudy(card)
+        && (subject.kind === 'own' || (card.nodeId ?? anchor.conceptId) === subject.id));
+      if (cards.length) setHidden(new Set(cards.map((card) => card.entryId)));
+    }
     dispatch({ type: 'confirm', firstCase, entry });
   }
   const targets = subject?.kind === 'node' && closed
     ? source.roadmap?.proposal?.targets.filter((target) => target.conceptId === subject.id) : undefined;
-  const answer = stale && path ? copyAnswers(path, practice) : '';
+  let answer = '';
+  if (stale) {
+    const topic = state.phase === 'search' ? [state.query, context].filter(Boolean).join('\n')
+      : state.subject.kind === 'own' ? `${state.subject.title}\n${state.subject.context}` : '';
+    answer = [topic, path && copyAnswers(path, practice)].filter(Boolean).join('\n\n');
+  }
   return createPortal(<dialog ref={dialog} aria-label="Verifica privata" className="study-coach teach-back verify-concept" data-compact
     onCancel={close} onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Verifica privata</h2><button className="ghost small" type="button" onClick={close}>Chiudi</button></header>
     {stale ? <>
       <p role="alert" tabIndex={-1} data-first>La sessione o i dati sono cambiati. Chiudi e riapri la verifica prima di continuare.</p>
       {answer && <><label htmlFor={id}>Copia il tuo testo prima di chiudere</label><textarea id={id} rows={4} readOnly value={answer} /></>}
-    </> : state.phase === 'search' ? <Choose state={state} source={source} dispatch={dispatch} labels={labels} /> : <>
+    </> : state.phase === 'search' ? <Choose state={state} source={source} dispatch={dispatch} labels={labels} context={context} setContext={setContext} /> : <>
       <h3 id={`${id}-subject`} data-first={!question || undefined} tabIndex={-1}>{state.subject.title}</h3>
       <small>{state.subject.kind === 'own' ? state.subject.context : labels.get(state.subject.id)}</small>
       {state.phase === 'plan' && <>

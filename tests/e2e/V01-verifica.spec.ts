@@ -22,10 +22,10 @@ test('una verifica privata non risponde al Tutor né modifica gli esiti, anche c
     const start = dialog.getByRole('button', { name: 'Conferma e inizia' });
     const answer = dialog.getByLabel('Il tuo primo tentativo');
     const reply = chat.getByRole('button', { name: `Rispondi alla domanda: ${question}` });
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     await input.fill('/shorter');
     await input.press('Enter');
-    await expect(chat.getByText('Pensa alla lettura subito dopo una scrittura.', { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Pensa alla lettura subito dopo una scrittura.' })).toBeVisible();
     await expect(reply).toBeVisible();
     const entryId = (await reply.getAttribute('data-testid'))!.slice('tutor-reply-'.length);
     const projectId = (await (await page.request.get('/api/projects')).json())[0].projectId as string;
@@ -34,6 +34,13 @@ test('una verifica privata non risponde al Tutor né modifica gli esiti, anche c
       return { learning: p.learning, memory: p.memory, exercises: p.exercises, levels: p.studyLevels, covered: p.coveredTargets, turn: p.conversation?.turnId, focus: p.focus.activeSessionId };
     };
     const before = await progress();
+    await input.fill('Bozza ordinaria');
+    await reloadConversation(page);
+    await expect(input).toHaveValue('Bozza ordinaria');
+    await input.fill('/verify Argomento privato');
+    await expect(chat.getByTestId('tutor-send')).toBeEnabled();
+    await reloadConversation(page);
+    await expect(input).toHaveValue('');
     const writes: string[] = [];
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/commands/')) writes.push(r.url().split('/').at(-1)!); });
     await reply.click();
@@ -95,7 +102,7 @@ test('una verifica privata non risponde al Tutor né modifica gli esiti, anche c
     const sent = page.waitForRequest('**/commands/send_tutor_message');
     await input.press('Enter');
     expect((await sent).postDataJSON()).toMatchObject({ text: 'Leggo dal primario.', replyToEntryId: entryId });
-    await expect(chat.getByText('La copia del primario.', { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'La copia del primario.' })).toBeVisible();
     const other = await page.context().newPage();
     await other.goto(page.url());
     await other.getByRole('button', { name: 'Roadmap', exact: true }).click();

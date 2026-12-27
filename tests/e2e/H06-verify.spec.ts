@@ -65,7 +65,7 @@ test('H06: una scheda /contrast mai rivelata non toglie autonomia alla verifica,
     const start = chat.getByRole('button', { name: 'Confronta i casi', exact: true });
     const review = chat.getByRole('button', { name: 'Rivedi il confronto', exact: true });
     const card = page.getByRole('dialog', { name: 'Confronto fra casi', exact: true });
-    await expect(entries.last()).toContainText(question);
+    await expect(entries.last().getByRole('paragraph')).toContainText(question);
 
     await test.step('Confronto richiesto sulla domanda libera e lasciato chiuso', async () => {
       await editor.fill('/contrast');
@@ -76,6 +76,12 @@ test('H06: una scheda /contrast mai rivelata non toglie autonomia alla verifica,
       await expect(card).toHaveCount(0);
     });
     const calls = tutorCalls;
+
+    const during = await page.context().newPage();
+    await during.goto(page.url());
+    await expect(during.getByRole('button', { name: 'Confronta i casi', exact: true })).toBeVisible();
+    const running = await verifyFromMemory(during);
+    await expect(running.pairCase).toBeVisible();
 
     await test.step('Verifica in una scheda nuova: resta possibile «Prova anche un caso»', async () => {
       const tab = await page.context().newPage();
@@ -96,6 +102,10 @@ test('H06: una scheda /contrast mai rivelata non toglie autonomia alla verifica,
       await card.getByRole('button', { name: 'Torna alla chat', exact: true }).click();
       await expect(card).toHaveCount(0);
       await expect(review).toBeVisible();
+      await expect(running.pairCase).toHaveCount(0);
+      await expect(running.dialog.getByLabel('Copia il tuo testo prima di chiudere')).toHaveValue(recallText);
+      await running.leave();
+      await during.close();
 
       const tab = await page.context().newPage();
       await tab.goto(page.url());

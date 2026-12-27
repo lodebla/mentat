@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
+import { CapstoneAccount, pruneCapstoneDrafts } from './capstone-storage';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
@@ -577,6 +578,16 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (event.type === 'session_ended') {
       const closure = event.data;
       setClosures((current) => new Map(current).set(closure.sessionId, closure));
+      // The Notebook also hosts the Tutor, but does not render the map's closure card.
+      // Stop using the ended session even if the follow-up read fails.
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.focus.activeSessionId !== closure.sessionId || existing.focus.activationVersion >= closure.activationVersion) return current;
+        const sessions = existing.focus.sessions.map((session) => session.sessionId === closure.sessionId
+          ? { ...session, status: 'suspended' as const, suspendedAt: closure.endedAt } : session);
+        const focus = { ...existing.focus, sessions, activeSessionId: null, activationVersion: closure.activationVersion };
+        return new Map(current).set(event.projectId, { ...existing, focus, conversation: undefined, asOfSeq: Math.max(existing.asOfSeq, event.seq) });
+      });
       // A Tutor turn of the ended session can no longer commit: its provisional text goes, and the snapshot is read again below.
       setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
     }
@@ -728,6 +739,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     });
     streams.current = subscription;
     // Oldest first (the list is newest first): beyond the stream's cap the projects followed earliest leave it, so the newest stay.
+    void pruneCapstoneDrafts(account.accountId, { client, projects: initialProjects });
     for (const project of initialProjects.toReversed()) {
       subscribeProject(project.projectId, project.asOfSeq);
       loadSnapshot(project.projectId);
@@ -737,6 +749,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       void refreshTesterView();
       void client.listProjects().then((listed) => {
         if (!active.current) return;
+        void pruneCapstoneDrafts(account.accountId, { client, projects: listed });
         setProjects((current) => {
           const currentById = new Map(current.map((project) => [project.projectId, project]));
           return listed.map((project) => {
@@ -757,7 +770,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       subscription.close();
       streams.current = null;
     };
-  }, [applyEvent, applyProvisional, applySnapshot, client, forgetArchivedProject, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
+  }, [account.accountId, applyEvent, applyProvisional, applySnapshot, client, forgetArchivedProject, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
 
 
   async function toggleTesterView() {
@@ -1142,7 +1155,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [nodesSignature]);
 
   return (
-    <main className="dashboard workspace">
+    <CapstoneAccount.Provider value={account.accountId}><main className="dashboard workspace">
       {leaving && (
         <LeaveExerciseDialog
           busy={busy}
@@ -1799,6 +1812,6 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           {testerView.active && <TesterReviewerCalibration client={client} />}
         </section>
       )}
-    </main>
+    </main></CapstoneAccount.Provider>
   );
 }

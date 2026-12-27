@@ -3,6 +3,7 @@ import type { NotebookPassage } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
+import { admit } from './fixtures/adaptive';
 import { studyEnvironment } from './fixtures/study';
 
 const quote = 'La sala è riservata ai soci del circolo.';
@@ -82,4 +83,67 @@ it('lega la spiegazione alla seconda occorrenza senza passare il brano al modell
     expect((await chat()).entries).toEqual(after.entries);
     expect(requests).toHaveLength(count + 1);
   } finally { await db.end(); await close(); }
+}, 95_000);
+
+const invalidFeedback = { name: 'ask', args: { conceptId: 'a', question, intent: 'Ragionare', presentation: { message: question }, response: { kind: 'free_text' } } };
+
+it.each(['preparazione', 'tra domande', 'riprova'])('non avvia Teach Back durante il test-out: %s', async (phase) => {
+  const { project, client, environment, requests, enqueue, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Accesso');
+    await send('Partiamo');
+    const chat = async () => (await client.getProject(projectId)).conversation!;
+    const { refs } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'save', expectedVersion: 0, markdown: quote } });
+    const reference = { sourceId: refs.sourceId!, version: 1, start: 0, end: quote.length };
+    const base = { sessionId, expectedActivationVersion: 1 };
+    const teachBack = { conceptId: 'a', afterTurnId: (await chat()).turnId!, strategy: 'spiega' as const, reference };
+    const submit = () => client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text, teachBack });
+    let failedTurnId: string | undefined;
+    if (phase === 'riprova') {
+      enqueue(invalidFeedback, invalidFeedback, invalidFeedback);
+      failedTurnId = (await submit()).refs.turnId!;
+      await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('failed');
+    }
+    if (phase === 'preparazione') {
+      await environment.killWorkers();
+      const preparation = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'b1', testOut: true });
+      expect(preparation.status).toBe('accepted');
+    } else {
+      await db.query(`INSERT INTO assessment_runs(id,project_id,kind,concept_id,status,started_at)
+        VALUES ($1,$2,'test_out','b','running',now())`, [newCommandId(), projectId]);
+    }
+    const before = (await chat()).entries;
+    const count = requests.length;
+    const result = failedTurnId ? client.retryTutor(projectId, { ...base, failedTurnId, commandId: newCommandId() }) : submit();
+    await expect(result).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
+    expect((await chat()).entries).toEqual(before);
+    expect((await client.getNotebook(projectId)).links).toHaveLength(failedTurnId ? 1 : 0);
+    expect(requests).toHaveLength(count);
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it.each([true, false])('non pubblica né chiede correzioni se inizia un test-out durante Teach Back (risposta valida: %s)', async (valid) => {
+  const { project, client, environment, requests, enqueue, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  const hold = Promise.withResolvers<void>();
+  try {
+    const { projectId, sessionId, send } = await project('Prova concorrente');
+    await admit(db, projectId, 'b1', 'recall');
+    await send('Partiamo');
+    const chat = async () => (await client.getProject(projectId)).conversation!;
+    const feedback = { name: 'explain', args: { conceptId: 'a', intent: 'spiega', presentation: { kind: 'mancante', message: question } } };
+    enqueue({ ...(valid ? feedback : invalidFeedback), hold: hold.promise }, feedback);
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text,
+      teachBack: { conceptId: 'a', afterTurnId: (await chat()).turnId!, strategy: 'spiega' } });
+    await expect.poll(() => requests.length, { timeout: 20_000 }).toBe(2);
+    await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'b' });
+    const during = await client.getProject(projectId);
+    expect(during.testOut?.status).toBe('running');
+    hold.resolve();
+    await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).not.toBe('responding');
+    expect(requests).toHaveLength(2);
+    expect((await chat()).status).toBe('failed');
+    expect((await chat()).entries).toEqual(during.conversation!.entries);
+  } finally { hold.resolve(); await db.end(); await close(); }
 }, 95_000);

@@ -37,7 +37,7 @@ export function verificationEntry(snapshot: ProjectSnapshot): VerifyAnchor | 'as
   if (active?.kind !== 'study' || !active.nodeId || roadmap?.status !== 'approved' || conversation?.sessionId !== active.sessionId) return null;
   if (conversation.exerciseInFlight || snapshot.pretest?.status === 'running' || snapshot.testOut?.status === 'running'
     || snapshot.exercises?.some((entry) => entry.sessionId && entry.phase !== 'evaluated' && entry.phase !== 'error')
-    || snapshot.exercisePreparations?.some((entry) => entry.pendingSessionId === active.sessionId)) return 'assessment';
+    || snapshot.exercisePreparations?.some((entry) => entry.status === 'pending' && (entry.pendingTestOut || entry.pendingSessionId === active.sessionId))) return 'assessment';
   if (conversation.status !== 'idle' || !conversation.turnId) return null;
   return {
     sessionId: active.sessionId, expectedActivationVersion: focus.activationVersion, conceptId: active.nodeId,

@@ -293,12 +293,13 @@ async function createRun(scope: CommandScope, kind: RunKind, conceptId: string |
   return run.rows[0]!;
 }
 
-async function runStartConflict({ client, projectId }: CommandScope) {
+async function runStartConflict({ client, projectId }: CommandScope, kind: RunKind) {
   const active = await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND kind = 'study' AND status = 'active'", [projectId]);
-  const sessionId = active.rows[0]?.id;
-  if (!sessionId) return;
+  const sessionId = active.rows[0]?.id ?? null;
+  // Outside a chat the pretest has its own short questions: it never waits for a single test-out being prepared.
+  if (!sessionId && kind === 'pretest') return;
   const trial = await studyTrialConflict(client, projectId, sessionId);
-  return trial?.refusal ?? practiceConflict(client, sessionId, false);
+  return trial?.refusal ?? (sessionId ? practiceConflict(client, sessionId, false) : undefined);
 }
 
 export async function choosePretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; choice: 'start' | 'skip' | 'next'; now: Date }): Promise<CommandOutcome> {
@@ -319,7 +320,7 @@ export async function choosePretest(pool: Pool, input: { accountId: string; proj
       return advance(scope, running, 'pretest_question_requested');
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
-    const blocked = await runStartConflict(scope);
+    const blocked = await runStartConflict(scope, 'pretest');
     if (blocked) return blocked;
     if (offer.rows[0].choice === null) await scope.client.query(`UPDATE project_pretest_offers SET choice = 'start', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
     const roadmap = await approvedRoadmap(scope.client, input.projectId);
@@ -351,7 +352,7 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
       return advance(scope, running, 'test_out_question_requested');
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
-    const blocked = await runStartConflict(scope);
+    const blocked = await runStartConflict(scope, 'test_out');
     if (blocked) return blocked;
     return advance(scope, await createRun(scope, 'test_out', input.conceptId, null), 'test_out_started', true);
   });

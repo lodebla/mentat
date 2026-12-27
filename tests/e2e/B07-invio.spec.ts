@@ -1,0 +1,60 @@
+import { expect, test } from './support/audited-test';
+import { openStudy, startProvider } from './support/fixtb-study';
+
+test('una spiegazione chiusa prima del rifiuto resta copiabile anche dopo cambio nodo e ricarica', async ({ page }) => {
+  const text = 'Prenoto per tempo perché i posti sono limitati.';
+  let first = true;
+  const provider = await startProvider((kind) => {
+    if (kind !== 'tutor') return;
+    const conceptId = first ? 'a' : 'b';
+    first = false;
+    return { name: 'explain', args: { conceptId, intent: 'Spiegare', presentation: { message: conceptId === 'a' ? 'Le prenotazioni.' : 'Gli orari.' } } };
+  }, { secondNode: true });
+  const deliver = Promise.withResolvers<void>();
+  try {
+    const study = await openStudy(page, provider, { email: 'invio@example.test', topic: 'Prenotare' });
+    await expect(study.getByRole('paragraph').filter({ hasText: 'Le prenotazioni.' })).toBeVisible();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByRole('button', { name: 'Roadmap', exact: true }).click();
+    await other.getByRole('button', { name: 'Beta: disponibile' }).click();
+    await page.bringToFront();
+    const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
+    const c = (name: string) => page.getByTestId(`notebook-${name}`);
+    await page.getByTestId(`study-section-notebook-${projectId}`).click();
+    await c('appunti').click();
+    await c('editor').fill('Posti limitati.');
+    await c('save').click();
+    await expect(c('reader-text')).toContainText('Posti limitati.');
+    await c('reader-text').focus();
+    await page.keyboard.press('Alt+ArrowDown');
+    await c('reader-explain').click();
+    await c('reader-explanation-field').fill(text);
+    await c('reader-compare').click();
+    await c('page').getByRole('button', { name: 'Apri Teach Back' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Teach Back' });
+    const url = '**/commands/send_tutor_message';
+    await page.route(url, async (route) => { await deliver.promise; await route.continue(); }, { times: 1 });
+    const queued = page.waitForRequest(url);
+    await dialog.getByRole('button', { name: 'Invia spiegazione' }).click();
+    await queued;
+    await dialog.getByRole('button', { name: 'Riprendi lo studio' }).click();
+    await other.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
+    await expect(c('page').getByTestId('tutor-section-heading')).toHaveText(['Alfa', 'Beta']);
+    const response = page.waitForResponse(url);
+    deliver.resolve();
+    expect((await response).status()).toBe(409);
+    const resume = c('page').getByRole('button', { name: 'Verifica invio Teach Back' });
+    await expect(resume).toBeVisible();
+    await page.reload();
+    await c('tutor').click();
+    await resume.click();
+    await expect(dialog.getByRole('alert')).toContainText('non inviata');
+    await expect(dialog.getByLabel('La tua spiegazione')).toHaveValue(text);
+    await expect(dialog.getByLabel('La tua spiegazione')).not.toBeEditable();
+    await expect(dialog.getByRole('button', { name: /Invia|Riprova/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(c('page').getByRole('button', { name: 'Teach Back', exact: true })).toBeEnabled();
+    await other.close();
+  } finally { deliver.resolve(); await provider.close(); }
+});

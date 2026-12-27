@@ -712,7 +712,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => {
         const last = snapshot.exercises?.findLast((exercise) => exercise.targetId === target.id && !exercise.sessionId);
         return <div className="node-check" key={target.id}>
-        <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy || practice.gate.kind === 'preparing'} aria-busy={choice.busy && verifying === target.id} onClick={() => {
+        <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy || practice.gate.kind === 'preparing' || snapshot.testOut?.status === 'running' || snapshot.pretest?.status === 'running'} aria-busy={choice.busy && verifying === target.id} onClick={() => {
           setVerifying(target.id);
           setChoice({ busy: true, message: '' });
           void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, testOut: true })

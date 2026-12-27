@@ -26,6 +26,8 @@ it.each([
   ['La ventola parte quando la stanza è calda.', 'La ventola gira ogni giorno.'],
   ['Devi fermarti prima del bivio.', 'Puoi fermarti dopo il bivio.'],
   ['Il valore è sotto 5 bar.', 'Il valore è sopra 5 bar.'],
+  ['La velocità è 5 m/s.', 'La distanza è 5 m.'],
+  ['Il confronto è A != B.', 'Confronta A = B.'],
   ['La pista misura 5 km.', 'La pista è lunga 5 metri.'],
   [source, message.replace('modifica.', 'modifica e il server è acceso.')],
   [source, message.replace('Vedi', 'Non vedi')],
@@ -55,6 +57,7 @@ it.each([
 
 it.each([
   ['Se piove, salvo urgenze, la gara è rinviata.', 'Se piove, salvo urgenze, corriamo un altro giorno.'],
+  ['La durata è 2 h.', 'Dura 2 ore.'],
   ['La pista misura 5 km.', 'La pista è lunga 5 chilometri.'],
   ['La soglia è 50 milligrammi.', 'Il limite è 50 mg.'],
   ['Il costo cala quando il bus è pieno.', 'Paghi meno quando il bus è pieno.'],

@@ -29,5 +29,6 @@ export function validContrast({ situation, claim, caseA, caseB, rule }: Omit<Con
   const b = words(caseB);
   if (!a || !b || a === b) return false;
   const hidden = words(rule);
-  return !!hidden && [a, b, words(situation), words(claim)].every((text) => text && !text.includes(hidden));
+  return !!hidden && [a, b, words(situation), words(claim)].every((text) =>
+    text && !text.includes(hidden) && !/ caso [ab] (?:non )?è il controesempio /u.test(text));
 }

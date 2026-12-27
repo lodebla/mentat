@@ -1,5 +1,6 @@
 import type { ProjectSessionFocus, ProjectSnapshot } from '@mentat/contract';
 import { performanceConcepts } from '@mentat/engine';
+import { capstonePrefix } from './capstone-storage';
 import type { Work } from './capstone-work';
 import type { VerifyAnchor } from './verify-concept';
 
@@ -37,7 +38,7 @@ export function assignment(roadmap: Roadmap, availability: Availability, id: str
 export type Assignment = NonNullable<ReturnType<typeof assignment>>;
 
 export function draftKey({ projectId, roadmapVersion, snapshotId }: VerifyAnchor, goalId: string) {
-  return `mentat:project:${JSON.stringify([projectId, roadmapVersion, snapshotId, goalId])}`;
+  return `${capstonePrefix}${JSON.stringify([projectId, roadmapVersion, snapshotId, goalId])}`;
 }
 
 export function workNotes({ goal, nodes }: Assignment, work: Work) {

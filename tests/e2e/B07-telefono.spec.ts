@@ -27,7 +27,7 @@ test('su telefono rileggo senza inventare, salvo un dubbio e non apro Teach Back
     const book = c('page');
     const reader = c('reader-text');
     const draft = c('reader-explanation-field');
-    await expect(study.getByText('Va bene.', { exact: true })).toBeVisible();
+    await expect(study.getByRole('paragraph').filter({ hasText: 'Va bene.' })).toBeVisible();
     const launch = page.getByTestId(`study-section-notebook-${projectId}`);
     const offer = book.getByRole('button', { name: 'Apri Teach Back' });
     await launch.tap();
@@ -65,7 +65,7 @@ test('su telefono rileggo senza inventare, salvo un dubbio e non apro Teach Back
     const editor = study.getByLabel('Messaggio al Tutor');
     await editor.fill('Passiamo agli ingressi.');
     await editor.press('Enter');
-    await expect(study.getByText(question, { exact: true })).toBeVisible();
+    await expect(study.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     await launch.click();
     await book.getByRole('button', { name: 'Apri la fonte' }).click();
     await page.setViewportSize({ width: 390, height: 844 });

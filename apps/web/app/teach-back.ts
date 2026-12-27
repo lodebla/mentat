@@ -43,9 +43,18 @@ export function recoverTeachBack(raw: string | null, section: Section): TeachBac
   if (!raw) return closed;
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return closed; }
+  const refusal = value && typeof value === 'object' && 'refused' in value ? value : null;
+  if (refusal) value = refusal.refused;
   if (!Value.Check(SendTutorMessageRequestSchema, value) || !value.teachBack || value.replyToEntryId || value.passage || value.explainAgain || value.attachments) return closed;
   const request = { ...value, teachBack: value.teachBack };
-  return sameSection(request, section) ? { phase: 'uncertain', request, hidden: true } : closed;
+  if (request.sessionId !== section.sessionId) return closed;
+  if (request.teachBack.strategy === 'socratic' && !sameSection(request, section)) return closed;
+  if (refusal) {
+    const reason = 'reason' in refusal ? refusal.reason : undefined;
+    return { phase: 'refused', request, hidden: true, reason: reason === 'passage' || reason === 'exercise' ? reason : undefined };
+  }
+  // A different node may display the original text for copying, never retry it (canSubmit).
+  return { phase: 'uncertain', request, hidden: true };
 }
 
 export function currentDraft(original: Anchor, current: Anchor | null) {

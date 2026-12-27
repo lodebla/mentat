@@ -11,7 +11,7 @@ test('una decisione e il suo perché si possono controllare e correggere separat
   const provider = await startProvider((kind) => kind === 'tutor' ? openQuestion : undefined, { secondNode: true });
   try {
     const chat = await openStudy(page, provider, { email: 'v06-profilo@example.test', topic: 'Ripristino dei dati' });
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     const input = chat.getByLabel('Messaggio al Tutor');
     const dialog = page.getByRole('dialog', { name: 'Verifica privata' });
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });

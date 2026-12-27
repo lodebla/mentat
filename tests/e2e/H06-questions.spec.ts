@@ -17,6 +17,8 @@ const ask = (question: string, response: object) => ({ name: 'ask', args: { conc
 test('H06: /contrast lascia rispondere alla domanda a scelta corrente, anche quando il confronto non arriva', async ({ page }) => {
   const turns = [ask(choiceQuestion, { kind: 'choice', options: choiceOptions }), ask(openQuestion, { kind: 'free_text' }),
     ask(currentQuestion, { kind: 'choice', options: currentOptions }), explainAnswer(closing)];
+  const hold = Promise.withResolvers<void>();
+  let stopNext = false;
   const contrasts: ('choice' | 'open')[] = [];
   const provider = await startProvider((kind, request) => {
     if (kind !== 'tutor') return undefined;
@@ -24,6 +26,7 @@ test('H06: /contrast lascia rispondere alla domanda a scelta corrente, anche qua
     if (!('source' in context)) return turns.shift();
     const source = context.source === openQuestion ? 'open' : 'choice';
     contrasts.push(source);
+    if (stopNext) return { ...contrastAnswer, hold: hold.promise };
     return source === 'open' ? contrastAnswer : explainAnswer('Non è un confronto.');
   });
   try {
@@ -68,6 +71,17 @@ test('H06: /contrast lascia rispondere alla domanda a scelta corrente, anche qua
       await expect(retry).toBeVisible();
       await expect(tutorEntries).toHaveCount(1);
       for (const name of choiceOptions) await expect(option(name)).toBeEnabled();
+      const attempts = contrasts.length;
+      stopNext = true;
+      await editor.fill('/contrast');
+      await editor.press('Enter');
+      await expect.poll(() => contrasts.length).toBe(attempts + 1);
+      await chat.getByTestId('tutor-stop').click();
+      await expect(chat.getByText('risposta interrotta · fermata da te', { exact: true })).toBeVisible();
+      hold.resolve();
+      stopNext = false;
+      for (const name of choiceOptions) await expect(option(name)).toBeEnabled();
+      await reloadConversation(page);
       await choose(choiceOptions[0]!, choiceId, openQuestion);
       await expect(retry).toHaveCount(0);
       await expect(option(choiceOptions[1]!)).toHaveCount(0);
@@ -110,6 +124,7 @@ test('H06: /contrast lascia rispondere alla domanda a scelta corrente, anche qua
       expect(turns).toEqual([]);
     });
   } finally {
+    hold.resolve();
     await provider.close();
   }
 });

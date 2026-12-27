@@ -20,7 +20,7 @@ test('H07: dopo Ferma si può scegliere un esercizio senza riprendere la rispost
   try {
     await page.setViewportSize({ width: 1600, height: 900 });
     const chat = await openStudy(page, provider, { email: 'stop-practice@example.test', topic: 'Area dopo Ferma' });
-    await expect(chat.getByText('Per l’area moltiplica i lati.')).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Per l’area moltiplica i lati.' })).toBeVisible();
     const projectId = (await pool.query(`SELECT p.id FROM projects p JOIN accounts a ON p.account_id=a.id WHERE a.email='stop-practice@example.test'`)).rows[0].id;
     await admit(pool, projectId, 'a1', 'reserve');
     await admit(pool, projectId, 'a1');

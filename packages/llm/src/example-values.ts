@@ -16,12 +16,15 @@ export function distinctExampleValues(values: readonly [string, string, string])
     const whole = integer.replace(/^0+/, '') || '0';
     const digits = fraction.replace(/0+$/, '');
     const sign = /^[−-]/u.test(number) && (whole !== '0' || digits) ? '-' : '';
-    const decimal = sign + whole + (digits ? `.${digits}` : '');
+    // Preserve the predicate or version family, but not a unit or a label on a plain number.
+    const prefix = value.slice(0, value.indexOf(number)).replace(/\s/gu, '');
+    const condition = /^[\p{L}\p{M}]+[<=>/]$/u.test(prefix) ? prefix : '';
+    const decimal = condition + sign + whole + (digits ? `.${digits}` : '');
     if (seen.has(decimal)) return false;
     seen.add(decimal);
     const couldBeThousands = fraction.length === 3 && /^[1-9]\d{0,2}$/.test(integer);
     if (couldBeThousands) {
-      const grouped = sign + integer + fraction;
+      const grouped = condition + sign + integer + fraction;
       if (seen.has(grouped)) return false;
       seen.add(grouped);
     }

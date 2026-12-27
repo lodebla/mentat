@@ -8,7 +8,7 @@ const writtenUnits = new Map([
   ['milligramm', 'mg'], ['gramm', 'g'], ['chilogramm', 'kg'], ['chil', 'kg'], ['millimetr', 'mm'], ['centimetr', 'cm'],
   ['metr', 'm'], ['chilometr', 'km'], ['millilitr', 'ml'], ['litr', 'l'], ['millisecond', 'ms'], ['second', 's'], ['minut', 'min'],
 ]);
-const token = /[+−-]?\d+(?:[.,]\d+)*(?:[ \t]*(?:[%‰]|(?:mg|g|kg|mm|cm|m|km|ml|l|ms|s|min|h|°C|°F)\b))?|[\p{L}\p{M}\p{N}]+|[≤≥<>≠=]+|[.,;!?\n]/gu;
+const token = /[+−-]?\d+(?:[.,]\d+)*(?:[ \t]*(?:[%‰]|(?:mg|g|kg|mm|cm|m\/s|m|km|ml|l|ms|s|min|h|°C|°F)\b))?|[\p{L}\p{M}\p{N}]+|!=|[≤≥<>≠=]+|[.,;!?\n]/gu;
 const stop = /^[.;!?\n]$/;
 
 function analyze(text: string) {
@@ -36,7 +36,9 @@ function analyze(text: string) {
     if (!connective.has(key)) front = false;
     if (qualification.test(key) || /[\p{N}≤≥<>≠=]/u.test(key)) {
       const next = terms[i + 1]?.key;
-      const unit = next && /\d$/.test(key) && /[oi]$/.test(next) ? writtenUnits.get(next.slice(0, -1)) : undefined;
+      const unit = next && /\d$/.test(key)
+        ? next === 'ore' ? 'h' : /[oi]$/.test(next) ? writtenUnits.get(next.slice(0, -1)) : undefined
+        : undefined;
       facts.push(unit ? key + unit : key);
     }
     words.push(key);

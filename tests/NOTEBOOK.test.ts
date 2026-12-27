@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { NotebookChange } from '../packages/contract/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
 
@@ -105,6 +106,12 @@ describe('Notebook personale', () => {
     await change(id, { action: 'remove', sourceId: doc.sourceId, version: doc.version });
     expect(await client.getNotebook(id)).toEqual({ sources: [], marks: [], links: [] });
     await expect(client.getNotebookDocument(id, doc.sourceId)).rejects.toMatchObject({ status: 404 });
+    const db = createDatabase(environment.databaseUrl).pool;
+    try {
+      const { rows } = await db.query(`SELECT object_id FROM deletion_events
+        WHERE object_type='notebook_item' AND object_id IN ($1, $2) ORDER BY event_order`, [markId, doc.sourceId]);
+      expect(rows).toEqual([{ object_id: markId }, { object_id: doc.sourceId }]);
+    } finally { await db.end(); }
   });
 
   it('archivia una copia della pagina HTTPS senza script, non la scarica di nuovo su replay e rifiuta indirizzi privati', async () => {

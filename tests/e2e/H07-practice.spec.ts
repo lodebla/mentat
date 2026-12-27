@@ -14,7 +14,7 @@ test('H07: scelgo il punto, recupero un allenamento senza voto e passo a una pro
   try {
     await page.setViewportSize({ width: 1600, height: 900 });
     const chat = await openStudy(page, provider, { email: 'practice@example.test', topic: 'Area del quadrato' });
-    await expect(chat.getByText('Per l’area moltiplica il lato per se stesso.')).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Per l’area moltiplica il lato per se stesso.' })).toBeVisible();
     const projectId = (await pool.query(`SELECT p.id FROM projects p JOIN accounts a ON p.account_id=a.id WHERE a.email='practice@example.test'`)).rows[0].id;
     await admit(pool, projectId, 'a1', 'reserve');
     await admit(pool, projectId, 'a1', 'binary');
@@ -38,7 +38,7 @@ test('H07: scelgo il punto, recupero un allenamento senza voto e passo a una pro
     };
     await editor.fill('Fammi una domanda.');
     await editor.press('Enter');
-    await expect(chat.getByText(question, { exact: true }).first()).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question }).first()).toBeVisible();
     await expect(side).toBeEnabled();
     const actions: string[] = [];
     page.on('request', (request) => {

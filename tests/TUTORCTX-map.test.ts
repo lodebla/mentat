@@ -431,6 +431,16 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     expect(JSON.stringify(later.conversation)).not.toContain('E con LIKE?');
     expect(later.conversation!.entries.at(-1)).not.toHaveProperty('feedbackNodeId');
     expect(verifyStart(later, 'basi')).toBe('fresh');
+    // The Tutor may put the whole prompt in the message: the options still give help on «basi».
+    await study(id, 'subquery', subquerySession);
+    tutorScript.push({ name: 'ask', args: { ...ask('basi', ['b1'], 'Che clausola filtra le righe?').args,
+      response: { kind: 'choice', options: ['WHERE', 'ORDER BY'] } }, when: '' });
+    await study(id, 'joins', joinsSession);
+    const choice = await client.getProject(id);
+    expect(choice.conversation!.entries.at(-1)).toMatchObject({ nodeId: 'joins', options: ['WHERE', 'ORDER BY'] });
+    expect([verifyStart(choice, 'joins'), verifyStart(choice, 'basi')]).toEqual(['fresh', 'recent']);
+    expect(choice.conversation!.entries.at(-1)).not.toHaveProperty('questionText');
+
     // Back on «basi», the recall solved in the chat of «joins» is one of the node's solved questions.
     const toBasi = tutorCalls.length;
     await study(id, 'basi', basiSession);

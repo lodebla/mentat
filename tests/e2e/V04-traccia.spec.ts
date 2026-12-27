@@ -9,7 +9,7 @@ test('una scelta guidata non dimostra autonomia e uno zero richiede un no esplic
   const provider = await startProvider((kind) => kind === 'tutor' ? openQuestion : undefined, { secondNode: true });
   try {
     const chat = await openStudy(page, provider, { email: 'v04-traccia@example.test', topic: 'Due passaggi in ordine' });
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     const dialog = page.getByRole('dialog', { name: 'Verifica privata' });
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });
     const radio = (name: string) => dialog.getByRole('radio', { name, exact: true });

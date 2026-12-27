@@ -250,3 +250,26 @@ it.each(['challenge', 'resolved'])('non ripropone in una nuova chat la sfida in 
     await challenge(await project('Un progetto separato'), false);
   } finally { await close(); }
 }, 120_000);
+
+it('una verifica singola blocca la soluzione solo finché vale la roadmap della prenotazione', async () => {
+  const { project, client, environment, enqueue, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Verifiche e aiuti');
+    const source = await send('Fammi una domanda.', ask);
+    const base = { sessionId, expectedActivationVersion: 1 };
+    enqueue(challengeAnswer);
+    await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), choice: 'challenge', entryId: source.entryId });
+    const last = async () => (await client.getProject(projectId)).conversation!.entries.at(-1)!;
+    await expect.poll(async () => (await last()).example?.phase, { timeout: 20_000 }).toBe('challenge');
+    const entryId = (await last()).entryId;
+    const reveal = () => client.revealExample(projectId, { ...base, entryId, part: 'challenge', commandId: newCommandId() });
+    await environment.stopWorkersGracefully();
+    const booked = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'a3', testOut: true });
+    expect(booked.status).toBe('accepted');
+    await expect(reveal()).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
+    await db.query("UPDATE project_roadmaps SET version = version + 1 WHERE project_id=$1 AND status='approved'", [projectId]);
+    await reveal();
+    expect((await last()).example).toMatchObject({ phase: 'resolved', solution: privates.solution });
+  } finally { await db.end(); await close(); }
+}, 120_000);

@@ -106,7 +106,8 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.purpose = 'study' AND p.level = 1 AND p.final_item IS NOT NULL AND p.item_id IS NOT NULL
        AND p.target_id = ANY($2::text[])
        AND p.final_item->>'status' = 'validated' AND p.final_item->>'memoryMeasurement' = 'none' AND p.final_item->>'type' = ANY($3::text[])
-       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id)
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id
+         AND (a.item->>'itemId' = p.item_id OR practice_material(a.item) = practice_material(p.final_item)))
        AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id = p.work_id AND w.status = 'open' AND w.session_id <> $4)
        AND NOT EXISTS (SELECT 1 FROM target_reviews tr WHERE tr.project_id = p.project_id AND tr.target_id = p.target_id AND tr.target_revision = p.target_revision AND tr.level = p.level)
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)

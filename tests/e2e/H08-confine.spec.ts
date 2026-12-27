@@ -15,7 +15,7 @@ test('una prova avviata altrove chiude la sfida, senza inviare né perdere l’a
   const { pool } = createDatabase(process.env.DATABASE_URL!);
   try {
     const chat = await openStudy(page, provider, { email: 'h08-confine@example.test', topic: 'Misure e limiti' });
-    await expect(chat.getByText(challengeSource)).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: challengeSource })).toBeVisible();
     const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
     await admit(pool, projectId, 'a1', 'reserve');
     const editor = chat.getByLabel('Messaggio al Tutor');

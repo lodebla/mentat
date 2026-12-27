@@ -100,11 +100,17 @@ test('la spiegazione resta distinta dalla seconda citazione, anche se la conferm
     await c('tutor').click();
     await chat.getByRole('button', { name: 'Verifica invio Teach Back' }).click();
     await expect(dialog.getByLabel('La tua spiegazione')).toHaveValue(revised);
+    for (const status of [401, 403]) {
+      await page.route('**/commands/send_tutor_message', (route) => route.fulfill({ status, json: { error: 'access_denied' } }), { times: 1 });
+      await dialog.getByRole('button', { name: 'Riprova invio' }).click();
+      await expect(dialog.getByRole('alert')).toBeFocused();
+      await expect(dialog.getByRole('alert')).toContainText('Conferma non ricevuta');
+    }
     await dialog.getByRole('button', { name: 'Riprova invio' }).click();
     await expect(dialog).toHaveCount(0);
-    expect(posts).toHaveLength(2);
+    expect(posts).toHaveLength(4);
     expect(posts[0]).toMatchObject({ text: revised, teachBack: { strategy: 'spiega', reference } });
-    expect(posts[1]).toEqual(posts[0]);
+    for (const retry of posts.slice(1)) expect(retry).toEqual(posts[0]);
     expect(requests).toHaveLength(2);
     for (const hidden of [quote, original, doubt, sourceId]) expect(requests[1]).not.toContain(hidden);
     const learner = chat.locator('[data-author="learner"]').filter({ hasText: revised });

@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { createDatabase, readConversation } from '../packages/db/src/index';
+import { createDatabase, probeExerciseAdministration, readConversation } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
-import { admit, teach } from './fixtures/adaptive';
+import { admit, recordStudyOutcome, teach } from './fixtures/adaptive';
 import { studyEnvironment } from './fixtures/study';
 import { workedAnswer } from './fixtures/worked-example';
 
@@ -76,6 +76,39 @@ it('separa gli aiuti dalla risposta, conserva ogni rivelazione e non anticipa la
     await expect.poll(async () => (await chat()).status).toBe('idle');
     expect((await chat()).entries.at(-2)?.replyToEntryId).toBe(source.entryId);
     expect(requests.at(-1)).not.toContain(independent.result);
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('un esempio su un richiamo di Beta non sblocca gli esercizi di Alfa dopo due errori', async () => {
+  const { project, client, environment, enqueue, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Ripasso di Beta in Alfa');
+    const { account_id: accountId, created_at: start } = (await db.query('SELECT account_id, created_at FROM projects WHERE id=$1', [projectId])).rows[0];
+    for (const days of [2, 1]) await recordStudyOutcome(db, projectId, accountId, 'a1', new Date(start.getTime() - days * 86_400_000), 'recall', false);
+    await admit(db, projectId, 'a1', 'recall');
+    const probe = () => probeExerciseAdministration(db, {
+      projectId, accountId, sessionId, conceptId: 'a', targetId: 'a1', level: 2, alreadyKnown: true, now: new Date(),
+    });
+    const source = await send('Ripasso', ask);
+    await db.query("UPDATE tutor_entries SET question_node_id='b' WHERE id=$1", [source.entryId]);
+    const blocked = { available: false, reason: 'persistent_error' };
+    expect(await probe()).toEqual(blocked);
+    const chat = async () => (await client.getProject(projectId)).conversation!;
+    const example = async (entryId: string) => {
+      enqueue(workedAnswer);
+      const receipt = await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1,
+        choice: 'example', guided: true, entryId });
+      await expect.poll(async () => (await chat()).entries.at(-1)?.rephraseRequestSeq).toBe(receipt.seq);
+      return (await chat()).entries.at(-1)!.entryId;
+    };
+    const first = await example(source.entryId);
+    expect(await probe()).toEqual(blocked);
+    await example(first);
+    expect(await probe()).toEqual(blocked);
+    const local = await send('Torniamo ad Alfa.', ask);
+    await example(local.entryId);
+    expect(await probe()).toEqual({ available: true });
   } finally { await db.end(); await close(); }
 }, 95_000);
 

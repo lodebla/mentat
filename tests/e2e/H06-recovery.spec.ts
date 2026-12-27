@@ -20,14 +20,14 @@ test('la rete non perde la previsione e una prova sospende il confronto nelle du
   const db = createDatabase(process.env.DATABASE_URL!).pool;
   try {
     const chat = await openStudy(page, provider, { email: 'h06-rete@example.test', topic: 'Replica di dati' });
-    await expect(chat.getByText('Due copie dello stesso dato.')).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Due copie dello stesso dato.' })).toBeVisible();
     const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
     await admit(db, projectId, 'a1');
     const endpoint = `/api/projects/${projectId}`;
     const editor = chat.getByLabel('Messaggio al Tutor');
     await editor.fill('Ho capito la replica.');
     await editor.press('Enter');
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     await editor.fill('/contrast\nritardo');
     await expect(chat.getByTestId('tutor-send')).toBeDisabled();
     await expect(chat.getByTestId('tutor-command')).toContainText('su una riga');

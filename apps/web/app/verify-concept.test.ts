@@ -1,6 +1,6 @@
-import type { Conversation, ExerciseView } from '@mentat/contract';
+import type { Conversation, ExerciseView, ProjectSnapshot } from '@mentat/contract';
 import { expect, it } from 'vitest';
-import { currentVerification, exposed, markKey, matches, openVerification, startEntry, suggest, transition, type Subject, type TabMark, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
+import { currentVerification, exposed, markKey, matches, openVerification, startEntry, suggest, transition, verificationEntry, type Subject, type TabMark, type VerifyAnchor, type VerifyEvent, type VerifySource, type VerifyState } from './verify-concept';
 import { evidence } from './verify-evidence';
 import { destination, type Entry, type PathEvent } from './verify-path';
 
@@ -38,6 +38,19 @@ const run = (state: VerifyState, events: VerifyEvent[], from = source()) => even
 const nodeA = { kind: 'node', id: 'a', title: 'Margine' } as const;
 const pass = exercise('pass');
 const fail = exercise('fail');
+
+it('blocks study help for a reservation or running assessment but not for stock', () => {
+  const project = {
+    projectId, roadmap, focus: { activeSessionId: sessionId, sessions: [{ sessionId, kind: 'study', nodeId: 'a' }] },
+    conversation: { sessionId, status: 'idle', turnId: 'turn' },
+  };
+  const entry = (change: object) => verificationEntry({ ...project, ...change } as ProjectSnapshot);
+  expect(entry({ exercisePreparations: [{ status: 'pending', pendingTestOut: true }] })).toBe('assessment');
+  expect(entry({ exercisePreparations: [{ status: 'pending', pendingSessionId: sessionId }] })).toBe('assessment');
+  expect(entry({ exercisePreparations: [{ status: 'pending' }] })).toMatchObject({ sessionId });
+  expect(entry({ testOut: { status: 'running' } })).toBe('assessment');
+  expect(entry({ pretest: { status: 'running' } })).toBe('assessment');
+});
 
 it('keeps homonyms apart and opens a plan only on a single whole-title match', () => {
   const all = matches(source(), '  ');

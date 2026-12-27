@@ -73,6 +73,28 @@ test('writes to the Tutor while the project is in preparation and reads the conv
     await openOnlyProject(page);
     const preparation = page.getByRole('region', { name: 'Conversazione della preparazione' });
     await expect(preparation).toBeVisible();
+    const sent: string[] = [];
+    page.context().on('request', (r) => {
+      if (r.url().endsWith('/commands/send_preparation_message')) sent.push(r.postDataJSON().text);
+    });
+    const input = preparation.getByLabel('Messaggio al Tutor');
+    await input.fill('/verify tema privato');
+    await input.press('Enter');
+    await expect(input).toHaveValue('/verify tema privato');
+    await expect(preparation.getByRole('alert')).toContainText('studio');
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByTestId('workspace-tab-notebook').click();
+    const notebook = other.getByTestId('notebook-page');
+    await notebook.getByTestId('notebook-tutor').click();
+    const draft = notebook.getByLabel('Messaggio al Tutor');
+    await draft.fill('/verify tema\nseconda riga');
+    await expect(notebook.getByTestId('preparation-send')).toBeDisabled();
+    await expect(notebook.getByRole('alert')).toContainText('studio');
+    await draft.fill('/verify/appunti');
+    await expect(notebook.getByTestId('preparation-send')).toBeEnabled();
+    await other.close();
+    expect(sent).toEqual([]);
     await preparation.getByLabel('Messaggio al Tutor').fill('Perché Join viene prima?');
     await preparation.getByRole('button', { name: 'Invia', exact: true }).click();
     // The message and the answer arrive through the live stream: no reload.

@@ -5,7 +5,7 @@ test('una difficoltà cambia domanda, non chiede una lezione né certifica la ri
   const provider = await startProvider((kind) => kind === 'tutor' ? explainAnswer('Partiamo da Alfa.') : undefined);
   try {
     const chat = await openStudy(page, provider, { email: 'v02-cambio@example.test', topic: 'Applicare una regola' });
-    await expect(chat.getByText('Partiamo da Alfa.', { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Partiamo da Alfa.' })).toBeVisible();
     const input = chat.getByLabel('Messaggio al Tutor');
     const dialog = page.getByRole('dialog', { name: 'Verifica privata' });
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });

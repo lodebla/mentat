@@ -134,8 +134,11 @@ it('only replays an uncertain command verbatim, even when the response has advan
   expect(restored).toMatchObject({ phase: 'uncertain', hidden: true, request: sending.request });
   expect(canSubmit(restored, anchor)).toBe(false);
   expect(transition(transition(restored, { type: 'show' }), { type: 'send', anchor, commandId: afterTurnId })).toEqual(sending);
-  for (const other of [{ ...anchor, conceptId: 'altro' }, { ...anchor, sessionId: commandId }, { ...anchor, expectedActivationVersion: 2 }]) {
-    expect(recoverTeachBack(saved, other)).toEqual(idle);
+  expect(recoverTeachBack(saved, { ...anchor, sessionId: commandId })).toEqual(idle);
+  for (const other of [{ ...anchor, conceptId: 'altro' }, { ...anchor, expectedActivationVersion: 2 }]) {
+    const shown = transition(recoverTeachBack(saved, other), { type: 'show' });
+    expect(shown).toMatchObject({ request: sending.request });
+    expect(canSubmit(shown, other)).toBe(false);
     expect(canSubmit(lost, other)).toBe(false);
   }
   for (const bad of [null, '{', '{}', JSON.stringify({ ...sending.request, replyToEntryId: commandId }), JSON.stringify({ ...sending.request, teachBack: undefined })]) {

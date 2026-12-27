@@ -206,3 +206,22 @@ it('una prova prenotata per la chat ferma le richieste esplicite e l’allenamen
     expect(await view(onB.turnId)).toMatchObject({ state: 'question', practiceTarget: { targetId: 'b1', statement: 'Beta 1' }, item: { itemId: practised } });
   } finally { release.resolve(); await db.end(); await close(); }
 }, 120_000);
+
+it('una prenotazione del Tutor sul nodo lasciato non blocca più la chat', async () => {
+  const { project, client, environment, close } = await studyEnvironment(undefined, { coverage: 'recorded' });
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Cambio nodo');
+    await send('Partiamo dal quadrato.', teach('Conta i quadratini.'));
+    await environment.stopWorkersGracefully();
+    const { chat, move, anchor } = learner(client, db, projectId, sessionId);
+    const at = await anchor();
+    const booked = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'a1' });
+    expect(booked.status).toBe('accepted');
+    await db.query(`UPDATE exercise_preparations SET administration_request = administration_request || jsonb_build_object('tutorTurnId', $2::text, 'conceptId', 'a')
+      WHERE work_id = $1`, [booked.refs.workId, at.turnId]);
+    expect((await chat()).exerciseInFlight).toBe(true);
+    await move('b');
+    expect((await chat()).exerciseInFlight).toBeUndefined();
+  } finally { await db.end(); await close(); }
+}, 120_000);

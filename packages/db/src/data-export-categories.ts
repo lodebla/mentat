@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { notebookMarkdown, type NotebookDocument, type WebResource } from '@mentat/contract';
+import { notebookMarkdown, type ExampleView, type NotebookDocument, type WebResource } from '@mentat/contract';
 import { buildExerciseView } from './assessment';
 import { readConversation } from './tutor-conversation';
 
@@ -75,7 +75,7 @@ const category = (input: Omit<DataExportCategory, 'file' | 'schemaVersion'> & { 
 /** Every entry of a session, as the app shows it to the learner (the conversation view, one page holding all of it). */
 const WHOLE_SESSION = { limit: 2_147_483_646, includeLabFiles: true } as const;
 
-type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[]; webResources?: WebResource[] } & Record<string, unknown>;
+type ShownEntry = { entryId: string; seq: number; author: string; text: string; interrupted?: boolean; example?: ExampleView; artifacts?: ShownArtifact[]; webResources?: WebResource[] } & Record<string, unknown>;
 type ShownArtifact = {
   artifactId: string; type: string; status: string; semanticSummary?: string; svg?: string; note?: string;
   steps?: { text: string; artifacts?: ShownArtifact[] }[];
@@ -148,6 +148,22 @@ function artifactMarkdown(artifact: ShownArtifact, sessionId: string): string {
   return lines.join('\n');
 }
 
+/** The entry text already contains the worked case or situation. Append only the visible follow-up. */
+function exampleMarkdown(example: ExampleView): string {
+  if ('claim' in example) {
+    const cases = `${example.claim}\n\n- A: ${example.caseA}\n- B: ${example.caseB}\n\n`;
+    return example.phase === 'compared' ? cases + `Controesempio: ${example.counterexample}\n\n${example.rule}\n\n` : cases;
+  }
+  if ('decision' in example) {
+    const challenge = `${example.facts}\n\n${example.decision}\n\n`;
+    return example.phase === 'resolved' ? challenge + `${example.solution}\n\n${example.connection}\n\n${example.limit}\n\n` : challenge;
+  }
+  let text = `${example.variable}: ${example.completion.given}\n\n${example.completion.step}\n\n`;
+  if (example.phase !== 'completion') text += `${example.completion.result}\n\n${example.variable}: ${example.independent.given}\n\n`;
+  if (example.phase === 'review') text += `${example.independent.step}\n\n${example.independent.result}\n\n`;
+  return text;
+}
+
 /**
  * A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of
  * each turn; a chat that crossed nodes has a heading where each section after the first starts.
@@ -165,6 +181,7 @@ async function* sessionMarkdown(client: PoolClient, session: { id: string; proje
     }
     const at = times.get(entry.entryId);
     page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${at ? ` — ${at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
+    if (entry.example) page += exampleMarkdown(entry.example);
     for (const artifact of entry.artifacts ?? []) page += `${artifactMarkdown(artifact, session.id)}\n`;
     for (const resource of entry.webResources ?? []) page += `Dal web: ${resource.source} — <${resource.url}>\n\n`;
     if (page.length >= 64 * 1024) {

@@ -108,6 +108,11 @@ const SHAPE = /^\/([A-Za-z]*)(?: (.*))?$/;
 const SINGLE_LINE_ARGUMENT = /^\/(?:verify|recall|socratic|example|contrast|challenge|practice|project|simplify)([\s\p{Cc}][\s\S]*)$/u;
 const LINE_OR_CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
+/** Includes malformed topics, but not quotes or literal paths like /verify/appunti. */
+export function isVerificationDraft(draft: string): boolean {
+  return /^\/verify(?:$|[\s\p{Cc}])/u.test(draft);
+}
+
 export function parseDraft(draft: string): ParsedDraft {
   if (!draft.startsWith('/')) return { kind: 'text' };
   const argument = SINGLE_LINE_ARGUMENT.exec(draft)?.[1];

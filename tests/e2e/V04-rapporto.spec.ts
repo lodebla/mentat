@@ -12,7 +12,7 @@ test('il rapporto distingue richiamo, scelta e autonomia senza dare un voto o in
   const provider = await startProvider((kind) => kind === 'tutor' ? openQuestion : undefined, { secondNode: true });
   try {
     const chat = await openStudy(page, provider, { email: 'v04-rapporto@example.test', topic: 'Ripristino dei dati' });
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
     const progress = async () => {
       const p: ProjectSnapshot = await (await page.request.get(`/api/projects/${projectId}`)).json();

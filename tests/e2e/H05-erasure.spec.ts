@@ -15,7 +15,7 @@ test('una cancellazione in un’altra sessione non elimina gli appunti della gui
   const db = createDatabase(process.env.DATABASE_URL!).pool;
   try {
     const chat = await openStudy(page, provider, { email: 'h05-sessioni@example.test', topic: 'Replica' });
-    await expect(chat.getByText('Seguiamo una scrittura.')).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: 'Seguiamo una scrittura.' })).toBeVisible();
     const [{ projectId }] = await (await page.request.get('/api/projects')).json() as [{ projectId: string }];
     const path = `/api/projects/${projectId}`;
     const { rows: [active] } = await db.query(`SELECT id FROM learning_sessions WHERE project_id=$1 AND status='active'`, [projectId]);

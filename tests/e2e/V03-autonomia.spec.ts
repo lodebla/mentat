@@ -14,7 +14,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
   }, { secondNode: true });
   try {
     const chat = await openStudy(page, provider, { email: 'v03-autonomia@example.test', topic: 'Lettura dalle repliche' });
-    await expect(chat.getByText(question(1), { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question(1) })).toBeVisible();
     const input = chat.getByLabel('Messaggio al Tutor');
     const dialog = page.getByRole('dialog', { name: 'Verifica privata' });
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });
@@ -49,7 +49,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
       await input.fill('Ci penso ancora.');
       await expect(chat.getByTestId('tutor-send')).toBeEnabled();
       await input.press('Enter');
-      await expect(chat.getByText(question(n), { exact: true })).toBeVisible();
+      await expect(chat.getByRole('paragraph').filter({ hasText: question(n) })).toBeVisible();
     };
 
     await open('Alfa');
@@ -170,7 +170,7 @@ test('due tentativi indipendenti danno una conferma personale; copia, confronto 
     await backToChat();
 
     await chat.getByRole('button', { name: 'Un indizio' }).click();
-    await expect(chat.getByText(question(4), { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question(4) })).toBeVisible();
     await open('Alfa');
     await start.click();
     await first.fill(recallText);

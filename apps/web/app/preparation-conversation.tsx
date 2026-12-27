@@ -1,6 +1,7 @@
 'use client';
 
 import { useComposer } from './use-composer';
+import { isVerificationDraft } from './tutor-commands';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { Conversation, ProjectSnapshot, SendPreparationMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
@@ -67,6 +68,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const conversation = snapshot.preparation;
   const sessionId = conversation?.sessionId ?? null;
   const [text, setText] = useState('');
+  const verifying = isVerificationDraft(text);
   const composer = useComposer(text);
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -79,7 +81,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const version = snapshot.focus.activationVersion;
   async function send() {
     const value = text;
-    if (!value.trim() || pending) return;
+    if (!value.trim() || pending || verifying) return;
     setPending(true);
     setMessage('');
     const previous = failedCommand.current;
@@ -146,6 +148,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       : provisional.text && provisional.state === 'streaming' ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
     {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
     {conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{conversation.message}.{conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="preparation-failure-account">Account</a></>}</p><button type="button" data-testid="preparation-retry-turn" disabled={pending} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
+    {verifying && <p role="alert" className="tutor-composer-alert">La verifica privata si usa nella chat di studio. Non invierò il testo al Tutor.</p>}
     {message && <p role="alert" className="tutor-composer-alert">{message}{message !== PREPARATION_CLOSED && <> <a href="/account" data-testid="preparation-error-account">Controlla modelli e provider</a></>}</p>}
     <form className="tutor-composer" onSubmit={submit}><div className="tutor-composer-fields">
       <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
@@ -154,7 +157,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
           <textarea ref={composer} id={composerId} data-testid="preparation-message" rows={1} placeholder="Scrivi al Tutor…" aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
           <div className="tutor-composer-actions">
             {responding && <button type="button" className="ghost" data-testid="preparation-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-            <button type="submit" className="tutor-send" data-testid="preparation-send" disabled={!text.trim()} aria-busy={pending}><Icon name="arrowRight" />Invia</button>
+            <button type="submit" className="tutor-send" data-testid="preparation-send" disabled={!text.trim() || verifying} aria-busy={pending}><Icon name="arrowRight" />Invia</button>
           </div>
         </div>
       </div>

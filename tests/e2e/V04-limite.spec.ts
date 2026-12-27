@@ -9,7 +9,7 @@ test('su telefono il limite è facoltativo, distinto e rettificabile anche inizi
   const provider = await startProvider((kind) => kind === 'tutor' ? openQuestion : undefined, { secondNode: true });
   try {
     const chat = await openStudy(page, provider, { email: 'v04-esempio@example.test', topic: 'La scala della prova' });
-    await expect(chat.getByText(question, { exact: true })).toBeVisible();
+    await expect(chat.getByRole('paragraph').filter({ hasText: question })).toBeVisible();
     const phone = await browser.newContext({ storageState: await page.context().storageState(), hasTouch: true, viewport: { width: 320, height: 568 }, colorScheme: 'dark', reducedMotion: 'reduce' });
     try {
       const tab = await phone.newPage();
