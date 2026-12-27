@@ -283,6 +283,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : verifying ? verifyAnchor ? { kind: 'verify' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire la verifica privata.'
           : !study ? 'La verifica privata si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire la verifica privata.' }
+      : (projecting || recalling) && responding && practice.gate.kind === 'unavailable'
+        ? { kind: 'unavailable' as const, reason: practice.gate.reason }
       : projecting ? localAnchor ? { kind: 'project' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire il compito finale.'
           : !study ? 'Apri il compito finale mentre studi un nodo.'

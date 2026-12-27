@@ -10,15 +10,32 @@ test('H10: guardare il compito non consuma /verify, iniziarlo sì, il testo rest
   const first = 'Calcola l’area del quadrato.';
   const review = 'Hai usato la misura del lato due volte.';
   const feedback = 'Hai scelto di non rispondere: ripartiamo dai lati.';
+  const firstReply = Promise.withResolvers<void>();
   const turns = [
-    teach(first), teach(review),
+    { ...teach(first), hold: firstReply.promise }, teach(review),
     teach(feedback),
   ];
   const provider = await startProvider((kind) => kind === 'tutor' ? turns.shift() : undefined, { secondNode: true });
   const { pool } = createDatabase(process.env.DATABASE_URL!);
   try {
     const chat = await openStudy(page, provider, { email: 'h10-confini@example.test', topic: 'Geometria' });
+    const input = chat.getByLabel('Messaggio al Tutor');
+    const open = chat.getByTestId('tutor-send');
+    try {
+      await expect(chat.getByTestId('tutor-stop')).toBeVisible();
+      for (const command of ['/recall', '/project']) {
+        await input.fill(command);
+        await expect(chat.getByTestId('tutor-command').getByRole('status')).toContainText('Il Tutor sta rispondendo');
+        await expect(open).toBeDisabled();
+      }
+      await expect(input).toHaveValue('/project');
+    } finally {
+      firstReply.resolve();
+    }
     await expect(chat.getByText(first, { exact: true })).toBeVisible();
+    await expect(open).toBeEnabled();
+    await expect(input).toHaveValue('/project');
+    await input.press('Escape');
     const { client, projectId, url } = await studyProject(page);
     await page.goto('about:blank');
     for (const targetId of ['a2', 'a3', 'b1']) await seedPassBeforeClock(projectId, targetId, 2);
@@ -41,10 +58,9 @@ test('H10: guardare il compito non consuma /verify, iniziarlo sì, il testo rest
         sent.push(new URL(request.url()).pathname);
       }
     });
-    const input = chat.getByLabel('Messaggio al Tutor');
     const command = async (text: string) => {
       await input.fill(text);
-      await expect(chat.getByTestId('tutor-send')).toBeEnabled();
+      await expect(open).toBeEnabled();
       await input.press('Enter');
     };
     const capstone = page.getByRole('dialog', { name: 'Compito finale' });
