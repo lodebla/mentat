@@ -1,7 +1,10 @@
-export type ErrorCheck = 'principle' | 'procedure' | 'execution' | 'unknown';
+import { reportedSwap } from './reported-swap';
+
+type ReasoningStep = 'principle' | 'procedure' | 'execution';
+export type ErrorCheck = ReasoningStep | 'digits' | 'roles' | 'completion' | 'unknown';
 export type ErrorCheckProposal =
   | { readonly kind: 'unknown' }
-  | { readonly kind: Exclude<ErrorCheck, 'unknown'>; readonly criterionId: string; readonly basis: string; readonly step: string };
+  | { readonly kind: ReasoningStep | 'comparison'; readonly criterionId: string; readonly basis: string; readonly step: string };
 
 const CONTENT = /[\p{L}\p{N}]/u;
 const SEPARATOR = /^(?:->|=>|[,;=→⇒⟶⟹，；。、،؛＝]|\.(?=\s))/u;
@@ -18,6 +21,7 @@ export function resolveErrorCheck(
   const step = proposal.step.normalize('NFC').trim();
   if (!CONTENT.test(basis) || !CONTENT.test(step) || basis.toLowerCase() === step.toLowerCase()) return 'unknown';
   const text = answer.normalize('NFC');
+  if (proposal.kind === 'comparison') return reportedSwap(text.trim(), basis, step) ?? 'unknown';
   for (let at = text.indexOf(basis); at >= 0; at = text.indexOf(basis, at + 1)) {
     if (!startsClause(text, at)) continue;
     const gap = skipSpace(text, at + basis.length);

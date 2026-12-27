@@ -42,6 +42,24 @@ describe('D01: focus of the Tutor comment after an exercise', () => {
     expect(checkForReturn({ ...evaluated, evidence: { ...evidence, outcome: 'pass' } }, outcomeTurn, proposal)).toBeUndefined();
   });
 
+  it('checks a reported value only on an unanswered requirement of this exercise', () => {
+    const response = { type: 'open_short', text: '12, quindi 21' };
+    const view = { ...evaluated, answer: { kind: 'answer' as const, response } };
+    const compare = { kind: 'comparison', criterionId: 'root', basis: '12', step: '21' } as const;
+    expect(checkForReturn(view, outcomeTurn, compare)).toBe('digits');
+    expect(checkForReturn(view, outcomeTurn, { ...compare, criterionId: 'other' })).toBe('unknown');
+    expect(checkForReturn(view, { ...outcomeTurn, hasQuestion: true }, compare)).toBeUndefined();
+  });
+
+  it('uses the exact space instead of treating a misspelling as a calculation', () => {
+    const response = { type: 'completion', answers: [{ spaceId: 's1', value: 'deviazioene' }] };
+    const view = { ...evaluated, answer: { kind: 'answer' as const, response } };
+    expect(checkForReturn(view, outcomeTurn, { kind: 'unknown' })).toBe('completion');
+    expect(checkForReturn(view, outcomeTurn, proposal)).toBe('completion');
+    expect(checkForReturn({ ...view, evidence: { ...evidence, outcome: 'pass' } }, outcomeTurn, proposal)).toBeUndefined();
+    expect(checkForReturn(view, { ...outcomeTurn, hasQuestion: true }, proposal)).toBeUndefined();
+    expect(checkForReturn(view, { ...outcomeTurn, trigger: 'failure' }, proposal)).toBeUndefined();
+  });
   it('does not treat a choice, an omission and a flagged answer as the same evidence', () => {
     const choice = { kind: 'answer' as const, response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } };
     expect(checkForReturn({ ...evaluated, answer: choice }, outcomeTurn, proposal)).toBe('unknown');

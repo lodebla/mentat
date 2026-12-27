@@ -71,3 +71,89 @@ describe('D01: the check concerns a step of this answer, not the reason a person
     expect(resolveErrorCheck(answer, criteria, proposal)).toBe('unknown');
   });
 });
+
+describe('D02: compare the report with a preceding result, not with a guessed intention', () => {
+  const pair = { kind: 'comparison', criterionId: 'result', basis: '12', step: '21' } as const;
+
+  it.each([
+    ['X supera Y, quindi Y supera X. X supera Y, quindi Y supera X.', 'X supera Y', 'Y supera X', 'roles'],
+    ['Anna precede Luca, perciò Luca precede Anna', 'Anna precede Luca', 'perciò Luca precede Anna', 'roles'],
+    ['Eva è meno rapida di Tea, dunque Tea è meno rapida di Eva', 'Eva è meno rapida di Tea', 'dunque Tea è meno rapida di Eva', 'roles'],
+    ['42 ore, pertanto 24 ore', '42 ore', 'pertanto 24 ore', 'digits'],
+    ['√144 = 12, quindi scrivo 21 min nel report.', '√144 = 12', 'quindi scrivo 21 min nel report', 'digits'],
+    ['Lo verifico. √144=12, quindi 21 min.', '√144=12', '21 min', 'digits'],
+    ['9305, quindi 5309', '9305', '5309', 'digits'],
+    ['A precede B,  Quindi B precede A', 'A precede B', 'B precede A', 'roles'],
+    ['12 min, quindi 21 min', '12 min', '21 min', 'digits'],
+    ['√144=12, quindi scrivo 21 min nel report.', '√144=12', 'quindi scrivo 21 min nel report.', 'digits'],
+    ['12, quindi 21', '12', '21', 'digits'],
+    ['34 quindi 43', '34', '43', 'digits'],
+    ['√144=12, quindi scrivo 21 min nel report', '√144=12', 'quindi scrivo 21 min nel report', 'digits'],
+    ['√144=12, quindi scrivo 21 min nel report', '12', '21 min', 'digits'],
+    ['38 kg, quindi riporto 83 kg.', '38 kg', '83 kg', 'digits'],
+    ['1012, quindi 1021', '1012', '1021', 'digits'],
+    ['B è più disperso di A, quindi scrivo che A è più disperso di B', 'B è più disperso di A', 'A è più disperso di B', 'roles'],
+    ['Anna precede Luca, quindi Luca precede Anna.', 'Anna precede Luca', 'Luca precede Anna', 'roles'],
+  ] as const)('compares %s (%s / %s)', (answer, basis, step, focus) => {
+    expect(resolveErrorCheck(answer, criteria, { ...pair, basis, step })).toBe(focus);
+  });
+
+  it.each([
+    ['X lega Y, quindi Y lega X. X lega Y, quindi Y lega X.', 'X lega Y', 'Y lega X'],
+    ['A ha la stessa media di B, quindi B ha la stessa media di A', 'A ha la stessa media di B', 'quindi B ha la stessa media di A'],
+    ['A equivale a B, quindi B equivale a A', 'A equivale a B', 'B equivale a A'],
+    ['Anna precede ANNA, quindi ANNA precede Anna', 'Anna precede ANNA', 'ANNA precede Anna'],
+    ['Anna precede ANNA, quindi ANNA precede Anna', 'Anna precede ANNA', 'quindi ANNA precede Anna'],
+    ['√144=12, quindi 21 non', '√144=12', 'quindi 21 non'],
+    ['√144=12, quindi 21 non è corretto', '√144=12', 'quindi 21 non è corretto'],
+    ['12 min, quindi 21 min', '12', '21'],
+    ['12, quindi 21 se aumenta il tasso', '12', 'quindi 21 se aumenta il tasso'],
+    ['123 4 5, quindi 5 4 123', '123 4 5', '5 4 123'],
+    ['Se=12, quindi 21', '12', '21'],
+    ['12 non, quindi 21', '12', '21'],
+    ['A non segue B, quindi B non segue A', 'A non segue B', 'B non segue A'],
+    ['12, quindi 21 g in meno', '12', '21 g'],
+    ['12 min, quindi 21', '12 min', '21'],
+    ['Anna e Luca, quindi Luca e Anna', 'Anna e Luca', 'Luca e Anna'],
+    ['12 kg, quindi scrivo 21 kg in più', '12 kg', '21 kg'],
+    ['Non scrivere «Esempio. 12, quindi 21. Fine».', '12', '21'],
+    ['«È falso. 12, quindi 21.', '12', '21'],
+    ['12 min, quindi 21 min', '12 min', '21'],
+    ['12, quindi 21', '1', '21'],
+    ['12 kg, quindi 21 kg', '12 kg', 'quindi 20 kg'],
+    ['21', '12', '21'],
+    ['12,21', '12', '21'],
+    ['12:21', '12', '21'],
+    ['12, 21', '12', '21'],
+    ['12 + 9 = 21', '12', '21'],
+    ['12, quindi 21', '21', '12'],
+    ['12, quindi 21', '12', '20'],
+    ['12, quindi 22', '12', '22'],
+    ['123, quindi 231', '123', '231'],
+    ['12, quindi 210', '12', '21'],
+    ['312, quindi 21', '12', '21'],
+    ['-12, quindi 21', '12', '21'],
+    ['0,12, quindi 21', '12', '21'],
+    ['12, quindi 21,5', '12', '21'],
+    ['12, quindi 21%', '12', '21'],
+    ['12 kg, quindi 21 g', '12 kg', '21 g'],
+    ['12 pezzi, quindi 21 euro', '12 pezzi', 'quindi 21 euro'],
+    ['12, quindi 21 + 4', '12', '21'],
+    ['12, non 32, quindi 21', '12', '21'],
+    ['12, quindi non scrivo 21', '12', '21'],
+    ['media 12 min, quindi scarto 21 min', '12 min', '21 min'],
+    ['A supera B, quindi B non supera A', 'A supera B', 'B non supera A'],
+    ['A supera B, quindi B supera A volte', 'A supera B', 'B supera A'],
+    ['Non A supera B, quindi B supera A', 'A supera B', 'B supera A'],
+    ['A supera B, quindi B è superato da A', 'A supera B', 'B è superato da A'],
+    ['A supera B, quindi A supera B', 'A supera B', 'A supera B'],
+    ['A B, quindi B A', 'A B', 'B A'],
+    ['A è più alto di B, quindi B è meno alto di A', 'A è più alto di B', 'B è meno alto di A'],
+  ] as const)('withholds the comparison for %s (%s / %s)', (answer, basis, step) => {
+    expect(resolveErrorCheck(answer, criteria, { ...pair, basis, step })).toBe('unknown');
+  });
+
+  it('cannot attach a real mismatch to a criterion already satisfied', () => {
+    expect(resolveErrorCheck('12, quindi 21', criteria, { ...pair, criterionId: 'method' })).toBe('unknown');
+  });
+});
