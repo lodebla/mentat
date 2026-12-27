@@ -17,10 +17,11 @@ import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArt
 import { accountNow, chatSectionIdle, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
+import { tutorPlainText } from '../../app/tutor-markdown';
 import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { CriticFocus, IsolatedTutorChoice, ProviderSimulationOutcome } from '@mentat/contract';
-import { challengeTurn, contrastTurn, teachBackTurn, workedExampleTurn, type IsolatedTutorTurn } from '@mentat/llm';
+import { challengeTurn, contrastTurn, simplifyTurn, teachBackTurn, workedExampleTurn, type IsolatedTutorTurn } from '@mentat/llm';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
 import { searchForTurn, webSearchOrigin, type WebRead } from './web-search-permission';
@@ -465,14 +466,22 @@ async function readTutorRequest(pool: Pool, turnId: string, turn: TutorTurn): Pr
   { local: DeliveredAction } | { teachBack: IsolatedTutorTurn | undefined; socratic?: SocraticHelp }
 > {
   if (turn.example_entry_id) {
-    const { rows } = await pool.query<{ choice: 'example' | 'contrast' | 'challenge'; request: string; text: string; question: string | null; options: string[] | null }>(
+    const { rows } = await pool.query<{ choice: 'example' | 'contrast' | 'challenge' | 'simplify'; request: string; text: string; question: string | null; options: string[] | null }>(
       `SELECT e.rephrase_choice AS choice, e.text AS request, original.text, original.question, original.options FROM tutor_entries e
        JOIN tutor_entries original ON original.id=e.rephrase_of AND original.session_id=e.session_id
-       WHERE e.id=$1 AND e.session_id=$2 AND e.rephrase_choice IN ('example', 'contrast', 'challenge')`, [turn.example_entry_id, turn.session_id]);
-    if (!rows[0]) throw new Error('The example request is no longer available.');
+       WHERE e.id=$1 AND e.session_id=$2 AND e.rephrase_choice IN ('example', 'contrast', 'challenge', 'simplify')`, [turn.example_entry_id, turn.session_id]);
+    if (!rows[0]) throw new Error('The rephrase request is no longer available.');
     const { choice, ...material } = rows[0];
     const { request, text, question, options } = await withoutInactiveSources(pool, turn.project_id, material);
-    const source = [text, ...(question && question !== text ? [question] : []), ...(options ?? [])].join('\n');
+    if (choice === 'simplify') {
+      const message = tutorPlainText(text);
+      const prompt = question && tutorPlainText(question);
+      const source = prompt && !message.includes(prompt) ? `${message}\n${prompt}` : message;
+      return { teachBack: simplifyTurn({ conceptId: turn.node_id, request, source }) };
+    }
+    const passages = question && question !== text ? [text, question] : [text];
+    if (options) passages.push(...options);
+    const source = passages.join('\n');
     const context = { conceptId: turn.node_id, request, source };
     if (choice !== 'challenge') return { teachBack: (choice === 'contrast' ? contrastTurn : workedExampleTurn)(context) };
     // Compare across chats in this project. Previous cases never enter the model's context.

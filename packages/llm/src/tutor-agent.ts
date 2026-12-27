@@ -9,6 +9,7 @@ import type { teachBackTurn } from './teach-back';
 import type { workedExampleTurn } from './worked-example';
 import type { contrastTurn } from './contrast';
 import type { challengeTurn } from './challenge';
+import type { simplifyTurn } from './simplify';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
 
@@ -70,7 +71,7 @@ export const PREPARATION_CONCEPT_ID = 'preparazione';
 const preparationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
 const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next'];
 
-export type IsolatedTutorTurn = ReturnType<typeof teachBackTurn | typeof workedExampleTurn | typeof contrastTurn | typeof challengeTurn>;
+export type IsolatedTutorTurn = ReturnType<typeof teachBackTurn | typeof workedExampleTurn | typeof contrastTurn | typeof challengeTurn | typeof simplifyTurn>;
 type TutorSource =
   | { readonly teachBack: IsolatedTutorTurn; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
   | { readonly teachBack?: never; readonly context: unknown; readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;

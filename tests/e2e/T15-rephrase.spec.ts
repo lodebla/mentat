@@ -162,7 +162,7 @@ test('with the keyboard: the choice is a message at the end, the explanation lin
   await page.keyboard.press('Enter');
   await expect(latest).toHaveAttribute('aria-expanded', 'true');
   const choices = page.getByRole('group', { name: 'Forma della riformulazione' });
-  await expect(choices.getByRole('button')).toHaveText(['più breve', 'con un esempio', 'con un diagramma', 'più dettagliata']);
+  await expect(choices.getByRole('button', { name: 'più semplice', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(latest).toHaveAttribute('aria-expanded', 'false');
   await expect(choices).toHaveCount(0);

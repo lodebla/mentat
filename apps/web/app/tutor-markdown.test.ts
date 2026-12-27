@@ -1,11 +1,17 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TutorMarkdown, leadParagraph, markdownBlocks } from './tutor-markdown';
+import { TutorMarkdown, tutorPlainText, leadParagraph, markdownBlocks } from './tutor-markdown';
 
 const html = (text: string) => renderToStaticMarkup(createElement(TutorMarkdown, { text }));
 
 describe('the Tutor’s Markdown', () => {
+  it('keeps facts, not list numbers, link addresses or formatting, in the source of a clarification', () => {
+    expect(tutorPlainText('1. Puoi entrare **solo se** hai *il pass*.\n2. Vedi [RFC 9110](https://example.test/rfc9110).'))
+      .toBe('Puoi entrare solo se hai il pass.\nVedi RFC 9110.');
+    expect(tutorPlainText('La foto\u00adsintesi\u200b richiede \u2066luce\u2069.')).toBe('La fotosintesi richiede luce.');
+    expect(tutorPlainText('Usa `x * y * z`.\n```\n1. **dato**\n```')).toBe('Usa x * y * z.\n1. **dato**');
+  });
   it('keeps a numbered list whole across blank lines, with the numbers as written', () => {
     expect(markdownBlocks('Passi:\n\n2. Primo\n\n3. Secondo\n   continua\n\nFine')).toEqual([
       { kind: 'paragraph', lines: ['Passi:'] },

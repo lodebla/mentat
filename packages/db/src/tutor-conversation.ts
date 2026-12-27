@@ -117,17 +117,22 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; question: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; question_node_id: string | null; feedback_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null;
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; question: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null; question_node_id: string | null; feedback_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null;
+    rephrase_source_seq: number | null;
+    rephrase_request: { seq: number; choice: RephraseChoice } | null;
     worked_example: TutorExample | null; example_phase: ExampleView['phase'] | null }>(
     `SELECT latest.*, CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND NOT latest.interrupted THEN
        (SELECT activity_technique FROM tutor_turns WHERE id=latest.turn_id) END AS activity_technique,
      CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
-       SELECT request.seq FROM tutor_entries request
+       SELECT original.seq FROM tutor_entries original WHERE original.id=latest.rephrase_of AND original.session_id=$1
+     ) END AS rephrase_source_seq,
+     CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
+       SELECT jsonb_build_object('seq', request.seq, 'choice', request.rephrase_choice) FROM tutor_entries request
        JOIN tutor_turns taking ON taking.id=request.turn_id JOIN tutor_turns answering ON answering.id=latest.turn_id
        WHERE request.session_id=$1 AND request.author='learner' AND request.delivery_status='delivered'
          AND request.rephrase_of=latest.rephrase_of AND request.seq < latest.seq AND taking.ordinal <= answering.ordinal
        ORDER BY request.seq DESC LIMIT 1
-     ) END AS rephrase_request_seq,
+     ) END AS rephrase_request,
      CASE WHEN $3::int IS NOT NULL AND latest.feedback_question_id IS NOT NULL
        AND latest.seq=(SELECT max(seq) FROM tutor_study_entries WHERE session_id=$1 AND author='tutor') THEN (
        SELECT question.question_node_id FROM tutor_entries question WHERE question.id=latest.feedback_question_id
@@ -314,7 +319,9 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
-      ...(entry.rephrase_request_seq !== null ? { rephraseRequestSeq: Number(entry.rephrase_request_seq) } : {}),
+      ...(entry.rephrase_source_seq !== null ? { rephraseSourceSeq: Number(entry.rephrase_source_seq) } : {}),
+      ...(entry.rephrase_request && { rephraseRequestSeq: entry.rephrase_request.seq }),
+      ...(entry.rephrase_request?.choice === 'simplify' ? { simplified: true as const } : {}),
       ...(entry.activity_technique ? { activityLabel: STUDY_STRATEGIES[entry.activity_technique].label } : {}),
       ...(entry.teach_back ? { teachBack: entry.teach_back } : {}),
       ...(entry.worked_example && entry.example_phase ? { example: exampleView(entry.worked_example, entry.example_phase) } : {}),
@@ -519,7 +526,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, activity, teachBack, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, failedTurnId, now } = input;
   const passage = input.passage ? { sourceId: input.passage.sourceId, version: input.passage.version, start: input.passage.start, end: input.passage.end } : undefined;
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}${rephrase.topic ? `: ${rephrase.topic}` : ''}` : input.text;
-  const standalone = rephrase?.choice === 'contrast' || rephrase?.choice === 'challenge';
+  const standalone = rephrase?.choice === 'contrast' || rephrase?.choice === 'challenge' || rephrase?.choice === 'simplify';
   const isolated = !!rephrase?.guided || standalone;
   // The command identity covers the files through their digests, not their contents.
   const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(passage ? { passage } : {}), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
@@ -597,7 +604,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     if (rephrase) {
       if (rephrase.guided && rephrase.choice !== 'example') return { kind: 'invalid_request', message: 'La guida richiede un esempio.' };
-      if (isolated && kind !== 'study') return { kind: 'invalid_request', message: 'Apri una chat di studio per usare gli esempi guidati, i confronti e le sfide.' };
+      if (isolated && kind !== 'study') return { kind: 'invalid_request', message: 'Apri una chat di studio per chiedere questo aiuto.' };
       const target = await scope.client.query(`SELECT 1 FROM tutor_study_entries e WHERE id=$1 AND session_id=$2 AND author='tutor' AND NOT interrupted
         AND ($4::text IS NULL OR COALESCE(e.question_node_id, e.node_id, $4) = $4)
         AND (NOT $3::boolean OR NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>e.seq))`,

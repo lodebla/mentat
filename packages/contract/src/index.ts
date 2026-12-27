@@ -1709,7 +1709,7 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast'), Type.Literal('challenge')]);
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast'), Type.Literal('challenge'), Type.Literal('simplify')]);
 export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
 /** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
 export const RephraseTutorEntryRequestSchema = Type.Object({
@@ -1929,8 +1929,10 @@ export const ConversationEntrySchema = Type.Object({
   example: Type.Optional(ExampleViewSchema),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
+  rephraseSourceSeq: Type.Optional(Type.Integer({ minimum: 1 })),
   /** The learner choice this explanation answers, even when other choices on the same entry were queued. */
   rephraseRequestSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+  simplified: Type.Optional(Type.Literal(true)),
   /** On the learner entry of a «Riformula» choice. */
   choice: Type.Optional(RephraseChoiceSchema),
   options: Type.Optional(Type.Array(Type.String())),

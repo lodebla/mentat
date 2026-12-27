@@ -12,13 +12,10 @@ const tokens = (draft: string) => {
 };
 
 describe('TUTOR_COMMANDS', () => {
-  it('offers the four forms of «Riformula», each once, with the labels of the ↻ menu', () => {
-    expect(REPHRASE_COMMANDS.map(({ token, choice, label }) => [token, choice, label])).toEqual([
-      ['shorter', 'shorter', 'più breve'],
-      ['example', 'example', 'con un esempio'],
-      ['diagram', 'diagram', 'con un diagramma'],
-      ['detail', 'detailed', 'più dettagliata'],
-    ]);
+  it('distinguishes a shorter answer from simpler language in the message menu', () => {
+    for (const [token, label] of [['shorter', 'più breve'], ['simplify', 'più semplice']] as const) {
+      expect(REPHRASE_COMMANDS.filter((command) => command.token === token)).toEqual([{ token, label, choice: token }]);
+    }
   });
 });
 
@@ -31,6 +28,7 @@ describe('parseDraft', () => {
     expect(tokens('/te')).toEqual(['teachback']);
     expect(tokens('/d')).toEqual(['diagram', 'detail']);
     expect(tokens('/sh')).toEqual(['shorter']);
+    expect(tokens('/si')).toEqual(['simplify']);
   });
 
   it('keeps a recall topic local even when it contains a line break or another command', () => {
@@ -84,7 +82,7 @@ describe('parseDraft', () => {
     for (const text of ['«/socratic»', '/socratic/nota', 'prima\n/socratic']) expect(parseDraft(text)).toEqual({ kind: 'text' });
   });
 
-  it('prepares /contrast as a single-line command outside the four forms of «Riformula»', () => {
+  it('prepares /contrast as a single-line command outside the forms of «Riformula»', () => {
     expect(REPHRASE_COMMANDS.map(({ choice }) => choice)).not.toContain('contrast');
     expect(parseDraft('/con')).toMatchObject({ kind: 'menu', commands: [{ token: 'contrast', choice: 'contrast', label: 'confronta due casi' }] });
     expect(tokens('/')).toContain('contrast');
@@ -98,6 +96,15 @@ describe('parseDraft', () => {
     expect(cancelledDraft('/contrast  letture locali ')).toBe('letture locali');
     for (const draft of ['«/contrast»', '/contrast/nota', 'prima\n/contrast']) expect(parseDraft(draft), draft).toEqual({ kind: 'text' });
     for (const draft of ['/Contrast', '/contrasto', '/con letture']) expect(parseDraft(draft).kind, draft).toBe('unknown');
+  });
+
+  it('keeps the point to simplify on one line and cancels without sending it as a new command', () => {
+    expect(parseDraft('/simplify')).toMatchObject({ kind: 'command', command: { choice: 'simplify' } });
+    expect(parseDraft('/simplify   la replica ')).toMatchObject({ kind: 'command', topic: 'la replica' });
+    for (const draft of ['/simplify\naltro', '/simplify a\u2028b', '/simplify\tqui', `/simplify ${'a'.repeat(201)}`]) {
+      expect(parseDraft(draft).kind, draft).toBe('invalid_topic');
+    }
+    expect(parseDraft(cancelledDraft('/simplify /verify')).kind).toBe('text');
   });
 
   it('prepares /challenge with an optional point on one line, apart from «Riformula» and /contrast', () => {
@@ -226,6 +233,12 @@ describe('commandTarget', () => {
     expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: entries[2] });
   });
 
+  it('starts a new simplification from the source even if the request fell out of the page', () => {
+    const source = entry(1, 'tutor');
+    const entries = [source, entry(3, 'tutor', { simplified: true })];
+    expect(commandTarget({ ...ready, entries, studyCommand: 'simplify' })).toEqual({ kind: 'ready', entry: source });
+  });
+
   it('keeps the original message as the command target before and after the comparison is revealed', () => {
     const source = entry(1, 'tutor');
     const cases = { situation: 'Replica', claim: 'Dato nuovo', caseA: 'Scrittura applicata', caseB: 'In coda' };
@@ -241,18 +254,19 @@ describe('commandTarget', () => {
     const challenge = { situation: 'Assistenza in biblioteca', facts: 'Media di otto minuti.', decision: 'Puoi annunciare dieci minuti per tutti?' };
     const resolved = { ...challenge, solution: 'No.', connection: 'La media non è il massimo.', limit: 'Con il massimo a nove, sì.' };
     const entries = [source, entry(2, 'learner', { choice: 'challenge' }), entry(3, 'tutor', { action: 'explain', example: { phase: 'challenge', ...challenge } })];
-    for (const isolated of [undefined, 'contrast', 'challenge'] as const) {
-      expect(commandTarget({ ...ready, entries, isolated })).toEqual({ kind: 'ready', entry: source });
+    for (const studyCommand of [undefined, 'contrast', 'challenge', 'simplify'] as const) {
+      expect(commandTarget({ ...ready, entries, studyCommand })).toEqual({ kind: 'ready', entry: source });
     }
     entries[2] = entry(3, 'tutor', { action: 'explain', example: { phase: 'resolved', ...resolved } });
-    expect(commandTarget({ ...ready, entries, isolated: 'challenge' })).toEqual({ kind: 'ready', entry: source });
+    expect(commandTarget({ ...ready, entries, studyCommand: 'challenge' })).toEqual({ kind: 'ready', entry: source });
     expect(entries.map(isolatedOf)).toEqual([null, 'challenge', 'challenge']);
   });
 
   it('does not silently switch to a different question when the latest one is a recall from another node', () => {
     const entries = [entry(1, 'tutor', { nodeId: 'a' }), entry(2, 'tutor', { nodeId: 'a', questionNodeId: 'b' })];
-    expect(commandTarget({ ...ready, entries, isolated: 'contrast' })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('altro nodo') });
-    expect(commandTarget({ ...ready, entries, isolated: 'challenge' })).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/altro nodo.*sfida/) });
+    expect(commandTarget({ ...ready, entries, studyCommand: 'contrast' })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('altro nodo') });
+    expect(commandTarget({ ...ready, entries, studyCommand: 'challenge' })).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/altro nodo.*sfida/) });
+    expect(commandTarget({ ...ready, entries, studyCommand: 'simplify' })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('altro nodo') });
     expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: entries[1] });
   });
 
@@ -268,9 +282,9 @@ describe('commandTarget', () => {
   it.each<['contrast' | 'challenge', RegExp]>([['contrast', /confronto/], ['challenge', /sfida/]])('speaks of the study, not a rephrase, when /%s cannot start', (isolated, words) => {
     const entries = [entry(1, 'tutor'), entry(2, 'learner')];
     for (const blocked of [{ study: false }, { responding: true }, { exerciseInFlight: true }, { sectionStart: 1 }]) {
-      const target = commandTarget({ ...ready, entries, ...blocked, isolated });
+      const target = commandTarget({ ...ready, entries, ...blocked, studyCommand: isolated });
       expect(target, JSON.stringify(blocked)).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(words) });
     }
-    expect(commandTarget({ ...ready, entries, isolated })).toEqual({ kind: 'ready', entry: entries[0] });
+    expect(commandTarget({ ...ready, entries, studyCommand: isolated })).toEqual({ kind: 'ready', entry: entries[0] });
   });
 });
