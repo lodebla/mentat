@@ -40,7 +40,7 @@ export function currentRephrase(point: Rephrases['point'], entries: Conversation
 
 export function beginRephrase(state: Rephrases, request: RephraseTutorEntryRequest, origin: Origin | null): Rephrases {
   const pending = state.pending.filter(({ request: previous }) => previous.expectedActivationVersion === request.expectedActivationVersion
-    && (previous.entryId !== request.entryId || previous.choice !== request.choice || previous.topic !== request.topic));
+    && (previous.entryId !== request.entryId || previous.choice !== request.choice || previous.topic !== request.topic || previous.guided !== request.guided));
   pending.push({ request, origin, result: 'uncertain' });
   return { pending, point: state.point };
 }

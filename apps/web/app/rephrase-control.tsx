@@ -2,14 +2,11 @@
 
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { InlineMarkdown } from './tutor-markdown';
-import { TOPIC_MAX_LENGTH, REPHRASE_COMMANDS, type CommandTarget, type ParsedDraft, type RephraseCommand, type TutorCommand } from './tutor-commands';
+import { ISOLATED, isIsolated, TOPIC_MAX_LENGTH, REPHRASE_COMMANDS, type CommandTarget, type Isolated, type ParsedDraft, type RephraseCommand, type TutorCommand } from './tutor-commands';
 
-/**
- * ↻ under a Tutor message: the only control, named «Riformula», opens the four forms. It is always shown under the latest Tutor
- * message and appears on the earlier ones with the mouse or the keyboard focus (styles.css); the parent does not render it
- * during an exercise. The choice is sent as a command; the explanation arrives at the end of the conversation.
- */
-export function RephraseControl({ entryId, latest, onChoose }: { entryId: string; latest: boolean; onChoose: (command: RephraseCommand) => void }) {
+export function RephraseControl({ entryId, latest, simplifyBlock, onChoose }: {
+  entryId: string; latest: boolean; simplifyBlock: string | undefined; onChoose: (command: RephraseCommand) => void;
+}) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -23,15 +20,23 @@ export function RephraseControl({ entryId, latest, onChoose }: { entryId: string
   return <div className={latest ? 'tutor-rephrase tutor-rephrase-latest' : 'tutor-rephrase'} onKeyDown={keyDown}>
     <button ref={toggle} type="button" data-testid={`tutor-rephrase-${entryId}`} aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
     {open && <div role="group" aria-label="Forma della riformulazione">
-      {REPHRASE_COMMANDS.map((command) => <button key={command.choice} type="button" data-testid={`tutor-rephrase-${entryId}-${command.choice}`} onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(command); }}>{command.label}</button>)}
+      {REPHRASE_COMMANDS.map((command) => <button key={command.choice} type="button" data-testid={`tutor-rephrase-${entryId}-${command.choice}`}
+        disabled={command.choice === 'simplify' && !!simplifyBlock}
+        aria-describedby={command.choice === 'simplify' && simplifyBlock ? `simplify-block-${entryId}` : undefined}
+        onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(command); }}>{command.label}</button>)}
+      {simplifyBlock && <small id={`simplify-block-${entryId}`} role="status">{simplifyBlock}</small>}
     </div>}
   </div>;
 }
 
-/** «Riformulazione di: …» above the new explanation, with the start of the original text it points to. */
-export function RephrasedFrom({ original }: { original: string | undefined }) {
-  if (original === undefined) return <p><small>Riformulazione di un messaggio precedente</small></p>;
-  return <p><small>Riformulazione di: «<InlineMarkdown text={excerptOf(original)} />»</small></p>;
+export function RephrasedFrom({ original, isolated, sourceSeq, loading, onOriginal }: {
+  original: string | undefined; isolated: Isolated | null; sourceSeq?: number; loading: boolean; onOriginal: (seq: number) => void;
+}) {
+  const label = isolated ? ISOLATED[isolated].from : 'Riformulazione di';
+  return <p><small>{label}{original === undefined ? ' un messaggio precedente'
+    : <>{isolated ? ' ' : ': '}«<InlineMarkdown text={excerptOf(original)} />»</>}</small>
+    {sourceSeq !== undefined && <> <button type="button" className="ghost small" disabled={loading} onClick={() => onOriginal(sourceSeq)}>Vai all’originale</button></>}
+  </p>;
 }
 
 function excerptOf(text: string): string {
@@ -49,9 +54,17 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
     : 'Scrivi solo la scelta su una riga, dopo /feynman e uno spazio.';
   if (parsed.kind === 'invalid_topic') return parsed.length > TOPIC_MAX_LENGTH
     ? `Accorcia l’argomento (${parsed.length}/${TOPIC_MAX_LENGTH}). Alcuni simboli contano doppio.`
-    : 'Scrivi l’argomento su una riga, senza caratteri di controllo.';
+    : 'Scrivi l’argomento su una riga, dopo uno spazio, senza caratteri di controllo.';
   if (target.kind === 'unavailable') return target.reason;
   if (parsed.kind === 'menu') return 'Tocca un comando o usa le frecce e Invio.';
+  if (target.kind === 'verify') return 'Apri una verifica privata, senza voto né invio.';
+  if (target.kind === 'recall') return 'Scrivi senza vedere la chat. Non invii nulla e il ripasso non cambia.';
+  if (target.kind === 'project') return 'Scegli una competenza e prepara un elaborato. Non invii nulla e il ripasso non cambia.';
+  if (target.kind === 'practice') return 'Cerca un obiettivo del nodo, poi scegli se allenarti o fare una prova valutata.';
+  if (target.kind === 'socratic') return 'Una domanda alla volta. Solo “Dimmelo” chiede la spiegazione al Tutor.';
+  if (parsed.command.choice === 'simplify') return 'Il Tutor usa parole più semplici. Controlla in quali casi vale la spiegazione. Nessun voto.';
+  if (parsed.command.choice === 'example') return 'Vedi un esempio svolto, poi prova con dati diversi. Nessun voto.';
+  if (isIsolated(parsed.command.choice)) return ISOLATED[parsed.command.choice].hint;
   if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
@@ -73,10 +86,22 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
       {parsed.commands.map((command) => <li key={command.token} id={commandOptionId(id, command)} role="option" aria-selected={command === active} data-testid={`tutor-command-${command.token}`}
         onMouseDown={(event) => event.preventDefault()} onClick={() => onComplete(command)}><code>/{command.token}</code> {command.label}</li>)}
     </ul>}
-    {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary"><strong>Versione {parsed.command.label}</strong> di «<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary">{isIsolated(parsed.command.choice)
+      ? <><strong>{ISOLATED[parsed.command.choice].title}</strong>{parsed.topic && <> su «{parsed.topic}»</>} · Da </>
+      : <><strong>Versione {parsed.command.label}</strong> di </>}«<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'teachback' && <p className="tutor-command-summary">
       {parsed.command.token === 'feynman' ? <><strong>Critico</strong>{parsed.topic && <> · {parsed.topic}</>}</>
         : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'verify' && <p className="tutor-command-summary">
+      <strong>Verifica privata</strong> · {parsed.topic ?? 'Scegli il concetto'}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'recall' && <p className="tutor-command-summary">
+      <strong>Richiamo a memoria</strong>{parsed.topic && <> · {parsed.topic}</>}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'project' && <p className="tutor-command-summary">
+      <strong>Compito finale</strong>{parsed.topic && <> · {parsed.topic}</>}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'practice' && <p className="tutor-command-summary">
+      <strong>Esercizi</strong> · {parsed.topic ?? 'Scegli un obiettivo'}{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'socratic' && <p className="tutor-command-summary">
+      <strong>Guida passo passo</strong> · {parsed.topic ?? 'Punto attuale'}{note && <small> · {note}</small>}</p>}
     <div className="tutor-command-foot">
       <span role="status" id={`${id}-status`} className="tutor-command-status">{commandHint(parsed, target)}</span>
       <button type="button" className="ghost small" data-testid="tutor-command-cancel" onClick={onCancel}>Annulla</button>
@@ -84,13 +109,14 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
   </div>;
 }
 
-export function FailedCommand({ label, topic, original, status, disabled, onRetry, onDiscard }: {
-  label: string; topic: string | undefined; original: string | undefined; status: 'uncertain' | 'refused' | 'retrying'; disabled: boolean; onRetry: () => void; onDiscard: () => void;
+export function FailedCommand({ command, topic, original, status, disabled, blockedReason, onRetry, onDiscard }: {
+  command: RephraseCommand; topic: string | undefined; original: string | undefined; status: 'uncertain' | 'refused' | 'retrying'; disabled: boolean; blockedReason: string | undefined; onRetry: () => void; onDiscard: () => void;
 }) {
   const retrying = status === 'retrying';
+  const [label, request] = isIsolated(command.choice) ? [ISOLATED[command.choice].title, ISOLATED[command.choice].request] : [command.label, `la riformulazione ${command.label}`];
   return <p className="tutor-command-failed" data-testid="tutor-command-failed" aria-busy={retrying}>
-    <span role={retrying ? 'status' : 'alert'}>↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {retrying ? 'Attendo la conferma.' : status === 'uncertain' ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'}</span>
-    <button type="button" className="small" data-testid="tutor-command-retry" aria-label={`Riprova la riformulazione ${label}`} disabled={disabled} onClick={onRetry}>Riprova</button>
-    <button type="button" className="ghost small" data-testid="tutor-command-discard" aria-label={`Annulla la riformulazione ${label}`} disabled={retrying} onClick={onDiscard}>Annulla</button>
+    <span role={retrying ? 'status' : 'alert'}>↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {retrying ? 'Attendo la conferma.' : status === 'uncertain' ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'} {blockedReason}</span>
+    <button type="button" className="small" data-testid="tutor-command-retry" aria-label={`Riprova ${request}`} disabled={disabled || !!blockedReason} onClick={onRetry}>Riprova</button>
+    <button type="button" className="ghost small" data-testid="tutor-command-discard" aria-label={`Annulla ${request}`} disabled={retrying} onClick={onDiscard}>Annulla</button>
   </p>;
 }

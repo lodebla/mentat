@@ -10,6 +10,42 @@ const draft = transition(idle, { type: 'open', anchor, seed: { topic: 'Margine' 
 const written = transition(draft, { type: 'edit', patch: { text: 'Ricavo meno costo.', strategy: 'spiega' } });
 const sending = transition(written, { type: 'send', anchor, commandId });
 
+it('opens one point and sends only its reference, retaining the command if the acknowledgement is lost', () => {
+  const question = { entryId: commandId, text: 'Su quale prezzo?', options: ['80', '100'] };
+  const guide = transition(idle, { type: 'guide', anchor, point: { title: 'Sconto', question } });
+  expect(transition(guide, { type: 'close' })).toEqual(idle);
+  expect(transition(guide, { type: 'send', anchor: { ...anchor, afterTurnId: commandId }, commandId })).toEqual(guide);
+  const result = transition(guide, { type: 'send', anchor, commandId });
+  const request = { sessionId, commandId, expectedActivationVersion: 1, text: 'Spiegami la domanda selezionata.',
+    teachBack: { conceptId: anchor.conceptId, afterTurnId, strategy: 'socratic', point: { questionEntryId: question.entryId } } };
+  expect(result).toEqual({ phase: 'sending', request });
+  expect(transition(result, { type: 'send', anchor, commandId: sessionId })).toEqual(result);
+  const retry = transition(recoverTeachBack(JSON.stringify(request), anchor), { type: 'show' });
+  expect(transition(retry, { type: 'send', anchor, commandId: sessionId })).toEqual(result);
+  for (const [topic, point] of [['Sconto', 'topic'], ['Spiegami il concetto attuale.', 'topic'], [undefined, 'node']] as const) {
+    const state = transition(idle, { type: 'guide', anchor, point: { title: 'Prezzo', topic } });
+    expect(transition(state, { type: 'send', anchor, commandId })).toEqual({ phase: 'sending', request: {
+      ...request, text: topic ?? 'Spiegami il concetto attuale.', teachBack: { conceptId: anchor.conceptId, afterTurnId, strategy: 'socratic', point },
+    } });
+  }
+});
+
+it('distinguishes a dismissed send, a reload and a refusal that arrives after dismissal', () => {
+  const guide = transition(idle, { type: 'guide', anchor, point: { title: 'Prezzo' } });
+  const posted = transition(guide, { type: 'send', anchor, commandId });
+  if (posted.phase !== 'sending') throw new Error('Invio mancante');
+  const hidden = transition(posted, { type: 'close' });
+  expect(canSubmit(hidden, anchor)).toBe(false);
+  expect(transition(hidden, { type: 'accepted', commandId })).toEqual(idle);
+  const refused = transition(hidden, { type: 'refused', commandId, reason: 'exercise' });
+  expect(refused).toMatchObject({ phase: 'refused', hidden: true });
+  expect(transition(refused, { type: 'show' })).toMatchObject({ phase: 'refused', reason: 'exercise' });
+  expect(canSubmit(transition(refused, { type: 'show' }), anchor)).toBe(false);
+  const recovered = recoverTeachBack(JSON.stringify(posted.request), anchor);
+  expect(transition(hidden, { type: 'uncertain', commandId })).toEqual(recovered);
+  expect(canSubmit(transition(recovered, { type: 'show' }), anchor)).toBe(true);
+});
+
 it('prepares, switches role or exits without a command. Only an explicit send uses the edited text and the last choice', () => {
   expect(canSubmit(draft, anchor)).toBe(false);
   expect(transition(written, { type: 'close' })).toEqual(idle);
@@ -104,5 +140,20 @@ it('only replays an uncertain command verbatim, even when the response has advan
   }
   for (const bad of [null, '{', '{}', JSON.stringify({ ...sending.request, replyToEntryId: commandId }), JSON.stringify({ ...sending.request, teachBack: undefined })]) {
     expect(recoverTeachBack(bad, anchor)).toEqual(idle);
+  }
+});
+
+it('restores a pending notebook submission with the exact reference, never as a quote or a critic choice', () => {
+  const reference = { sourceId: afterTurnId, version: 3, start: 17, end: 27 };
+  const opened = transition(idle, { type: 'open', anchor, seed: { reference, text: 'Prima idea', strategy: 'spiega' } });
+  expect(canSubmit(transition(opened, { type: 'edit', patch: { strategy: 'critico', choice: 'Una scelta' } }), anchor)).toBe(false);
+  for (const strategy of ['allievo', 'spiega', undefined] as const) {
+    const revised = transition(opened, { type: 'edit', patch: { text: 'Dopo il confronto', strategy } });
+    const sent = transition(revised, { type: 'send', anchor, commandId });
+    const request = { sessionId, commandId, expectedActivationVersion: 1, text: 'Dopo il confronto',
+      teachBack: { afterTurnId, conceptId: anchor.conceptId, reference, ...(strategy ? { strategy } : {}) } };
+    expect(sent).toStrictEqual({ phase: 'sending', request });
+    const recovered = recoverTeachBack(JSON.stringify(request), anchor);
+    expect(transition(transition(recovered, { type: 'show' }), { type: 'send', anchor, commandId: sessionId })).toStrictEqual(sent);
   }
 });

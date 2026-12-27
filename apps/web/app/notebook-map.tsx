@@ -83,6 +83,8 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.sourceId}-${link.end}`;
     const repeat = repeats.get(link.linkId);
     const mark = link.markId ? markById.get(link.markId) : undefined;
+    const label = link.explanation ? 'Tua spiegazione' : link.author === 'learner' ? 'Tua domanda'
+      : !link.clipped ? 'Consultata dal Tutor' : source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor';
     const quoteId = `${base}-${link.linkId}-q`;
     const messageId = `${base}-${link.linkId}-m`;
     return (
@@ -101,10 +103,10 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
         </div>
         <div className="notebook-link-message">
           <p className="notebook-link-meta">
-            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : !link.clipped ? 'Consultata dal Tutor' : source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor'}</Badge>
+            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{label}</Badge>
             <span>{sessionNames.get(link.sessionId)} · messaggio {link.seq}</span>
           </p>
-          <p id={messageId} className="notebook-link-text">{link.author === 'learner' ? 'Spiegami questo passaggio' : link.message}</p>
+          <p id={messageId} className="notebook-link-text">{link.author === 'learner' && !link.explanation ? 'Spiegami questo passaggio' : link.message}</p>
           <button type="button" className="small" data-testid={`notebook-chat-${buttonId}`} aria-describedby={messageId} onClick={() => onChat(link)}>
             <Icon name="chat" />Apri il messaggio
           </button>
@@ -138,13 +140,21 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
 
   const sessionGroup = (sessionId: string) => {
     const own = bySession.get(sessionId)!;
-    const asked = own.filter((link) => link.author === 'learner').length;
+    let explanations = 0;
+    let asked = 0;
+    for (const link of own) {
+      if (link.explanation) explanations++;
+      else if (link.author === 'learner') asked++;
+    }
+    const counts = [plural(asked, 'tua domanda', 'tue domande')];
+    if (explanations) counts.push(plural(explanations, 'tua spiegazione', 'tue spiegazioni'));
+    counts.push(plural(own.length - asked - explanations, 'consultazione del Tutor', 'consultazioni del Tutor'));
     return (
       <li key={sessionId} className="notebook-group">
         <div className="notebook-group-head">
           <h3 className="notebook-group-title"><Icon name="chat" /><span>{sessionNames.get(sessionId)}</span></h3>
         </div>
-        <Connections id={sessionId} label={`${plural(asked, 'tua domanda', 'tue domande')} · ${plural(own.length - asked, 'consultazione del Tutor', 'consultazioni del Tutor')}`}>
+        <Connections id={sessionId} label={counts.join(' · ')}>
           {own.map((link) => row(link, 'message'))}
         </Connections>
       </li>

@@ -23,7 +23,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
   const commentGate = Promise.withResolvers<void>();
   /** The explanation of t2 waits at the provider until the browser's project reads are held. */
   const explainGate = Promise.withResolvers<void>();
-  /** The answer to the learner's later message never comes during the test: its message is the later event. */
+  /** The answer to the later message waits until the panel has caught up with the explanation of t2. */
   const laterGate = Promise.withResolvers<void>();
   /** The drafts of t3 are held at the provider: its item is being prepared for the whole test. */
   const t3Gate = Promise.withResolvers<void>();
@@ -201,7 +201,7 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     await expect(chat.getByText('Prima vediamo la FULL JOIN.')).toBeVisible();
     await expect.poll(() => held).toBeGreaterThan(0);
     // A later learner message moves the shown conversation past the read the explanation started. It answers the opening question as
-    // «Rispondi» does, with the question it replies to: a typed message alone would wait for the Tutor's verdict, which never comes here.
+    // «Rispondi» does, with the question it replies to: a typed message alone would wait for the Tutor's verdict.
     const focus = (await client.getProject(projectId)).focus;
     const opening = (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Benvenuto: quale join usi di solito?')!;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Di solito uso la LEFT JOIN.', replyToEntryId: opening.entryId });
@@ -223,6 +223,19 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     expect(ask && send).toBeTruthy();
     expect(send!.x + send!.width).toBeLessThanOrEqual(360);
     expect(Math.abs((ask!.y + ask!.height) - (send!.y + send!.height))).toBeLessThan(12);
+
+    laterGate.resolve();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const otherTrial = practice.getByTestId('practice-start-t2');
+    await expect(otherTrial).toBeEnabled();
+    const booked = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't3' });
+    expect(booked.status).toBe('accepted');
+    await page.reload();
+    await expect(practice.getByText('Sto preparando la prova. Si aprirà nella chat.')).toBeVisible();
+    await expect(otherTrial).toBeDisabled();
+    await expect(page.getByTestId('tutor-ask-exercise')).toBeDisabled();
+    await composer.fill('/practice CROSS JOIN');
+    await expect(page.getByTestId('tutor-send')).toBeDisabled();
   } finally {
     commentGate.resolve();
     explainGate.resolve();

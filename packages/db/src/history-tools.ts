@@ -30,7 +30,7 @@ interface ProjectRef { readonly id: string; readonly topic: string }
 
 const NOT_ARCHIVED = `COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
   ORDER BY transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
-const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted AND e.teach_back IS NULL";
+const VISIBLE_ENTRY = `e.delivery_status = 'delivered' AND NOT e.interrupted AND e.teach_back IS NULL`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNAVAILABLE_SESSION: HistoryError = { error: HISTORY_TOOL_TEXTS.unavailableSession };
 
@@ -90,7 +90,7 @@ export async function listSessions(client: Queryable, caller: HistoryCaller, inp
   const limit = clamp(input.limit, caller.limits.listSessionsDefault, caller.limits.listSessionsMax);
   const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string | null; kind: SessionKind; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null; nodes: string[] | null }>(
     `SELECT s.id, s.project_id, p.topic, s.node_id, s.kind, s.status, s.started_at, s.suspended_at,
-            (SELECT count(*) FROM tutor_entries e WHERE e.session_id = s.id AND ${VISIBLE_ENTRY}) AS messages,
+            (SELECT count(*) FROM tutor_study_entries e WHERE e.session_id = s.id AND ${VISIBLE_ENTRY}) AS messages,
             (SELECT array_agg(c.previous_node_id ORDER BY c.seq) || array_agg(c.node_id ORDER BY c.seq) FROM tutor_node_changes c WHERE c.session_id = s.id) AS nodes,
             (SELECT c.text FROM context_summaries c
              WHERE c.session_id = s.id AND c.kind = 'continuity' AND c.invalidated_at IS NULL
@@ -134,7 +134,7 @@ export async function searchHistory(client: Queryable, caller: HistoryCaller, in
   const limit = clamp(input.limit, caller.limits.searchDefault, caller.limits.searchMax);
   const rows = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; session_id: string; project_id: string; node_id: string | null; kind: SessionKind; topic: string; at: Date | null }>(
     `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, COALESCE(e.node_id, s.node_id) AS node_id, s.kind, p.topic, ev.occurred_at AS at
-     FROM tutor_entries e
+     FROM tutor_study_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      JOIN projects p ON p.id = e.project_id
      LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
@@ -191,7 +191,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   // One ordered log of messages and outcomes: the limit and the cursors apply to it as a whole, so an outcome is never between two pages.
   const log = `SELECT * FROM (
        SELECT 'message' AS kind, e.seq, e.id, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at, NULL::text AS target_id, NULL::int AS level, NULL::text AS outcome, NULL::boolean AS dont_know, e.node_id
-       FROM tutor_entries e LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
+       FROM tutor_study_entries e LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
        WHERE e.session_id = $1 AND ${VISIBLE_ENTRY}
        UNION ALL
        SELECT 'outcome', ev.seq, a.id, NULL, NULL, NULL, NULL, NULL, a.answered_at, a.target_id::text, (a.item->>'level')::int, x.outcome::text, (a.answer->>'kind' = 'dont_know'), NULL

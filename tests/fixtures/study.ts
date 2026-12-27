@@ -11,7 +11,7 @@ export const unassignedSuggestion = {
 
 /** A local provider and a real installation. Answer queues and cookies belong to this caller only. */
 export async function studyEnvironment(reviewer?: (request: string) => ProviderAnswer, options: {
-  pluginDirectory?: string; exercise?(tools: string[], request: string): ProviderAnswer | Promise<ProviderAnswer>;
+  pluginDirectory?: string; coverage?: 'covered' | 'recorded'; exercise?(tools: string[], request: string): ProviderAnswer | Promise<ProviderAnswer>;
 } = {}) {
   const answers: ProviderAnswer[] = [];
   const requests: string[] = [];
@@ -20,10 +20,10 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
     requests.push(body);
     return answers.shift();
   }, { secondNode: true, reviewer, exercise: options.exercise });
-  const environment = await createTestEnvironment({ startWeb: true, startWorker: true, pluginDirectory: options.pluginDirectory }).catch(async (error) => { await provider.close(); throw error; });
+  const environment = await createTestEnvironment({ startWeb: true, startWorker: true, pluginDirectory: options.pluginDirectory, coverage: options.coverage }).catch(async (error) => { await provider.close(); throw error; });
   const close = async () => { try { await environment.close(); } finally { await provider.close(); } };
   let cookie = '';
-  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (url, options) => {
+  const connect = () => new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (url, options) => {
     const headers = new Headers(options?.headers);
     if (cookie) headers.set('cookie', cookie);
     const response = await fetch(url, { ...options, headers });
@@ -31,6 +31,7 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
     if (updated) cookie = updated.split(';', 1)[0]!;
     return response;
   } });
+  const client = connect();
   try {
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'studio@example.test', password: 'a-good-test-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${provider.url}\n`);
@@ -67,5 +68,5 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
     }
     return { projectId, sessionId, begin, send };
   }
-  return { client, environment, requests, project, close, enqueue: (...calls: ProviderAnswer[]) => answers.push(...calls) };
+  return { client, connect, environment, requests, project, close, enqueue: (...calls: ProviderAnswer[]) => answers.push(...calls) };
 }

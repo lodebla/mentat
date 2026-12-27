@@ -13,7 +13,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { closePreparationSession, exerciseLeftBehind, moveChatToNode, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
+import { chatLeftTarget, closePreparationSession, exerciseLeftBehind, moveChatToNode, readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 import { accountPlanDay } from './review-plan';
 
 type Queryable = Pool | PoolClient;
@@ -110,14 +110,10 @@ export async function suspendLearningSession(client: PoolClient, sessionId: stri
  * node left is not administered in the chat any more (its panel shows the current node only), the request ends like an unavailable one.
  */
 export async function chatLeftTargetNode(client: Queryable, input: { projectId: string; sessionId: string; targetId: string; workId: string }): Promise<boolean> {
-  // Only a change of node after the request counts: an item asked for on a node (even for a target of another one) is shown there.
-  const left = await client.query(
-    `SELECT 1 FROM learning_sessions s, project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target
-     WHERE s.id = $2 AND s.kind = 'study' AND r.project_id = $1 AND r.status = 'approved' AND target->>'id' = $3
-       AND target->>'conceptId' IS DISTINCT FROM s.node_id
-       AND EXISTS (SELECT 1 FROM tutor_node_changes c, work_items w WHERE c.session_id = s.id AND w.id = $4 AND c.seq > w.accepted_seq)`,
+  const found = await client.query<{ moved: boolean }>(
+    `SELECT ${chatLeftTarget('$1', '$2', '$3', '(SELECT w.accepted_seq FROM work_items w WHERE w.id = $4)')} AS moved`,
     [input.projectId, input.sessionId, input.targetId, input.workId]);
-  return left.rowCount !== 0;
+  return found.rows[0]!.moved;
 }
 
 export async function readProjectSessionFocus(client: Queryable, projectId: string): Promise<JsonObject> {

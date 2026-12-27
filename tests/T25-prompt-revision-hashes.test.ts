@@ -93,7 +93,11 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'tutor-prompt-v28': '27350f5dbdea164b',
     'tutor-prompt-v29': 'de0b0a5564a6ce78',
     'tutor-prompt-v30': '02358c74ecd9c86e',
-    'tutor-prompt-v31': '27136f9ffc5f2ade' },
+    'tutor-prompt-v31': '27136f9ffc5f2ade',
+    'tutor-prompt-v32': '4a90585fb02b6f64',
+    'tutor-prompt-v33': '761435e6232823b8',
+    'tutor-prompt-v34': '7a5c1311d5219371',
+    'tutor-prompt-v35': '189aa95efb345d21' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea', 'solver-prompt-v2': '681675eb5155fffe' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff', 'exercise-generator-prompt-v4': '6241e97731c7cd12', 'exercise-generator-prompt-v5': 'f8f852d506053948', 'exercise-generator-prompt-v6': 'f548c2d2f06a6bd9', 'exercise-generator-prompt-v7': '5ba49b902df53ae2', 'exercise-generator-prompt-v8': '7b1650d5a57e5a1c', 'exercise-generator-prompt-v9': '53bfb39f0f34c757', 'exercise-generator-prompt-v10': 'c34b722d2f06e525',
     'exercise-generator-prompt-v11': 'ab93870c757d69ed',
@@ -109,7 +113,9 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'artifact-generator-prompt-v6': '3e18629a010b4e49' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
-  tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6', 'tutor-rules-v5': '2576c08bd1c5ee61' },
+  tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6', 'tutor-rules-v5': '2576c08bd1c5ee61', 'tutor-rules-v6': 'c5749a03d504fad4',
+    'tutor-rules-v7': '69e5eeb3a1414c54',
+    'tutor-rules-v8': '0bfac917da70d333' },
 };
 
 const CURRENT: Readonly<Record<keyof typeof PROMPT_SOURCES, { readonly revision: string; readonly where: string }>> = {

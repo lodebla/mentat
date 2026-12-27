@@ -87,9 +87,11 @@ export type TutorTurnDecision =
       readonly turnFailed: boolean;
     };
 
-/** The four forms of «Riformula», in the words the learner sees and the Tutor reads. */
-export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed';
-export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata' };
+export const REPHRASE_LABELS = {
+  shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata', contrast: 'confronta due casi',
+  challenge: 'applica il principio a un caso nuovo', simplify: 'più semplice',
+} as const;
+export type RephraseChoice = keyof typeof REPHRASE_LABELS;
 
 function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>): { reason: TutorRejectionReason; feedback: string } | undefined {
   if (typeof state.mode === 'object') {

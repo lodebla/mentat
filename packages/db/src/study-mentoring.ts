@@ -67,7 +67,7 @@ export async function setStudyCoach(pool: Pool, input: SetStudyCoachRequest & { 
         technique=EXCLUDED.technique,experiment_id=EXCLUDED.experiment_id,waiting_enabled=EXCLUDED.waiting_enabled,updated_at=EXCLUDED.updated_at`,
       [projectId, version, p.minutes, p.technique, p.experiment ? ctx.experimentId ?? randomUUID() : null, p.waitingEnabled, now]);
       if (!p.waitingEnabled) {
-        const closed = await client.query<{ session_id: string; id: string }>("UPDATE waiting_practices SET status='discarded',closed_at=$2 WHERE project_id=$1 AND status='open' RETURNING session_id,id", [projectId, now]);
+        const closed = await client.query<{ session_id: string; id: string }>("UPDATE waiting_practices SET status='discarded',closed_at=$2 WHERE project_id=$1 AND status='open' AND NOT targeted RETURNING session_id,id", [projectId, now]);
         for (const row of closed.rows) await appendProjectEvent(client, { projectId, sessionId: row.session_id, type: 'waiting_practice_changed', now, causedBy: commandId,
           refs: { sessionId: row.session_id }, data: { practiceId: row.id } });
       }
@@ -99,7 +99,7 @@ export async function setStudyCoach(pool: Pool, input: SetStudyCoachRequest & { 
 /** A new exercise, correct answer, or change of subject ends a series of explanations and requests. */
 async function interaction(db: Queryable, scope: Scope, hint: boolean) {
   const history = await db.query<{ action: string; hint_level: StudyCoachInput['hintLevel'] | null; question_outcome: string | null; interrupted: boolean }>(
-    `SELECT e.action,g.hint_level,e.question_outcome,e.interrupted FROM tutor_entries e LEFT JOIN study_guidance g ON g.entry_id=e.id
+    `SELECT e.action,g.hint_level,e.question_outcome,e.interrupted FROM tutor_study_entries e LEFT JOIN study_guidance g ON g.entry_id=e.id
      WHERE e.session_id=$1 AND e.author='tutor' AND e.teach_back IS NULL AND e.seq > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id=$1),0)
        AND e.seq > COALESCE((SELECT max(p.seq) FROM project_events p WHERE p.session_id=$1 AND p.event_type='exercise_administered'),0)
      ORDER BY e.seq DESC LIMIT 12`, [scope.sessionId]);

@@ -585,8 +585,8 @@
       "file": "packages/db/src/quality-telemetry.ts",
       "scope": "readFacts",
       "via": "query",
-      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string; outcome: 'pass…",
-      "fingerprint": "63f1c145c7eb5621",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; choice: string }>( `SELECT e.id, e.project_id, p.account_id, e.content_seq AS s…",
+      "fingerprint": "4fd12d55889134ca",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [
@@ -599,8 +599,8 @@
       "file": "packages/db/src/quality-telemetry.ts",
       "scope": "readFacts",
       "via": "query",
-      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; choice: string }>( `SELECT e.id, e.project_id, p.account_id, e.content_seq AS s…",
-      "fingerprint": "81769db3d862d257",
+      "call": "client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string; outcome: 'pass…",
+      "fingerprint": "63f1c145c7eb5621",
       "unchecked": "sql+arity+rows",
       "count": 1,
       "reasons": [

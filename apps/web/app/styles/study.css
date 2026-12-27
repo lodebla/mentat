@@ -328,8 +328,12 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-callout[data-tone="warning"] { background: var(--warning-soft); } .tutor-callout[data-tone="warning"] > .icon { color: var(--warning); }
 .tutor-callout[data-tone="danger"] { background: var(--danger-soft); } .tutor-callout[data-tone="danger"] > .icon { color: var(--danger); }
 .tutor-older { display: flex; justify-content: center; }
+.tutor-scroll[data-follow-end] { overflow-anchor: none; }
+.tutor-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0; border: 0; margin: 0; padding: 0; }
+.tutor-history:disabled .exercise-answers details:not([open]) { display: none; }
+.tutor-scroll[tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* An empty thread is not a box: a quiet line where the first message will be. */
-.tutor-scroll > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
+.tutor-scroll > .empty-state, .tutor-history > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
 .tutor-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 /* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */
 .tutor-entry { min-width: 0; max-width: min(72ch, 100%); padding-block: 0.5rem; scroll-margin-top: 1.5rem; overflow-wrap: anywhere; }
@@ -397,13 +401,17 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 /* Composer */
 /* The global form rule starts its items (block layout honours it too): the fields span the composer. */
 .tutor-composer { display: block; justify-items: stretch; margin-top: 0.5rem; }
+.tutor-composer[hidden] { display: none; }
 /* The global fieldset rule starts its items; the composer spans the whole conversation column. */
 .tutor-composer-fields { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0.45rem; min-width: 0; padding: 0; border: 0; }
 .tutor-composer-alert { margin: 0; }
 .tutor-return { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; padding-inline: 0.5rem 0.15rem; background: var(--surface-2); border-radius: var(--r-inner); }
 .tutor-return > span { flex: 1; min-width: 0; color: var(--muted); font-size: 0.93rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recall-strip > span { flex: 1 0 auto; }
 .tutor-return > button { min-width: 44px; min-height: 44px; }
 .tutor-return > button:first-of-type { color: var(--accent-text); }
+.study-coach.spontaneous-recall::backdrop { background: var(--surface); }
+.spontaneous-recall .recall-first { margin: 0; padding: 0.6rem 0.75rem; border-radius: var(--r-inner); background: var(--surface-2); color: var(--fg-strong); white-space: pre-wrap; }
 .tutor-reply-to { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding: 0.35rem 0.4rem 0.35rem 0.7rem; border-radius: var(--r-inner); background: var(--warning-soft); font-size: 0.84rem; }
 .tutor-reply-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* DOCK: «Chiedi un esercizio» with a question still waiting for the learner asks first, in the dock, above the composer. */
@@ -412,7 +420,7 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-exercise-confirm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .tutor-exercise-confirm-actions > button { min-height: 40px; }
 .tutor-command { display: grid; gap: 0.35rem; padding: 0.5rem; border-radius: var(--r-inner); background: var(--surface-3); }
-.tutor-command [role="listbox"] { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0.4rem; }
+.tutor-command [role="listbox"] { list-style: none; margin: 0; padding: 3px; max-height: 36dvh; overflow-y: auto; scroll-padding-block: 3px; overscroll-behavior: contain; display: grid; grid-auto-rows: max-content; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 0.4rem; }
 .tutor-command [role="option"] { margin: 0; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: 44px; padding: 0.3rem 0.5rem; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--surface); color: var(--fg-strong); cursor: pointer; }
 .tutor-command [role="option"]:hover { background: var(--hover); }
 .tutor-command [role="option"][aria-selected="true"] { border-color: var(--accent-line); color: var(--accent-text); outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -437,7 +445,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-composer-actions > button { min-height: 40px; }
 /* Give the input its own line when the controls would crowd the draft. */
 @media (max-width: 36rem) {
-  .tutor-return > span { display: none; }
+  .tutor-return:not(.recall-strip) > span { display: none; }
+  .recall-strip > span { flex-basis: 100%; }
   .tutor-return > button:first-of-type { margin-inline-end: auto; }
   .tutor-composer-box textarea { order: -2; flex: 1 0 100%; }
   .tutor-composer-actions { margin-inline-start: auto; flex-wrap: wrap; }
@@ -724,6 +733,7 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
      sticks while scrolling and where it rests at the end are the same edge, so it never rises over a blank band before stopping. */
   .roadmap-screen[data-view="study"] { padding-bottom: 0; }
   .tutor-composer { position: sticky; bottom: 0; z-index: 2; margin-inline: calc(-1 * var(--sheet-pad)); margin-bottom: 0; padding: 0.5rem var(--sheet-pad) calc(0.5rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); }
+  .recall-strip { position: sticky; bottom: env(safe-area-inset-bottom, 0px); z-index: 2; }
   .node-detail-cta { justify-items: stretch; flex-basis: 100%; }
   .node-detail-cta > button { width: 100%; }
   .exercise-panel { padding: 1rem; }

@@ -11,6 +11,8 @@ const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
   'R09-pretest.spec.ts': { coverage: 'recorded' },
   'T09-exercise-return.spec.ts': { coverage: 'recorded' },
   'TAUGHT-practice.spec.ts': { coverage: 'recorded' },
+  'H07-practice.spec.ts': { coverage: 'recorded' },
+  'H07-stop.spec.ts': { coverage: 'recorded' },
 };
 
 /** Specs that meet the V10 «se… allora» box: in every other spec each new account has already answered «Non ora», so the Tutor starts at once. */

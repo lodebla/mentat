@@ -7,11 +7,13 @@ import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
 import { learnedObjectives } from './project-state';
-import { chatExercise, chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
+import { chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
+import { chatExercise } from './practice-request';
+import { useVerification } from './verify-concept-dialog';
 import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
-import { StudyPractice } from './study-practice';
+import { practiceRefusal, PracticeNotice, StudyPractice, useStudyPractice } from './study-practice';
 import { AttachmentsView } from './attachments-view';
 import { classificationLabels, PretestPanel, TestOutPanel } from './assessment-panels';
 import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
@@ -283,6 +285,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [view, setView] = useState<'project' | 'study' | 'resume' | 'next' | 'closed'>('project');
+  const verification = useVerification(snapshot);
+  const practice = useStudyPractice(snapshot, client, onReload);
   const [resuming, setResuming] = useState<{ exerciseId: string; archived?: boolean } | null>(null);
   const [expandedId, setExpandedId] = useState<string>();
   const expanded = expandedId !== undefined;
@@ -704,17 +708,18 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       <h4>Conosci già questo argomento?</h4>
       <p className="node-checks-lede">Puoi verificare tutto il nodo o un solo obiettivo. Supera la prova senza aiuti per segnare l’obiettivo come appreso. Per esercitarti durante lo studio, scegli «Mettiti alla prova» nella conversazione.</p>
       <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />
+      {practice.gate.kind === 'preparing' && <PracticeNotice practice={practice} />}
       {proposal.targets.filter((target) => target.conceptId === node.id).map((target) => {
         const last = snapshot.exercises?.findLast((exercise) => exercise.targetId === target.id && !exercise.sessionId);
         return <div className="node-check" key={target.id}>
-        <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === target.id} onClick={() => {
+        <button type="button" data-testid={`verify-target-${target.id}`} disabled={choice.busy || practice.gate.kind === 'preparing'} aria-busy={choice.busy && verifying === target.id} onClick={() => {
           setVerifying(target.id);
           setChoice({ busy: true, message: '' });
           void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, testOut: true })
             .then(() => client.getProject(snapshot.projectId)).then(onReload)
             .then(() => setChoice({ busy: false, message: '' }))
-            .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'
-              ? 'Hai già una prova aperta: rispondi prima a quella.' : 'Verifica non disponibile. Puoi continuare con la chat.' }))
+            .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.status === 409
+              ? practiceRefusal(error) : 'Verifica non disponibile. Puoi continuare con la chat.' }))
             .finally(() => setVerifying(undefined));
         }}><Icon name="check" />Verifica questo obiettivo: {target.statement}</button>
         <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
@@ -836,6 +841,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         <div className="roadmap-study" data-side={sideShown || undefined}><section className="roadmap-study-main">
           {!away && <ReturnPlanPrompt client={client} gate={returnPlan} />}
           <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} holdStart={returnPlan.holdTutor}
+            onVerify={verification.open} practice={practice}
             start={<StudyStartCard busy={choice.busy} message={choice.message} onPick={pickNode} onMap={() => openMap('study')}
               nodes={recommendations.slice(0, 3).map(({ conceptId, access }) => ({ conceptId, access, title: proposal.concepts.find((item) => item.id === conceptId)?.title ?? conceptId }))} />}
             // The blocks of the thread that are not messages, in the order they matter: today's review, a change to the roadmap waiting for
@@ -870,7 +876,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <div className="study-panel-head"><h2>Mappa ed esercizi</h2><button type="button" autoFocus={!wideWindow} className="icon-button" data-testid={`study-side-close-${snapshot.projectId}`} aria-label="Chiudi il pannello" onClick={closeSide}><Icon name="x" /></button></div>
           <div className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => openMap('study', id)} states={states} changes={changes} outcomes={marks} compact /></div>
           <div className="roadmap-study-side">
-            <StudyPractice key={`${activeSessionId}:${active}`} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
+            <StudyPractice practice={practice} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
             <AttachmentsView snapshot={snapshot} client={client} />
             <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           </div>
@@ -889,5 +895,6 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       </section>}
       {qa}
     </dialog>}
+    {verification.dialog}
   </>;
 }

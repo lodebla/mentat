@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, readConversation } from '../packages/db/src/index';
 import { expect, it } from 'vitest';
-import { HINT_REQUEST_MESSAGE } from '../packages/contract/src/index';
+import { HINT_REQUEST_MESSAGE, type Conversation } from '../packages/contract/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { studyEnvironment } from './fixtures/study';
 import { recordStudyOutcome } from './fixtures/adaptive';
@@ -59,6 +59,34 @@ it('propone la tecnica richiesta al vero Tutor e sale di un solo indizio alla vo
     const choices = await db.query('SELECT g.hint_level, g.technique FROM study_guidance g JOIN tutor_entries e ON e.id=g.entry_id WHERE g.session_id=$1 ORDER BY e.seq', [sessionId]);
     expect(choices.rows.map((row) => row.hint_level)).toEqual([0, 1, 2, 0]);
     expect(choices.rows[0].technique).toBe('analogy');
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('segna come indizio la domanda guida chiesta con «Un indizio», non la domanda neutra né la spiegazione che segue', async () => {
+  const { project, client, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, send } = await project('Il piano inclinato');
+    const neutral = 'Che cosa cambia se il piano è più ripido?';
+    const asked = await send('Partiamo', { name: 'ask', args: { conceptId: 'a', intent: 'Ragionare', presentation: { message: neutral }, question: neutral, targetIds: ['a1'], response: { kind: 'free_text' } } });
+    const guide = 'Pensa alla componente del peso lungo il piano: cresce o cala?';
+    const hinted = await send(HINT_REQUEST_MESSAGE, { name: 'ask', args: { conceptId: 'a', intent: 'Guidare', presentation: { message: guide }, question: guide, targetIds: ['a1'], response: { kind: 'free_text' } } });
+    const later = await send('Ora ci provo da solo', explainAnswer('Va bene, prova.'));
+    const conversation = (await client.getProject(projectId)).conversation!;
+    const shown = (entryId: string) => conversation.entries.find((entry) => entry.entryId === entryId)!;
+    expect(shown(hinted.entryId)).toMatchObject({ action: 'ask', text: guide, nodeId: 'a', hint: true });
+    expect(shown(asked.entryId)).toMatchObject({ action: 'ask', text: neutral, nodeId: 'a' });
+    expect(shown(asked.entryId)).not.toHaveProperty('hint');
+    expect(shown(later.entryId)).not.toHaveProperty('hint');
+    // A free reply the Tutor gave no verdict on is only a candidate: the explanation after it is not feedback on an answer.
+    expect(shown(later.entryId)).not.toHaveProperty('feedbackNodeId');
+    expect(conversation.entries.filter((entry) => 'questionNodeId' in entry)).toEqual([]);
+    expect(conversation.entries.filter((entry) => entry.hint).map((entry) => entry.entryId)).toEqual([hinted.entryId]);
+    expect(JSON.stringify(conversation)).not.toMatch(/hint_?level/i);
+    // The Tutor's own context (the whole log) carries no mark of the hint.
+    const whole = await readConversation(db, projectId, undefined, 'all') as Conversation;
+    expect(whole.entries.map((entry) => entry.entryId)).toEqual(expect.arrayContaining([asked.entryId, hinted.entryId, later.entryId]));
+    expect(whole.entries.filter((entry) => 'hint' in entry || 'questionNodeId' in entry || 'feedbackNodeId' in entry)).toEqual([]);
   } finally { await db.end(); await close(); }
 }, 95_000);
 

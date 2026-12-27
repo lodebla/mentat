@@ -11,6 +11,8 @@ import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from 
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
 import { LibraryChangeSchema } from './artifact-library';
+import { PracticeAnchorSchema } from './waiting-practice';
+import { ExampleViewSchema } from './worked-example';
 
 export * from './notebook';
 export * from './web-search';
@@ -20,6 +22,7 @@ export * from './plugins';
 export * from './waiting-practice';
 export * from './artifact-library';
 export * from './marketplace';
+export * from './worked-example';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -924,6 +927,7 @@ export const AdministerExerciseRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   targetId: PrepareExerciseRequestSchema.properties.targetId,
   testOut: Type.Optional(Type.Boolean()),
+  study: Type.Optional(PracticeAnchorSchema),
   /** TAUGHT: the learner says they already know the target (the side panel's «Lo so già»): a study exercise starts even if nothing covered it. */
   alreadyKnown: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
@@ -1001,6 +1005,12 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+  /** A pending trial that will be delivered to this chat. A background refill has no recipient. */
+  pendingSessionId: Type.Optional(UuidSchema),
+  /** A pending standalone test-out has no chat and holds study exercises across the project. */
+  pendingTestOut: Type.Optional(Type.Literal(true)),
+  /** The question can be used for practice only, not for a graded trial. */
+  practiceOnly: Type.Optional(Type.Literal(true)),
   /** Present when this preparation replaces a retired item; a held or failed one is a «sostituzione non riuscita» with `failure` as the reason. */
   replacesItemId: Type.Optional(Type.String()),
   /** Present when this is «Riprova generazione» of the failed replacement with this work id. */
@@ -1572,6 +1582,7 @@ export const AttachmentUploadSchema = Type.Object({
  * it never turns a question into coverage.
  */
 export const EXERCISE_REQUEST_MESSAGE = 'Vorrei fare un esercizio.';
+export const SOCRATIC_NODE_MESSAGE = 'Spiegami il concetto attuale.';
 
 const TutorTopicSchema = Type.String({
   minLength: 1, maxLength: 200,
@@ -1599,21 +1610,37 @@ const TeachBackChoiceSchema = Type.Object({
   strategy: Type.Optional(TeachBackStrategySchema),
 }, { additionalProperties: false });
 export type TeachBackChoice = Static<typeof TeachBackChoiceSchema>;
+const SocraticChoiceSchema = Type.Object({
+  strategy: Type.Literal('socratic'),
+  point: Type.Union([
+    Type.Literal('node'), Type.Literal('topic'),
+    Type.Object({ questionEntryId: UuidSchema }, { additionalProperties: false }),
+  ]),
+}, { additionalProperties: false });
+export type IsolatedTutorChoice = TeachBackChoice | Static<typeof SocraticChoiceSchema>;
 const teachBackAnchor = { conceptId: Type.String({ minLength: 1 }), afterTurnId: UuidSchema };
 const TeachBackRequestSchema = Type.Union([
   Type.Object({
     ...teachBackAnchor, topic: Type.Optional(TutorTopicSchema),
     strategy: Type.Optional(Type.Union([Type.Literal('spiega'), Type.Literal('allievo')])),
+    /** The notebook passage the explanation recalls: the server quotes it from its own copy and links it to the learner's message. */
+    reference: Type.Optional(NotebookPassageSchema),
   }, { additionalProperties: false }),
   Type.Object({
     ...teachBackAnchor, strategy: Type.Literal('critico'), critic: Type.Union([Type.Literal('choice'), Type.Literal('answer')]),
   }, { additionalProperties: false }),
+  Type.Object({ ...teachBackAnchor, ...SocraticChoiceSchema.properties }, { additionalProperties: false }),
 ]);
 export type TeachBackRequest = Static<typeof TeachBackRequestSchema>;
 const TeachBackEntrySchema = Type.Union([
   Type.Object({ ...TeachBackChoiceSchema.properties, choiceEntryId: Type.Optional(UuidSchema) }, { additionalProperties: false }),
   Type.Object({ entryId: UuidSchema, role: TeachBackStrategySchema }, { additionalProperties: false }),
   Type.Object({ entryId: UuidSchema, role: Type.Literal('critico'), move: CriticMoveSchema, turnId: UuidSchema }, { additionalProperties: false }),
+  SocraticChoiceSchema,
+  Type.Object({
+    entryId: UuidSchema, role: Type.Literal('socratic'), conceptId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    questionSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+  }, { additionalProperties: false }),
 ]);
 
 export const SendTutorMessageRequestSchema = Type.Object({
@@ -1688,8 +1715,7 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-/** The four forms of «Riformula». «Mostrami il codice» is added with the Repository spec on the same contract. */
-export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed')]);
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast'), Type.Literal('challenge'), Type.Literal('simplify')]);
 export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
 /** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
 export const RephraseTutorEntryRequestSchema = Type.Object({
@@ -1697,8 +1723,15 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
   entryId: UuidSchema,
   choice: RephraseChoiceSchema,
   topic: Type.Optional(TutorTopicSchema),
+  guided: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
+export const RevealExampleRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  entryId: UuidSchema,
+  part: Type.Union([Type.Literal('completion'), Type.Literal('independent'), Type.Literal('contrast'), Type.Literal('challenge')]),
+}, { additionalProperties: false });
+export type RevealExampleRequest = Static<typeof RevealExampleRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
 export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
 const ArtifactControlValuesSchema = Type.Union([
@@ -1887,6 +1920,12 @@ export const ConversationEntrySchema = Type.Object({
   text: Type.String(),
   /** ONECHAT: the node the entry belongs to (the node of its turn); absent in the conversation of the preparation. */
   nodeId: Type.Optional(Type.String()),
+  /** The question's concept when it differs from the chat section (`nodeId`). */
+  questionNodeId: Type.Optional(Type.String()),
+  /** Node of the answer assessed by the latest Tutor message. Only on the learner's page. */
+  feedbackNodeId: Type.Optional(Type.String()),
+  /** The learner requested a hint, even if the Tutor responded with a question. */
+  hint: Type.Optional(Type.Literal(true)),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise'), Type.Literal('open_node')])),
   interrupted: Type.Optional(Type.Literal(true)),
   interruptionReason: Type.Optional(Type.Literal('fermata da te')),
@@ -1897,12 +1936,16 @@ export const ConversationEntrySchema = Type.Object({
   /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
   hasQuestion: Type.Optional(Type.Literal(true)),
+  questionText: Type.Optional(Type.String()),
   activityLabel: Type.Optional(Type.String({ minLength: 1 })),
   teachBack: Type.Optional(TeachBackEntrySchema),
+  example: Type.Optional(ExampleViewSchema),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
+  rephraseSourceSeq: Type.Optional(Type.Integer({ minimum: 1 })),
   /** The learner choice this explanation answers, even when other choices on the same entry were queued. */
   rephraseRequestSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+  simplified: Type.Optional(Type.Literal(true)),
   /** On the learner entry of a «Riformula» choice. */
   choice: Type.Optional(RephraseChoiceSchema),
   options: Type.Optional(Type.Array(Type.String())),
@@ -1916,6 +1959,8 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   turnId: Type.Optional(UuidSchema),
+  /** Last study turn when a comparison follows it. Commands still check turnId. */
+  studyTurnId: Type.Optional(UuidSchema),
   pausedQuestion: Type.Optional(Type.Object({
     entryId: UuidSchema, exerciseId: UuidSchema, text: Type.String(), options: Type.Optional(Type.Array(Type.String())),
   }, { additionalProperties: false })),

@@ -2,19 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { scoreClosedAnswer, type ExerciseItem } from '@mentat/engine';
 import type { LearnerExerciseItem, WaitingPractice, WaitingPracticeRequest } from '@mentat/contract';
-import { abandonedTrial } from './abandoned-trial';
 import { appendProjectEvent, canonicalJson, completedReceipt, learnerItem, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
-import { readLastExercise } from './exercise-administration';
 import { isProjectArchived } from './object-lifecycle';
+import { checkPracticeAnchor, OPEN_TRIAL, trialBlocks } from './practice-anchor';
+import { practiceShowable } from './practice-visibility';
 import { readCoveredTargetIds } from './target-coverage';
-import { exerciseLeftBehind } from './tutor-conversation';
+import { chatTrialBooked } from './tutor-conversation';
 import { accountNow } from './test-qa';
 import { instanceClock } from '../../instance/src/clock';
 
 /**
- * §15.8.20 «Mentre aspetti»: ungraded level-1 questions while the learner waits for the Tutor turn they started. Practice only: nothing
- * here writes evidence, attempts, administrations, ratings, memory, coverage, review plans or session progress, calls a model or starts a
- * turn. A row points to the immutable admitted preparation it shows; it keeps no answer, no solution and no free text.
+ * §15.8.20 «Mentre aspetti»: ungraded level-1 questions while the learner waits for the Tutor turn they started, and H07 `/practice`: one
+ * the learner asks for on a goal of the chat's node, after a turn. Practice only: nothing here writes evidence, attempts, administrations,
+ * ratings, memory, coverage, review plans or session progress, calls a model or starts a turn. A row points to the immutable admitted
+ * preparation it shows; it keeps no answer, no solution and no free text.
  */
 
 type Queryable = Pool | PoolClient;
@@ -22,9 +23,6 @@ type Outcome = 'pass' | 'partial' | 'fail';
 interface RoadmapTarget { id: string; revision: string; conceptId: string }
 
 const SUPPORTED_TYPES = ['multiple_choice', 'true_false', 'matching', 'completion'] as const;
-
-/** An open trial of the project's own exercises (graded): its item is never shown, scored or solved here meanwhile. */
-const OPEN_TRIAL = (a: string) => `(${a}.evaluation_status IN ('awaiting_answer', 'pending') AND NOT ${abandonedTrial(a)})`;
 
 interface SessionContext {
   readonly status: string;
@@ -41,10 +39,8 @@ async function readSessionContext(client: Queryable, input: { accountId: string;
     `SELECT s.status, s.kind,
        COALESCE((SELECT sp.waiting_enabled FROM study_preferences sp WHERE sp.project_id = p.id), true) AS enabled,
        (SELECT t.id FROM tutor_turns t WHERE t.session_id = s.id AND t.status IN ('accepted', 'running') AND t.activation_version = p.activation_version
-          AND t.teach_back_entry_id IS NULL AND EXISTS (SELECT 1 FROM tutor_entries e WHERE e.turn_id=t.id AND e.author='learner' AND e.delivery_status='delivered') LIMIT 1) AS waiting_turn_id,
-       (EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.id
-          AND (${OPEN_TRIAL('a')} OR (a.evaluation_status = 'evaluated' AND a.difficulty_status = 'pending')) AND NOT ${exerciseLeftBehind('a')})
-        OR EXISTS (SELECT 1 FROM assessment_runs r WHERE r.project_id = p.id AND r.status = 'running')) AS blocked
+          AND t.teach_back_entry_id IS NULL AND t.example_entry_id IS NULL AND EXISTS (SELECT 1 FROM tutor_entries e WHERE e.turn_id=t.id AND e.author='learner' AND e.delivery_status='delivered') LIMIT 1) AS waiting_turn_id,
+       ${trialBlocks('p.id', 's.id')} AS blocked
      FROM learning_sessions s JOIN projects p ON p.id = s.project_id
      WHERE s.id = $1 AND s.project_id = $2 AND p.account_id = $3`,
     [input.sessionId, input.projectId, input.accountId]);
@@ -65,6 +61,8 @@ interface CurrentQuestion {
   readonly status: 'open' | 'checked' | 'skipped' | 'discarded';
   readonly outcome: Outcome | null;
   readonly item: ExerciseItem;
+  readonly practiceTarget: { targetId: string; statement: string } | null;
+  readonly showable: boolean;
   /** Still fit to show and score: item not retired, its target revision current and not under review, not in an open graded trial. */
   readonly usable: boolean;
   /** Its item is in an open graded trial now: no solution is shown. */
@@ -74,31 +72,32 @@ interface CurrentQuestion {
 /** The session's latest question, which is its current one. */
 async function readCurrent(client: Queryable, projectId: string, sessionId: string): Promise<CurrentQuestion | null> {
   const found = await client.query<{ id: string; turn_id: string; item_id: string; ordinal: number; status: CurrentQuestion['status']; outcome: Outcome | null;
-    final_item: ExerciseItem; target_id: string; target_revision: string; held: boolean; overlaps: boolean }>(
-    `SELECT w.id, w.turn_id, w.item_id, w.ordinal, w.status, w.outcome, p.final_item, p.target_id, p.target_revision,
-       (EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
-        OR EXISTS (SELECT 1 FROM target_reviews tr WHERE tr.project_id = p.project_id AND tr.target_id = p.target_id AND tr.target_revision = p.target_revision AND tr.level = p.level)) AS held,
+    final_item: ExerciseItem; target_id: string; targeted: boolean; statement: string | null; showable: boolean; overlaps: boolean }>(
+    `SELECT w.id, w.turn_id, w.item_id, w.ordinal, w.status, w.outcome, w.targeted, p.final_item, p.target_id,
+       (SELECT t->>'statement' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t
+        WHERE r.project_id = w.project_id AND r.status = 'approved' AND t->>'id' = p.target_id) AS statement,
+       ${practiceShowable('w', 'p')} AS showable,
        EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = w.project_id AND a.item->>'itemId' = w.item_id AND ${OPEN_TRIAL('a')}) AS overlaps
      FROM waiting_practices w JOIN exercise_preparations p ON p.work_id = w.work_id
      WHERE w.session_id = $1 AND w.project_id = $2 ORDER BY w.ordinal DESC LIMIT 1`, [sessionId, projectId]);
   const row = found.rows[0];
   if (!row) return null;
-  const current = (await readTargets(client, projectId)).some((target) => target.id === row.target_id && String(target.revision) === row.target_revision);
   return { id: row.id, turnId: row.turn_id, itemId: row.item_id, ordinal: Number(row.ordinal), status: row.status, outcome: row.outcome, item: row.final_item,
-    usable: current && !row.held && !row.overlaps, overlaps: row.overlaps };
+    practiceTarget: row.targeted ? { targetId: row.target_id, statement: row.statement ?? '' } : null,
+    showable: row.showable, usable: row.showable && !row.overlaps, overlaps: row.overlaps };
 }
 
 /**
  * The next question for the session: a validated level-1 study item of the pool with no memory measurement and a closed answer, on a
- * covered target, at the target's approved revision, not retired, not under review, not in an open graded
- * trial, never the item of the last question of the session nor of the project's last exercise. Earliest due target first, then least recently shown, then roadmap order.
+ * covered target, at the target's approved revision, not retired, not under review, never used for grading. Earliest due target first,
+ * then least recently shown, then roadmap order.
  */
-async function selectQuestion(client: Queryable, projectId: string, sessionId: string, now: Date): Promise<{ workId: string; itemId: string } | null> {
+async function selectQuestion(client: Queryable, projectId: string, sessionId: string, now: Date, only?: { id: string; revision: string }): Promise<{ workId: string; itemId: string } | null> {
   const targets = await readTargets(client, projectId);
   if (targets.length === 0) return null;
-  const covered = await readCoveredTargetIds(client, projectId, now);
+  const covered = only ? null : await readCoveredTargetIds(client, projectId, now);
   const studied = new Map(targets.map((target, index) => [target.id, { target, index }] as const)
-    .filter(([, { target }]) => covered.has(target.id)));
+    .filter(([, { target }]) => !covered || covered.has(target.id)));
   if (studied.size === 0) return null;
   const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; practice_only: boolean; material: string; final_item: ExerciseItem }>(
     `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item,
@@ -107,12 +106,13 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.purpose = 'study' AND p.level = 1 AND p.final_item IS NOT NULL AND p.item_id IS NOT NULL
        AND p.target_id = ANY($2::text[])
        AND p.final_item->>'status' = 'validated' AND p.final_item->>'memoryMeasurement' = 'none' AND p.final_item->>'type' = ANY($3::text[])
-       AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id)
+       AND NOT EXISTS (SELECT 1 FROM waiting_practices w WHERE w.work_id = p.work_id AND w.status = 'open' AND w.session_id <> $4)
        AND NOT EXISTS (SELECT 1 FROM target_reviews tr WHERE tr.project_id = p.project_id AND tr.target_id = p.target_id AND tr.target_revision = p.target_revision AND tr.level = p.level)
-       AND NOT EXISTS (SELECT 1 FROM exercise_administrations a WHERE a.project_id = p.project_id AND a.item->>'itemId' = p.item_id AND ${OPEN_TRIAL('a')})
+       AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
      ORDER BY p.completed_at,p.work_id`,
-    [projectId, [...studied.keys()], SUPPORTED_TYPES]);
-  const lastExercise = await readLastExercise(client, projectId);
+    [projectId, [...studied.keys()], SUPPORTED_TYPES, sessionId]);
+  if (!pool.rowCount) return null;
   const shown = await client.query<{ item_id: string; last: number; latest: boolean }>(
     `SELECT item_id, max(ordinal) AS last, max(ordinal) = (SELECT max(ordinal) FROM waiting_practices WHERE session_id = $1) AS latest
      FROM waiting_practices WHERE session_id = $1 GROUP BY item_id`, [sessionId]);
@@ -125,16 +125,16 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const reserved = new Map<string, string>();
   const current = pool.rows.filter((row) => {
     const entry = studied.get(row.target_id);
-    if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1 || row.item_id === lastExercise?.itemId) return false;
+    if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1) return false;
     if (!row.practice_only && !reserved.has(row.target_id)) reserved.set(row.target_id, row.material);
     return true;
   });
   const protectedMaterial = new Set(reserved.values());
   const candidates = current
     .filter((row) => {
-      if (protectedMaterial.has(row.material)) return false;
+      if (protectedMaterial.has(row.material) || (only && row.target_id !== only.id)) return false;
       return (row.final_item.type !== 'completion' || row.final_item.spaces.every((space) => space.options && space.options.length > 0))
-        && row.item_id !== previous;
+        && row.item_id !== previous && !(only && lastShown.has(row.item_id));
     })
     .map((row) => ({ row, shown: lastShown.get(row.item_id) ?? 0, due: dueAt.get(`${row.target_id}\u0000${row.target_revision}`) ?? Number.POSITIVE_INFINITY, order: studied.get(row.target_id)!.index }));
   candidates.sort((a, b) => a.due - b.due || a.shown - b.shown || a.order - b.order
@@ -147,6 +147,7 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
 async function canOpen(client: Queryable, projectId: string, sessionId: string, context: SessionContext, turnId: string | undefined, now: Date): Promise<boolean> {
   if (!context.enabled || context.status !== 'active' || context.kind !== 'study' || context.blocked || !context.waitingTurnId) return false;
   if (turnId !== undefined && turnId !== context.waitingTurnId) return false;
+  if (await chatTrialBooked(client, projectId, sessionId)) return false;
   return (await selectQuestion(client, projectId, sessionId, now)) !== null;
 }
 
@@ -190,18 +191,21 @@ function feedback(item: ExerciseItem, outcome: Outcome, revealSolution: boolean)
 
 /**
  * The session's current question for its owner. An open question stays until it is answered or skipped, also after its turn ended; the
- * feedback of a checked one only for the turn it was asked in (`turnId`, else the turn the learner waits for). Undefined only when the
+ * feedback of a checked one only for the turn it was asked in (`turnId`, else the turn the learner waits for). A question asked for a
+ * goal names it and stays when offers are turned off; it has no feedback once its goal or its section is gone. Undefined only when the
  * session is not the account's or does not exist.
  */
 export async function readWaitingPractice(pool: Pool, input: { accountId: string; projectId: string; sessionId: string; turnId?: string }): Promise<WaitingPractice | undefined> {
   const context = await readSessionContext(pool, input);
   if (!context) return undefined;
-  if (context.blocked || !context.enabled || context.status !== 'active' || context.kind !== 'study' || await isProjectArchived(pool, input.projectId)) return { state: 'idle', available: false };
-  const current = await readCurrent(pool, input.projectId, input.sessionId);
-  if (current?.status === 'open' && current.usable) return { state: 'question', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id) };
+  if (context.blocked || context.status !== 'active' || context.kind !== 'study' || await isProjectArchived(pool, input.projectId)) return { state: 'idle', available: false };
+  const latest = await readCurrent(pool, input.projectId, input.sessionId);
+  const current = latest && (context.enabled || latest.practiceTarget) ? latest : null;
+  const named = current?.practiceTarget ? { practiceTarget: current.practiceTarget } : {};
+  if (current?.status === 'open' && current.usable) return { state: 'question', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id), ...named };
   const available = await canOpen(pool, input.projectId, input.sessionId, context, input.turnId, await accountNow(pool, input.accountId, instanceClock().now()));
-  if (current?.status === 'checked' && current.outcome && current.turnId === (input.turnId ?? context.waitingTurnId)) {
-    return { state: 'checked', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id), outcome: current.outcome,
+  if (current?.status === 'checked' && current.outcome && (!current.practiceTarget || current.showable) && current.turnId === (input.turnId ?? context.waitingTurnId)) {
+    return { state: 'checked', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id), ...named, outcome: current.outcome,
       explanation: feedback(current.item, current.outcome, !current.overlaps), available };
   }
   return { state: 'idle', available };
@@ -228,35 +232,60 @@ async function changed(scope: CommandScope, practiceId: string, sessionId: strin
   return { kind: 'completed', receipt, queueWorkId: null };
 }
 
+async function openQuestion(scope: CommandScope, sessionId: string, current: CurrentQuestion | null, next: { workId: string; itemId: string; turnId: string; targeted: boolean }): Promise<CommandOutcome> {
+  const { client, projectId, now } = scope;
+  if (current?.status === 'open') await client.query("UPDATE waiting_practices SET status = 'discarded', closed_at = $2 WHERE id = $1", [current.id, now]);
+  const practiceId = randomUUID();
+  await client.query(
+    `INSERT INTO waiting_practices (id, project_id, session_id, turn_id, work_id, item_id, ordinal, status, opened_at, targeted) VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8, $9)`,
+    [practiceId, projectId, sessionId, next.turnId, next.workId, next.itemId, (current?.ordinal ?? 0) + 1, now, next.targeted]);
+  if (next.targeted) await client.query('INSERT INTO practice_only_items (work_id) VALUES ($1) ON CONFLICT DO NOTHING', [next.workId]);
+  return changed(scope, practiceId, sessionId);
+}
+
 /**
- * «Mentre aspetti»: open a question, skip it, or answer it. Under the project lock, in one transaction, with the command's replay. The
- * answer is scored by the closed scorer and dropped: only the outcome is kept, and the command keeps no answer either (a replay of the
- * same command returns its first receipt). A skip is no attempt and no failure.
+ * «Mentre aspetti» and `/practice`: open a question, ask for one on a goal, skip it, or answer it. Under the project lock, in one
+ * transaction, with the command's replay. The answer is scored by the closed scorer and dropped: only the outcome is kept, and the
+ * command keeps no answer either (a replay of the same command returns its first receipt). A skip is no attempt and no failure.
  */
 export async function changeWaitingPractice(pool: Pool, input: WaitingPracticeRequest & { accountId: string; projectId: string; now: Date }): Promise<CommandOutcome> {
   const { accountId, projectId, commandId, sessionId, turnId, now } = input;
-  const payload = { action: input.action, sessionId, turnId, ...(input.action === 'open' ? {} : { practiceId: input.practiceId }),
-    ...(input.action === 'answer' ? { digest: createHash('sha256').update(canonicalJson(input.answer)).digest('hex') } : {}) };
+  const payload = input.action === 'practice'
+    ? { action: input.action, sessionId, turnId, targetId: input.targetId, expectedActivationVersion: input.expectedActivationVersion, targetRevision: input.targetRevision }
+    : { action: input.action, sessionId, turnId, ...(input.action === 'open' ? {} : { practiceId: input.practiceId }),
+      ...(input.action === 'answer' ? { digest: createHash('sha256').update(canonicalJson(input.answer)).digest('hex') } : {}) };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'waiting_practice', payload, now }, async (scope) => {
     const { client } = scope;
     const context = await readSessionContext(client, { accountId, projectId, sessionId });
     if (!context) return { kind: 'not_found' };
-    if (context.status !== 'active' || context.kind !== 'study') return conflict('session_not_active', sessionId, 'Le domande di allenamento sono solo nella sessione di studio attiva.');
-    if (!context.enabled) return conflict('waiting_practice_disabled', projectId, 'Le domande durante l’attesa sono disattivate per questo progetto.');
     const current = await readCurrent(client, projectId, sessionId);
+
+    if (input.action === 'practice') {
+      const anchored = await checkPracticeAnchor(client, { accountId, projectId, targetId: input.targetId, anchor: input });
+      if ('refusal' in anchored) return anchored.refusal;
+      const { target } = anchored;
+      if (current?.status === 'open' && current.usable) {
+        return current.practiceTarget?.targetId === target.id ? unchanged(scope, current.id, sessionId)
+          : conflict('waiting_practice_open', current.id, 'Hai già una domanda di allenamento aperta: rispondi o saltala prima.');
+      }
+      if (!(await readCoveredTargetIds(client, projectId, now)).has(target.id)) return conflict('target_not_covered', projectId, 'Prima la spiegazione: chiedi al Tutor di spiegarti questo obiettivo.');
+      const next = await selectQuestion(client, projectId, sessionId, now, target);
+      if (!next) return conflict('waiting_practice_exhausted', projectId, 'Per ora non ci sono domande di allenamento su questo obiettivo.');
+      return openQuestion(scope, sessionId, current, { ...next, turnId, targeted: true });
+    }
+
+    if (context.status !== 'active' || context.kind !== 'study') return conflict('session_not_active', sessionId, 'Le domande di allenamento sono solo nella sessione di studio attiva.');
+    if (!context.enabled && (input.action === 'open' || !current?.practiceTarget)) return conflict('waiting_practice_disabled', projectId, 'Le domande durante l’attesa sono disattivate per questo progetto.');
 
     if (input.action === 'open') {
       if (context.waitingTurnId !== turnId) return conflict('turn_not_waiting', turnId, 'Una nuova domanda si apre solo mentre aspetti la risposta del Tutor alla tua richiesta.');
       if (context.blocked) return conflict('graded_trial_open', sessionId, 'Durante una prova valutata non si aprono domande di allenamento.');
+      const booked = await chatTrialBooked(client, projectId, sessionId);
+      if (booked) return conflict('exercise_preparation_in_progress', booked, 'Sto già preparando una prova per questa chat.');
       if (current?.status === 'open' && current.usable) return unchanged(scope, current.id, sessionId);
       const next = await selectQuestion(client, projectId, sessionId, now);
       if (!next) return conflict('waiting_practice_exhausted', sessionId, 'Per ora non ci sono altre domande di allenamento.');
-      if (current?.status === 'open') await client.query("UPDATE waiting_practices SET status = 'discarded', closed_at = $2 WHERE id = $1", [current.id, now]);
-      const practiceId = randomUUID();
-      await client.query(
-        `INSERT INTO waiting_practices (id, project_id, session_id, turn_id, work_id, item_id, ordinal, status, opened_at) VALUES ($1, $2, $3, $4, $5, $6, $7, 'open', $8)`,
-        [practiceId, projectId, sessionId, turnId, next.workId, next.itemId, (current?.ordinal ?? 0) + 1, now]);
-      return changed(scope, practiceId, sessionId);
+      return openQuestion(scope, sessionId, current, { ...next, turnId, targeted: false });
     }
 
     if (!current || current.id !== input.practiceId || current.turnId !== turnId) {

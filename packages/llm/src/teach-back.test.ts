@@ -16,6 +16,25 @@ const moves = {
 const reply = (intent: unknown, presentation: object = plain) => ({ conceptId: node.conceptId, intent, presentation });
 const accepted = (strategy: TeachBackStrategy | undefined, args: object) => teachBackTurn({ ...node, strategy }).registry.parse('explain', args).args !== undefined;
 
+it('answers Dimmelo with a reason, never another question, assessment or exercise', () => {
+  const { registry, deliver } = teachBackTurn({ ...node, strategy: 'socratic' });
+  const answer = 'Paghi 72 euro.';
+  const reason = 'Il secondo sconto toglie 8 euro dagli 80 rimasti.';
+  const valid = reply('socratic', { answer, reason });
+  const parsed = registry.parse('explain', valid);
+  expect(deliver(parsed.args).presentation.message).toBe(`${answer}\n\n${reason}`);
+  for (const other of ['ask', 'exercise', 'next', 'read_node', 'search_history']) expect(registry.parse(other, valid).args).toBeUndefined();
+  for (const args of [
+    { ...valid, previousAnswer: 'correct' }, { ...valid, targetIds: ['a'] }, { ...valid, question: 'Pronto?' },
+    reply('spiega', moves.solido), reply('socratic', { answer }), reply('socratic', { reason }),
+    reply('socratic', { answer, reason: '  ' }), reply('socratic', { answer, reason: answer }),
+    reply('socratic', { answer: 'Vuoi provare？', reason }), reply('socratic', { answer, reason: 'Quanto resta? Poi te lo dico.' }),
+    reply('socratic', { answer, reason: 'Dimmi tu⁇' }), reply('socratic', { answer: '\uD800', reason }), reply('socratic', { answer, reason: '\0' }),
+  ]) expect(registry.parse('explain', args).args, JSON.stringify(args)).toBeUndefined();
+  expect(accepted(undefined, valid)).toBe(false);
+  expect(accepted('spiega', valid)).toBe(false);
+});
+
 describe('Teach Back', () => {
   it.each([undefined, ...roles])('offers only a response in an admissible role and form (choice %s)', (strategy) => {
     const { registry } = teachBackTurn({ ...node, strategy });

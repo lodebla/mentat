@@ -8,15 +8,19 @@ import { citationPath, NotebookContext, SaveTutorSelection } from './notebook-co
 import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
 import { NotebookReader } from './notebook-reader';
+import { NotebookRecallDialog } from './notebook-recall-dialog';
 import { PreparationConversation, PreparationLog } from './preparation-conversation';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorConversation, type AwayView } from './tutor-conversation';
+import { useStudyPractice } from './study-practice';
+import { useVerification } from './verify-concept-dialog';
 import { projectHomeHash, workspaceHash } from './workspace-nav';
 import { Tabs } from './ui';
 
 type View = 'reading' | 'with-tutor' | 'with-source';
 type PageProps = {
   snapshot: ProjectSnapshot; client: MentatClient; provisionals: readonly ProvisionalDisplay[];
+  onReload: (snapshot: ProjectSnapshot) => void;
   away: AwayView | null; onFollow: (stale: boolean) => void; onStudy: (nodeId: string) => Promise<string>;
 };
 
@@ -53,8 +57,10 @@ function HistoryMessage({ link, projectId, client, onReturn }: { link: NotebookL
   </section>;
 }
 
-export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy }: PageProps) {
+export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy, onReload }: PageProps) {
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
+  const verification = useVerification(snapshot);
+  const practice = useStudyPractice(snapshot, client, onReload);
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
   const [section, key, from, to] = path.split('/');
@@ -78,6 +84,8 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const [document, setDocument] = useState<NotebookDocument>();
   const [loadError, setLoadError] = useState(false);
   const [question, setQuestion] = useState<{ passage: NotebookPassage; text: string }>();
+  const [recall, setRecall] = useState<{ passage: NotebookPassage; quote: string; turnId?: string }>();
+  const launch = useRef<((text: string, reference: NotebookPassage) => void) | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -202,8 +210,14 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const obsolete = focus && selected && focus.version !== selected.version;
   const original = obsolete ? [...(data?.links ?? []), ...(data?.marks ?? [])].find((item) => item.sourceId === focus.sourceId && item.version === focus.version && item.start === focus.start && item.end === focus.end) : null;
   const leave = () => { window.location.hash = projectHomeHash(projectId); };
-  return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => { event.preventDefault(); if (selected) go(''); else leave(); }}>
-    <header className="nb-head">
+  const canTeach = recall?.turnId && recall.turnId === snapshot.conversation?.turnId && !history && !away
+    && snapshot.conversation.status === 'idle' && !snapshot.conversation.exerciseInFlight;
+  return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => {
+    if (event.target !== event.currentTarget) return;
+    event.preventDefault();
+    if (selected) go(''); else leave();
+  }}>
+    <header className="nb-head" aria-hidden={recall && true}>
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
@@ -217,14 +231,16 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
     {error && <p role="alert" className="nb-status">{error} <button type="button" data-testid="notebook-retry" onClick={() => void refresh()}>Riprova</button></p>}
-    <div className="nb-panes" ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
+    <div className="nb-panes" aria-hidden={recall && true} ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
       <section className="nb-paper" aria-label="Fonti e lettura">
         {loadError && <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>}
         {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
           : selected ? <>
           {!page ? !loadError && <p role="status">Apro la fonte…</p>
                 : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote}</blockquote>}</div>}
-                  <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat} onChange={async (update) => { await change(update); }} /></>}
+                  <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
+                    onExplain={(passage, quote) => setRecall({ passage, quote, turnId: launch.current ? snapshot.conversation?.turnId : undefined })}
+                    onChange={async (update) => { await change(update); }} /></>}
         </> : <div className="nb-index">
           <Tabs idBase="nb-index" label="Viste del Notebook" items={tabs} value={activeSection} onChange={(id) => go(id === 'mappa' ? '' : id)} />
           {section && activeSection === 'mappa' && <p role="status">Questa fonte non è più disponibile.</p>}
@@ -246,10 +262,25 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => openPassage(history)} />
           : preparing ? <PreparationConversation snapshot={snapshot} provisionals={provisionals} />
             : <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} holdStart away={away} onFollow={onFollow}
+                onVerify={verification.open} practice={practice}
+                notebook={{ launch, onSend: () => { setRecall(undefined); setView('with-source'); } }}
                 start={<div className="nb-choose"><h3>Scegli il nodo della conversazione</h3>{question && <><p>Il Tutor riceverà questo passaggio:</p><blockquote>{question.text}</blockquote><button className="small" data-testid="notebook-cancel-question" type="button" onClick={() => setQuestion(undefined)}>Annulla invio</button></>}
                   {questionNodes.map((node) => <button key={node.id} type="button" data-testid={`notebook-study-${node.id}`} disabled={choosing} onClick={() => void choose(node.id)}>{node.title}{question && ' · Invia'}</button>)}</div>} />}
       </aside>
     </div>
+    {verification.dialog}
     {importing && <ImportSources onOpen={go} onClose={() => setImporting(false)} />}
+    {recall && <NotebookRecallDialog passage={recall.passage} quote={recall.quote}
+      stale={selected?.sourceId !== recall.passage.sourceId || selected.version !== recall.passage.version}
+      onClose={() => setRecall(undefined)} onTeach={canTeach ? (text) => {
+        if (!launch.current) return false;
+        launch.current(text, recall.passage);
+        return true;
+      } : undefined}
+      onSave={async (note, message) => {
+        await change({ action: 'mark', kind: 'note', passage: recall.passage, note });
+        setRecall(undefined);
+        setMessage(message);
+      }} />}
   </dialog>;
 }

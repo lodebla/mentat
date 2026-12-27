@@ -1,13 +1,17 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { Type, type Static } from '@sinclair/typebox';
-import { WebContentTypeSchema, type CriticMove } from '@mentat/contract';
+import { WebContentTypeSchema, type CriticMove, type TutorExample } from '@mentat/contract';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { CORE_TUTOR_TOOLS, createTutorToolRegistry, type ArtifactArgs, type AskArgs, type ExplainArgs, type ExerciseArgs, type NextArgs, type TutorToolDefinition, type TutorToolRegistry } from './tutor-tools';
 import { selfContainedArtifact } from './tutor-plugins';
 import { PluginHostError } from './plugins';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { teachBackTurn } from './teach-back';
+import type { workedExampleTurn } from './worked-example';
+import type { contrastTurn } from './contrast';
+import type { challengeTurn } from './challenge';
+import type { simplifyTurn } from './simplify';
 import type { PiModelSession } from './provider-session';
 import { errorCode } from './provider-runtime';
 
@@ -50,7 +54,7 @@ export const WEB_SEARCH_TUTOR_TOOL: TutorToolDefinition = {
 
 export type TutorAgentAction =
   | { readonly action: 'ask'; readonly args: AskArgs }
-  | { readonly action: 'explain'; readonly args: ExplainArgs & { readonly criticMove?: CriticMove } }
+  | { readonly action: 'explain'; readonly args: ExplainArgs & { readonly criticMove?: CriticMove; readonly example?: TutorExample } }
   | { readonly action: 'artifact'; readonly args: ArtifactArgs }
   | { readonly action: 'exercise'; readonly args: ExerciseArgs }
   | { readonly action: 'next'; readonly args: NextArgs }
@@ -69,8 +73,9 @@ export const PREPARATION_CONCEPT_ID = 'preparazione';
 const preparationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
 const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next'];
 
+export type IsolatedTutorTurn = ReturnType<typeof teachBackTurn | typeof workedExampleTurn | typeof contrastTurn | typeof challengeTurn | typeof simplifyTurn>;
 type TutorSource =
-  | { readonly teachBack: ReturnType<typeof teachBackTurn>; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
+  | { readonly teachBack: IsolatedTutorTurn; readonly context?: never; readonly mode?: never; readonly registry?: never; readonly readNode?: never; readonly otherConceptIds?: never }
   | { readonly teachBack?: never; readonly context: unknown; readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
       readonly registry?: TutorToolRegistry; readonly readNode: (conceptId: string) => Promise<unknown>; readonly otherConceptIds?: readonly string[] };
 
@@ -180,7 +185,7 @@ export async function runTutorAgent(input: TutorSource & {
       // The agent's default is no reasoning: without this the effort configured for the role never reaches the provider.
       ...(input.session.reasoning ? { thinkingLevel: input.session.reasoning } : {}),
       systemPrompt: input.teachBack?.systemPrompt ?? 'Sei un Tutor. Guidi il learner su tutta la mappa del progetto. Nel contesto, mappa elenca i nodi con stato, accesso e obiettivi. Per ogni obiettivo del nodo attivo, partenza dice come iniziare. «problema»: il learner ha già mostrato di conoscerlo, quindi parti da un problema o da un caso da risolvere e spiega solo ciò che manca. «spiegazione»: è nuovo, quindi parti da una spiegazione breve con un esempio svolto concreto e poi chiedi un tentativo simile, senza domande o scenari che usano termini non ancora spiegati. Dopo la risposta del learner: riprendi ciò che ha scritto, correggi l\'errore se c\'è, aggiungi una sola informazione nuova. domandeDiFila dice quante domande consecutive hai già fatto sullo stesso obiettivo: quando è 2 o più e il learner risponde bene, non fare un\'altra domanda dello stesso tipo; passa a un esercizio valutato, all\'obiettivo successivo o a una domanda sul perché. Una richiesta esplicita del learner (spiegazione, esempio, risposta, schema, esercizio, andare avanti) ha la precedenza: soddisfala in questo turno. Se dice di non sapere o di voler andare avanti, non ripetere la stessa domanda.'
-        + ' Le voci teachBack sono prove di spiegazione già separate dal dialogo. Non trattarle come richieste, risposte alla tua domanda, dichiarazioni di padronanza o giudizi.'
+        + ' Le voci teachBack sono scambi già separati dal dialogo. Con socratic la persona ha chiesto una spiegazione, non ha risposto. Non trattare queste voci come richieste attuali, risposte alla tua domanda, dichiarazioni di padronanza o giudizi.'
         + ' messaggiSenzaProva dice quanti tuoi messaggi di fila non hanno proposto un esercizio valutato; solo l\'esercizio valutato dice a Mentat e al learner che un obiettivo è appreso. Quando messaggiSenzaProva è 3 o più e in exercises c\'è un obiettivo coperto che non ha ancora superato il livello richiesto, chiudi il turno con exercise su quell\'obiettivo, anche se il learner ha fatto una domanda o chiede conferma: rispondigli prima nello stesso messaggio, in due frasi al massimo, senza aggiungere altre informazioni. Chi ripete bene un\'idea ma si dice insicuro l\'ha capita, e la sicurezza gli viene dal riuscire in una prova, non da un\'altra spiegazione. Fa eccezione chi ha sbagliato la tua ultima domanda o scrive una cosa sbagliata: a lui spiega in un altro modo, poi torna alla prova. Fa eccezione una volta sola chi dice di non aver capito o chiede un altro esempio: con messaggiSenzaProva a 3 dagli l\'esempio, in un altro modo, e in questo turno non proporre exercise; da 4 in su rispondigli in due frasi e chiudi con exercise, perché una prova facile mostra a lui e a te che cosa non ha capito.'
         + ' Quando il messaggio lascia al learner una domanda o un problema, scrivilo anche in question, in una frase con i suoi dati. domandaAperta, quando c\'è, è la domanda non ancora risolta a cui risponde un messaggio del learner di questo turno (anche una più vecchia, se le risponde con «Rispondi»), altrimenti l\'ultima che hai lasciato al learner in questa chat e che non ha ancora risolto. rispostaOra è solo un fatto: un messaggio del learner di questo turno viene dopo quella domanda, o le risponde con «Rispondi». Sei tu a decidere se quel messaggio risponde davvero alla domanda: se sì, indica previousAnswer (correct se l\'ha risolta, incorrect se no), anche se chiudi il turno con exercise; se è altro (una richiesta, un dubbio, un altro argomento), non indicarlo e non dare alcun giudizio sulla domanda. Senza rispostaOra non indicarlo mai. Finché è aperta non risolverla tu e non scriverne il risultato o i passaggi, neanche in un messaggio successivo o in un altro nodo: commenta la sua risposta, dai un indizio o chiedi un nuovo tentativo; la risolvi solo se il learner chiede la soluzione. domandeRisolte elenca le domande di questo nodo che il learner ha già risolto: non riproporle, né uguali né con gli stessi dati; un\'altra prova sullo stesso obiettivo usa dati nuovi oppure è un esercizio. Lo stesso vale per un calcolo che il learner ha già fatto da sé in un suo messaggio.'
         + ' Resta sul nodo attivo e sui suoi obiettivi: non portare il discorso sui contenuti di altri nodi (per esempio dall\'importo di una percentuale al prezzo da pagare dopo uno sconto) e non proporre, annunciare o iniziare il nodo successivo finché in mappa il nodo attivo non ha stato «appreso»: è il codice a dire che il nodo è pronto da lasciare, non la copertura dei suoi obiettivi. Prima di allora nomina il nodo successivo solo se il learner chiede che cosa viene dopo o di passare oltre. Se il learner chiede qualcosa che appartiene a un altro nodo della mappa, la risposta è breve: al massimo tre frasi, con la risposta diretta, il titolo del nodo in cui si tratta e il ritorno al punto del nodo attivo; niente artefatti o diagrammi, niente esempi svolti, nessun problema o domanda su quell\'argomento, e nessun suo obiettivo in targetIds. Se vuole studiarlo adesso, può chiederti di aprire quel nodo. Il nodo in cui si tratta un argomento lo trovi negli obiettivi dei nodi di mappa e lo chiami con il suo titolo di mappa, mai con il nome di un nodo scritto in messaggi precedenti della conversazione, che può essere sbagliato; vale anche quando rimandi a un altro nodo una richiesta del learner (un esercizio, un argomento). open_node apre un altro nodo: usalo quando il learner chiede di cambiare nodo, indicando in learnerRequest le sue parole esatte, oppure quando il nodo attivo è appreso, e di\' nel messaggio quale nodo e perché. Il codice lo accetta solo su un nodo disponibile o con riserva; se lo rifiuta perché è bloccato dai prerequisiti, dillo al learner e lascia a lui la scelta dalla mappa. Le spiegazioni sono brevi.'

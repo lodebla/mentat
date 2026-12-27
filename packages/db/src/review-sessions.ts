@@ -372,7 +372,7 @@ export interface ReviewReport {
 export async function readReviewReport(client: Queryable, input: { projectId: string; sessionId: string }): Promise<ReviewReport | null> {
   const rows = await client.query<{ plan_day: string; target_id: string; statement: string | null; level: number; outcome: string; dont_know: boolean }>(
     `WITH last AS (
-       SELECT max(seq) AS seq FROM tutor_entries WHERE session_id = $2 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted
+       SELECT max(seq) AS seq FROM tutor_study_entries WHERE session_id = $2 AND author = 'tutor' AND delivery_status = 'delivered' AND NOT interrupted
      ), latest AS (
        SELECT r.session_id, r.plan_day FROM reviews r JOIN project_events done ON done.project_id = r.project_id AND done.event_type = 'review_completed'
          AND done.refs->>'reviewId' = r.id::text, last

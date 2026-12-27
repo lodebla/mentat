@@ -75,6 +75,22 @@ export function markdownBlocks(text: string): Block[] {
 // Inline code first (its content is literal), then bold, then emphasis with asterisks only: an underscore belongs to identifiers.
 const INLINE = /`([^`\n]+)`|\*\*(?=\S)([^\n]+?)(?<=\S)\*\*|\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*/g;
 
+export function tutorPlainText(text: string): string {
+  function plain(line: string): string {
+    return line.replace(/\[([^\]\n]+)\]\(https?:\/\/[^)\s]+\)/g, '$1')
+      .replace(INLINE, (_, code, bold, emphasis) => code ?? plain(bold ?? emphasis));
+  }
+  return markdownBlocks(text.normalize('NFC').replace(/[\p{Bidi_Control}\u00ad\u200b]/gu, '')).map((block) => {
+    switch (block.kind) {
+      case 'code': return block.lines.join('\n');
+      case 'heading': return plain(block.text);
+      case 'list': return block.items.map(plain).join('\n');
+      case 'table': return [block.head, ...block.rows].map((row) => row.map(plain).join(' | ')).join('\n');
+      case 'paragraph': return plain(block.lines.join('\n'));
+    }
+  }).join('\n');
+}
+
 function inline(text: string, keyBase: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;

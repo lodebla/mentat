@@ -10,12 +10,6 @@ import { pluginRegistry } from './plugin-registry';
  * verification of it before the change is merged. `tests/T25-prompt-revision-hashes.test.ts` ties each revision to the hash of the texts
  * and schemas of the role's files and of the tools it is offered, as sent (`tests/fixtures/prompt-material.ts`): a change without a new
  * revision fails it.
- *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `tutor-questions.ts`, `teach-back.ts`, `critic.ts`, `pupil.ts` (whole), `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`,
- *    the whole of `apps/web/src/lib/tutor-context.ts`, the pure builder of its turn context (blocks, keys, fixed texts, which entries and in
- *    which order, the preparation turn and what `read_pretest` returns) and of the messages that answer a refused action, the whole of
- *    `packages/engine/src/study-coach.ts` (local technique and hint), `packages/engine/src/preparation-context.ts` (the block `preparazione` of a turn in preparation, TUTORPREP), and the texts of
- *    `packages/db/src/model-read-texts.ts` (the fixed texts the database readers and the repository and history tools put into what it
- *    reads) and of `packages/engine/src/context-summary.ts` (the placeholders of archived and deleted attachments, the citation lines of a summary);
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
  *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`, the read tools of `tutor-tools.ts`;
  *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`, the read tools of `tutor-tools.ts`;
@@ -39,7 +33,7 @@ import { pluginRegistry } from './plugin-registry';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v31',
+  tutor: 'tutor-prompt-v35',
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v14',
   roadmap_generator: 'roadmap-generator-prompt-v7',
@@ -48,7 +42,7 @@ export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'revie
 };
 
 /** The revision of the Tutor loop rules applied by the code (§10: `packages/engine/src/tutor-turn.ts` and the turn of the worker). */
-export const TUTOR_RULES_REVISION = 'tutor-rules-v5';
+export const TUTOR_RULES_REVISION = 'tutor-rules-v8';
 
 /**
  * The prompt version in the identity of every configuration saved before T25, and still in the Reviewer's: its prompt version is recorded

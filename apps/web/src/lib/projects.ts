@@ -9,7 +9,7 @@ import type {
   RepositoryReference,
   RepositoryUpdateState,
 } from '@mentat/contract';
-import { abandonedTrial, buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPreparationStops, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { abandonedTrial, buildExerciseView, calculateProjectLearning, readConversation, readCoveredTargetIds, readPreparationStops, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readStudyLevels, readTestOutView, trialBookingDue, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
@@ -239,6 +239,9 @@ export async function readProjectSnapshot(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
               ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id,
+                'pendingSessionId', CASE WHEN ${trialBookingDue('ep', 'w')} THEN ep.administration_request->>'sessionId' END,
+                'pendingTestOut', CASE WHEN ep.administration_request->>'sessionId' IS NULL AND ${trialBookingDue('ep', 'w')} THEN true END,
+                'practiceOnly', CASE WHEN ep.status = 'admitted' AND NOT EXISTS (SELECT 1 FROM assessment_pool ap WHERE ap.work_id = ep.work_id) THEN true END,
                 'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END))
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
