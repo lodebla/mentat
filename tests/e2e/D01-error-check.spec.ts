@@ -13,10 +13,34 @@ const item = {
   referenceAnswer: 'No. Fai la media degli scarti al quadrato. La radice di 64 min² è 8 min.',
   evaluation: { criteria: [{ id: 'c1', text: 'Distingue media e dispersione' }, { id: 'c2', text: 'Descrive il metodo e ricava la deviazione standard' }] },
 };
+const report = {
+  ...item, itemId: 'd02-report', prompt: 'La varianza è 144 min². Calcola la deviazione standard e scrivi il valore da riportare in minuti.',
+  referenceAnswer: 'La radice di 144 è 12. Il valore da riportare è 12 min.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Ricava la radice' }, { id: 'c2', text: 'Riporta il valore in minuti' }] },
+};
+const relation = {
+  ...item, itemId: 'd02-relation', prompt: 'A ha scarto 4, B ha scarto 8. Confronta la dispersione e formula una conclusione.',
+  referenceAnswer: 'B è più disperso di A, perché 8 è maggiore di 4.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Confronta i gruppi' }, { id: 'c2', text: 'Conclude in modo coerente' }] },
+};
+const exact = {
+  itemId: 'd02-exact', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
+  level: 2, type: 'completion', estimatedDurationSeconds: 30, version: 1, status: 'draft', ordered: true,
+  prompt: 'Completa il nome della radice della varianza. ___ standard.',
+  spaces: [{ id: 's1', acceptedAnswers: ['deviazione'], measurement: 'recall' }],
+};
+const compared = { kind: 'comparison', criterionId: 'c2', basis: '√144=12', step: 'quindi scrivo 21 min nel report' };
+const values = { item: report, answer: '√144=12, quindi scrivo 21 min nel report', first: '√144=12', check: compared };
+const subjects = { item: relation, answer: 'B è più disperso di A, quindi scrivo che A è più disperso di B', first: 'B è più disperso di A',
+  check: { kind: 'comparison', criterionId: 'c2', basis: 'B è più disperso di A', step: 'A è più disperso di B' } };
+const gap = { item: exact, check: { kind: 'unknown' } };
 const known = 'La media non fissa la dispersione';
 const calculation = { kind: 'execution', criterionId: 'c2', basis: '√64', step: '7' };
 const pending = 'Qual è la media fra 2 e 6?';
-const cases = [
+const cases: {
+  id: string; answer: string; message: string; expected: string | null; check: { kind: string; basis?: string; step?: string; criterionId?: string };
+  item?: typeof item | typeof exact; first?: string; second?: string;
+}[] = [
   { id: 'principio', answer: 'Stessa media, stessa dispersione.', message: 'Controlla il legame che proponi fra media e dispersione.',
     check: { kind: 'principle', criterionId: 'c1', basis: 'Stessa media', step: 'stessa dispersione' }, expected: 'cerca un controesempio' },
   { id: 'procedura', answer: 'Sommo gli scarti, poi elevo la somma al quadrato.', message: 'Il punto da controllare è quando elevi al quadrato.',
@@ -28,11 +52,23 @@ const cases = [
   { id: 'non-so', answer: '', message: 'Possiamo ripartire dalla definizione di varianza.', check: calculation, expected: null },
   { id: 'guasto', answer: '√64=7', message: 'Ora possiamo rivedere la radice.', check: calculation, expected: 'rifai solo questa operazione' },
   { id: 'sospesa', answer: '√64=7', message: 'Il calcolo della radice va rivisto.', check: calculation, expected: null },
+  { ...values, id: 'cifre', message: 'Il calcolo della radice e il valore nel report non coincidono.', expected: 'confronta le cifre' },
+  { ...subjects, id: 'ruoli', message: 'Il confronto iniziale e la conclusione indicano gruppi diversi.', expected: 'confronta i ruoli' },
+  { ...values, id: 'citazione', check: { ...compared, basis: '√144=11' }, message: 'Resta da verificare il dato nel report.', expected: 'ricostruisci l’ultimo passaggio' },
+  { id: 'unita', item: report, answer: '12 minuti, quindi 21 secondi', message: 'La consegna chiede il risultato in minuti.',
+    check: { ...compared, basis: '12 minuti', step: 'quindi 21 secondi' }, expected: 'ricostruisci l’ultimo passaggio' },
+  { id: 'grafia', item: report, answer: '√144=12, la deviazioene standard è 12 min.', first: '√144=12', second: 'la deviazioene standard è 12 min',
+    message: 'Il valore che riporti in minuti coincide con la radice.', check: compared, expected: null },
+  { ...gap, id: 'esatta', answer: 'deviazioene', message: 'La parola non corrisponde alla forma richiesta.', expected: 'risposte ammesse per ogni spazio' },
+  { ...gap, id: 'normalizzata', answer: '  DÉVIAZIONE  ', message: 'Hai completato il nome della misura.', expected: null },
+  { ...values, id: 'contestata-cifre', message: 'Possiamo lasciare da parte questa valutazione.', expected: null },
+  { ...subjects, id: 'sospesa-ruoli', message: 'Resta da controllare il confronto finale.', expected: null },
 ];
 let scenario = cases[0]!;
 let hold: PromiseWithResolvers<void> | undefined;
 let failures = 0;
 let returns = 0;
+let reviews = 0;
 const outage = 'Puoi riprovare la valutazione senza riscrivere la risposta.';
 let provider: Server;
 let endpoint = '';
@@ -47,6 +83,7 @@ test.beforeAll(async () => {
       const { tools } = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = tools.map((tool) => tool.function.name);
       const name = names.includes('explain') ? 'explain' : names[0]!;
+      if (name === 'submit_verdict') reviews++;
       if (name === 'submit_verdict' && failures > 0) {
         failures--;
         response.writeHead(500, { 'content-type': 'application/json' });
@@ -56,19 +93,20 @@ test.beforeAll(async () => {
       const context = name === 'explain' ? tutorRequestContext(body) : undefined;
       const event = context?.evento as { tipo: string } | undefined;
       if (event) { returns++; await hold?.promise; }
-      const answering = scenario.id === 'sospesa' && (context?.domandaAperta as { rispostaOra?: boolean } | undefined)?.rispostaOra;
-      const question = scenario.id === 'sospesa' && !event && !answering ? pending : undefined;
+      const answering = scenario.id.startsWith('sospesa') && (context?.domandaAperta as { rispostaOra?: boolean } | undefined)?.rispostaOra;
+      const question = scenario.id.startsWith('sospesa') && !event && !answering ? pending : undefined;
       const message = answering ? 'La media è corretta.' : !event ? `Partiamo dalla dispersione.${question ? ` ${question}` : ''}` : event.tipo === 'valutazione_non_riuscita' ? outage : scenario.message;
-      const met = scenario.answer.startsWith(known);
+      const first = scenario.first ?? (scenario.answer.startsWith(known) ? known : null);
+      const draft = scenario.item ?? item;
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'stats', title: 'Dispersione', estimatedMinutes: 30, prerequisiteIds: [] }],
         targets: [{ id: 't1', conceptId: 'stats', revision: '1', statement: 'Calcolare la dispersione', requiredLevel: 3 }],
         performances: [{ id: performanceId, description: 'Confrontare dati', conceptIds: ['stats'] }] }
         : name === 'explain' ? { conceptId: 'stats', intent: 'Commentare', presentation: { message }, question,
           ...(answering ? { previousAnswer: 'correct' } : { errorCheck: scenario.check }) }
-        : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met, quote: met ? known : null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
-        : name === 'submit_exercise_draft' ? { item }
-        : name === 'submit_solver_feedback' ? { answer: item.referenceAnswer, assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
-        : { decision: 'keep', rationale: 'Calcolo determinabile.', unresolvedSubstantialIssue: false, item };
+        : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: !!first, quote: first }, { id: 'c2', met: !!scenario.second, quote: scenario.second ?? null }], misconceptions: [], flags: [] }
+        : name === 'submit_exercise_draft' ? { item: draft }
+        : name === 'submit_solver_feedback' ? { answer: 'referenceAnswer' in draft ? draft.referenceAnswer : 'deviazione', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
+        : { decision: 'keep', rationale: 'Calcolo determinabile.', unresolvedSubstantialIssue: false, item: draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(`data: ${JSON.stringify({ id: 'd01', object: 'chat.completion.chunk', created: 1, model: 'd01', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
       response.write('data: {"id":"d01","object":"chat.completion.chunk","created":1,"model":"d01","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -90,7 +128,7 @@ test.afterAll(async () => {
   await closed;
 });
 
-test('D01: one optional check for the observed step, never a new grade or a diagnosis of the learner', async ({ page }) => {
+test('D01/D02: one optional check for the observed step, never a new grade or a diagnosis of the learner', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/bootstrap');
   await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
@@ -117,10 +155,13 @@ test('D01: one optional check for the observed step, never a new grade or a diag
   const invitation = page.getByRole('paragraph').filter({ hasText: 'Se vuoi,' });
   for (const example of cases) await test.step(example.id, async () => {
     scenario = example;
-    hold = example.id === 'contestata' ? Promise.withResolvers<void>() : undefined;
+    hold = example.id.startsWith('contestata') ? Promise.withResolvers<void>() : undefined;
     failures = example.id === 'guasto' ? 2 : 0;
     returns = 0;
-    const mobile = ['procedura', 'ignota', 'non-so'].includes(example.id);
+    reviews = 0;
+    const draft = example.item ?? item;
+    const closed = 'spaces' in draft;
+    const mobile = ['procedura', 'ignota', 'non-so', 'cifre', 'esatta', 'sospesa-ruoli'].includes(example.id);
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 });
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Dispersione ${example.id}`, goal: { expectedKnowledge: 'Varianza', expectedCapabilities: 'Confrontare dati' } });
     await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
@@ -129,11 +170,11 @@ test('D01: one optional check for the observed step, never a new grade or a diag
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'stats' });
-    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', level: 2, at: new Date('2026-01-02T03:00:00.000Z') });
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', level: closed ? 1 : 2, at: new Date('2026-01-02T03:00:00.000Z') });
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: closed ? 2 : 3 });
     await expect.poll(async () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-      return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === item.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
+      return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === draft.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
     }, { timeout: 30_000 }).toBe('admitted');
     await page.reload();
     if (mobile) {
@@ -147,10 +188,10 @@ test('D01: one optional check for the observed step, never a new grade or a diag
     await expect(invitation).toHaveCount(0);
     const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     const panel = page.getByTestId('exercise-panel');
-    await expect(panel.getByRole('heading', { name: item.prompt })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: draft.prompt })).toBeVisible();
     if (!example.answer) await panel.getByTestId('exercise-dont-know').click();
     else {
-      const input = panel.getByLabel('Risposta', { exact: true });
+      const input = panel.getByLabel(closed ? 'Spazio s1' : 'Risposta', { exact: true });
       await tabTo(page, input);
       await page.keyboard.insertText(example.answer);
       await page.keyboard.press('Control+Enter');
@@ -167,7 +208,9 @@ test('D01: one optional check for the observed step, never a new grade or a diag
       await expect(invitation).toHaveCount(0);
       await panel.getByRole('button', { name: 'Riprova valutazione' }).click();
     }
-    const grade = !example.answer ? 'Non risposta: hai scelto «Non lo so»' : example.answer.startsWith(known) ? 'In parte' : 'Errata';
+    const grade = !example.answer ? 'Non risposta: hai scelto «Non lo so»'
+      : example.second || example.id === 'normalizzata' ? 'Corretta'
+      : example.first || example.answer.startsWith(known) ? 'In parte' : 'Errata';
     await expect(panel.getByRole('heading', { name: grade, exact: true })).toBeVisible();
     if (hold) {
       await expect.poll(() => returns).toBe(1);
@@ -179,17 +222,40 @@ test('D01: one optional check for the observed step, never a new grade or a diag
     await expect(page.getByRole('paragraph').filter({ hasText: example.message })).toBeVisible();
     if (example.expected) await expect(invitation).toContainText(example.expected);
     await expect(invitation).toHaveCount(example.expected ? 1 : 0);
-    await expect(panel.getByText(item.referenceAnswer, { exact: true })).not.toBeVisible();
-    await panel.getByText('Risposta di riferimento', { exact: true }).click();
-    await expect(panel.getByText(item.referenceAnswer, { exact: true })).toBeVisible();
+    if (closed) {
+      const result = panel.getByTestId('exercise-result-s1');
+      await expect(result.getByRole('cell')).toHaveText([example.answer.trim(), 'deviazione']);
+      if (example.id === 'esatta') {
+        const table = panel.getByRole('table', { name: 'Risposte e soluzioni per elemento' });
+        await expect(table.getByRole('columnheader', { name: 'Soluzione' })).toBeVisible();
+        await page.evaluate(async () => { await document.fonts.ready; });
+        for (const width of [320, 390]) {
+          await page.setViewportSize({ width, height: 844 });
+          for (const word of ['Soluzione', example.answer, 'deviazione']) {
+            const lines = await table.getByText(word, { exact: true }).evaluate((element) => {
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+            });
+            expect(lines, `${word}, ${width}px`).toBe(1);
+          }
+        }
+      }
+      expect(reviews).toBe(0);
+    } else {
+      await expect(panel.getByText(draft.referenceAnswer, { exact: true })).not.toBeVisible();
+      await panel.getByText('Risposta di riferimento', { exact: true }).click();
+      await expect(panel.getByText(draft.referenceAnswer, { exact: true })).toBeVisible();
+    }
     await reloadConversation(page);
     await expect(page.getByRole('paragraph').filter({ hasText: example.message })).toBeVisible();
     await expect(invitation).toHaveCount(example.expected ? 1 : 0);
+    if (example.expected) await expect(invitation).toContainText(example.expected);
     await expect(panel.getByRole('heading', { name: grade, exact: true })).toBeVisible();
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === refs.exerciseId)).toHaveLength(1);
     expect(returns).toBe(example.id === 'guasto' ? 2 : 1);
-    if (example.id === 'sospesa') {
+    if (example.id.startsWith('sospesa')) {
       const entries = async () => (await client.getProject(projectId)).conversation!.entries;
       const asked = (await entries()).find((entry) => entry.text.includes(pending));
       expect(asked?.open).toBe(true);
