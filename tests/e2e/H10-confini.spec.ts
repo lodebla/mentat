@@ -2,7 +2,7 @@ import { createDatabase } from '../../packages/db/src/index';
 import { admit, teach } from '../fixtures/adaptive';
 import { expect, test } from './support/audited-test';
 import { openStudy, startProvider } from './support/fixtb-study';
-import { passArea, priorPass, studyProject } from './support/h10-project';
+import { carriesText, passArea, seedPassBeforeClock, studyProject } from './support/h10-project';
 
 test.use({ trace: 'off' });
 
@@ -21,7 +21,7 @@ test('H10: guardare il compito non consuma /verify, iniziarlo sì, il testo rest
     await expect(chat.getByText(first, { exact: true })).toBeVisible();
     const { client, projectId, url } = await studyProject(page);
     await page.goto('about:blank');
-    for (const targetId of ['a2', 'a3', 'b1']) await priorPass(projectId, targetId, 2);
+    for (const targetId of ['a2', 'a3', 'b1']) await seedPassBeforeClock(projectId, targetId, 2);
     const previous = await passArea(pool, client, projectId, 'a1');
     await admit(pool, projectId, 'a1', 'recall');
     const seeded = await client.getProject(projectId);
@@ -37,7 +37,7 @@ test('H10: guardare il compito non consuma /verify, iniziarlo sì, il testo rest
     const privateText = 'Scheda per il collega: misura un lato e moltiplicalo per quattro.';
     const sent: string[] = [];
     page.on('request', (request) => {
-      if ([request.url(), request.postData() ?? ''].some((part) => part.includes(privateText) || part.includes(encodeURIComponent(privateText)))) {
+      if (carriesText(request, [privateText])) {
         sent.push(new URL(request.url()).pathname);
       }
     });

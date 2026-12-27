@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { DatabaseConnection } from '../../../packages/db/src/index';
 import { MentatClient, newCommandId } from '../../../packages/sdk/src/index';
 import { administerExercise, seedStudyPass, tutorTurnDone } from '../../../packages/testing/src/exercises';
@@ -17,15 +17,36 @@ export async function studyProject(page: Page) {
   return { client, projectId, url };
 }
 
-export async function priorPass(projectId: string, targetId: string, level: 1 | 2) {
-  // Seeded passes have no administration sequence. They must predate the fixed test clock, not sort after real trials at the same instant.
+export async function holdProjectRead(page: Page, projectId: string) {
+  const release = Promise.withResolvers<void>();
+  let requested = false;
+  await page.route(`**/api/projects/${projectId}`, async (route) => {
+    if (route.request().method() === 'GET') {
+      requested = true;
+      await release.promise;
+    }
+    await route.continue();
+  });
+  return { requested: () => requested, release: release.resolve };
+}
+
+export function carriesText(request: Request, texts: readonly string[]) {
+  const url = new URL(request.url());
+  const parts = [url.href, ...url.searchParams.values(), request.postData() ?? ''];
+  return texts.some((text) => {
+    const encoded = encodeURIComponent(text);
+    return parts.some((part) => part.includes(text) || part.includes(encoded));
+  });
+}
+
+export async function seedPassBeforeClock(projectId: string, targetId: string, level: 1 | 2) {
   const at = new Date('2026-01-02T03:00:00.000Z');
   expect(await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, level, at })).not.toBeNull();
 }
 
 export async function passArea(pool: DatabaseConnection['pool'], client: MentatClient, projectId: string, targetId: string) {
   await admit(pool, projectId, targetId, 'recall');
-  await priorPass(projectId, targetId, 1);
+  await seedPassBeforeClock(projectId, targetId, 1);
   const { refs } = await administerExercise(client, projectId, { commandId: newCommandId(), targetId });
   const exerciseId = refs.exerciseId!;
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');

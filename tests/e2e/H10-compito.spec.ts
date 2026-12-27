@@ -5,7 +5,7 @@ import { reloadConversation } from '../../packages/testing/src/browser';
 import { teach } from '../fixtures/adaptive';
 import { expect, test } from './support/audited-test';
 import { openStudy, startProvider } from './support/fixtb-study';
-import { passArea, priorPass, studyProject } from './support/h10-project';
+import { carriesText, holdProjectRead, passArea, seedPassBeforeClock, studyProject } from './support/h10-project';
 
 test.use({ trace: 'off' });
 
@@ -65,7 +65,7 @@ test('H10: il compito si riprende dopo una ricarica, non misura il ricordo e si 
     expect(calls).toBe(1);
 
     await page.goto('about:blank');
-    for (const targetId of ['a1', 'a3']) await priorPass(projectId, targetId, 2);
+    for (const targetId of ['a1', 'a3']) await seedPassBeforeClock(projectId, targetId, 2);
     const exerciseId = await passArea(pool, client, projectId, 'a2');
     await page.goto(url);
     await expect(editor).toBeVisible();
@@ -83,7 +83,7 @@ test('H10: il compito si riprende dopo una ricarica, non misura il ricordo e si 
     expect(before.transfer).toMatchObject({ count: 0 });
     const sent: string[] = [];
     page.on('request', (request) => {
-      if (request.method() !== 'GET' || [product, prediction, adaptation, reason, observation].some((value) => request.url().includes(encodeURIComponent(value)))) {
+      if (request.method() !== 'GET' || carriesText(request, [product, prediction, adaptation, reason, observation])) {
         sent.push(new URL(request.url()).pathname);
       }
     });
@@ -93,12 +93,14 @@ test('H10: il compito si riprende dopo una ricarica, non misura il ricordo e si 
     await button('Inizia il compito').click();
     await expect(dialog.getByRole('heading', { level: 3 })).toBeFocused();
     await field('Elaborato').fill(product);
+    await expect(dialog).not.toContainText('dimezza il tempo');
     await field('Previsione').fill(' ...\u200B');
     await button('Fissa la prima versione').click();
     await expect(dialog.getByRole('alert')).toBeVisible();
     await field('Previsione').fill(prediction);
     await button('Fissa la prima versione').click();
     await expect(field('Elaborato')).toHaveCount(0);
+    await expect(dialog).toContainText('Se il vincolo non si applica al tuo caso, dimezza il tempo');
     expect(await download('Scarica per il destinatario')).toBe(product);
     await field('Adattamento').fill(product.toUpperCase());
     await field('Motivo della scelta').fill(reason);
@@ -132,7 +134,19 @@ test('H10: il compito si riprende dopo una ricarica, non misura il ricordo e si 
     expect(await download('Scarica per il destinatario')).toBe(adaptation);
     expect(await facts()).toEqual(before);
     expect(sent).toEqual([]);
-    await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId, reason: 'Verificare il calcolo' });
+    const delayed = await holdProjectRead(page, projectId);
+    try {
+      await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId, reason: 'Verificare il calcolo' });
+      await expect.poll(delayed.requested).toBe(true);
+      await expect(dialog).toContainText('Controllo i requisiti');
+      await expect(dialog.getByText(observation)).toHaveCount(0);
+      await expect(button('Scarica per il destinatario')).toHaveCount(0);
+      await expect(button('Scarica gli appunti')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await select();
+      await expect(dialog).toContainText('Controllo i requisiti');
+      await expect(button('Riprendi il compito')).toHaveCount(0);
+    } finally { delayed.release(); }
     await expect(dialog.getByText(observation)).toHaveCount(0);
     await expect(dialog.getByText(/Da riconfermare/).first()).toBeVisible();
     await expect(button('Riprendi il compito')).toHaveCount(0);
@@ -142,6 +156,19 @@ test('H10: il compito si riprende dopo una ricarica, non misura il ricordo e si 
     await expect(dialog).toContainText('Calcolare l’area del quadrato · Da riconfermare');
     await expect(button('Inizia il compito')).toHaveCount(0);
     await expect(button('Riprendi il compito')).toHaveCount(0);
+    const stored = () => page.evaluate((text) => Object.values(sessionStorage).some((value) => value.includes(text)), observation);
+    expect(await stored()).toBe(true);
+    await button('Elimina la copia').click();
+    await button('Annulla').click();
+    expect(await stored()).toBe(true);
+    await expect(dialog.getByText(observation)).toHaveCount(0);
+    await button('Elimina la copia').click();
+    await button('Elimina il lavoro').click();
+    expect(await stored()).toBe(false);
+    await dialog.getByRole('button', { name: /Risultato/ }).click();
+    await expect(dialog).toContainText('Da riconfermare');
+    await expect(button('Elimina la copia')).toHaveCount(0);
+    expect(sent).toEqual([]);
   } finally {
     await pool.end();
     await provider.close();

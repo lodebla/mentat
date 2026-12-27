@@ -430,6 +430,8 @@ Prepara un elaborato per qualcuno che deve prendere una decisione. Prima di vede
 
 Il compito non assegna voti, non certifica il trasferimento e non cambia i ripassi. Iniziarlo o riprenderlo conta come pratica recente per `/verify` sui nodi coinvolti nello stesso turno. Per impostazione iniziale perdi il lavoro se chiudi, ricarichi o cambi attività. Con **Conserva in questa scheda** puoi riprenderlo nella stessa scheda, per lo stesso progetto, competenza, versione della roadmap e copia del repository. Se duplichi la scheda il browser può copiare anche i testi. Per cancellare il lavoro della scheda scegli **Ricomincia** e conferma.
 
+Se contesti una prova richiesta, il lavoro resta nascosto mentre Mentat controlla i requisiti. Se devi riconfermare un obiettivo, puoi comunque scegliere **Elimina la copia** e confermare senza riaprire i testi. Se parte un test in un’altra scheda, il compito si chiude anche quando il test offre una spiegazione prima della domanda.
+
 Per verificare un concetto senza voto, scrivi `/verify rete` nella chat di studio. Se il nome indica più nodi, scegli quello che intendi. Con `/verify` puoi cercare nella mappa. Se più nodi hanno lo stesso nome e gli stessi prerequisiti, o intendi un altro significato, precisa il contesto. In questo caso non usiamo lo storico. Non cambi il nodo della chat. Usa uno spazio dopo `/verify` e una sola riga. L’apertura non risponde al Tutor e non invia gli allegati.
 
 Scegli **Riconoscerlo**, **Ricordarlo** o **Usarlo in un caso**. L’ultimo esercizio pertinente può suggerire da dove iniziare. Se manca, puoi provare comunque. Controlla la proposta e scegli **Conferma e inizia**.

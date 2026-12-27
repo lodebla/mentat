@@ -61,7 +61,7 @@ export function CapstoneEditor({ work, dispatch }: { work: Work; dispatch: (even
   if (work.phase === 'adapt') return <>
     <h3 data-first tabIndex={-1}>Adatta a una condizione diversa</h3>
     <p className="study-advice">Chi deve decidere non ha la risorsa principale che hai previsto.
-      Se non serve alcuna risorsa, dimezza il tempo disponibile. Che cosa proponi ora?</p>
+      Se il vincolo non si applica al tuo caso, dimezza il tempo disponibile. Che cosa proponi ora?</p>
     <details><summary>Prima versione fissata</summary><Quoted texts={fixed(work)} /></details>
     {field('adaptation', 'Adattamento', 'La versione modificata. Indica quale vincolo cambia.', work.adaptation)}
     {field('reason', 'Motivo della scelta', 'Perché mantieni o cambi la decisione della prima versione.', work.reason)}

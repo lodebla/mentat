@@ -1,17 +1,18 @@
 'use client';
 
-import type { ProjectSnapshot } from '@mentat/contract';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { assignment, competencies, draftKey, workNotes, type Assignment } from './capstone';
 import { CapstoneEditor } from './capstone-editor';
 import { advanceWork, restoreWork, startWork, type Work, type WorkEvent } from './capstone-work';
+import type { DashboardSnapshot } from './dashboard-events';
 import { TOPIC_MAX_LENGTH } from './tutor-commands';
 import { markKey, type VerifyAnchor } from './verify-concept';
 import { reserveMark } from './verify-concept-dialog';
 
-function readDraft(key: string) {
+function readDraft(key: string, ready: boolean) {
   try {
+    if (!ready) return key in sessionStorage ? 'hidden' : null;
     const raw = sessionStorage.getItem(key);
     return raw === null ? null : restoreWork(raw) ?? 'damaged';
   } catch (error) {
@@ -72,11 +73,13 @@ function Criteria({ task }: { task: Assignment }) {
 
 type Session = { work: Work; saving: 'temporary' | 'saved' | 'failed' };
 
-function Task({ task, anchor, close, back }: { task: Assignment; anchor: VerifyAnchor; close: () => void; back: () => void }) {
+function Task({ task, anchor, pending, close, back }: {
+  task: Assignment; anchor: VerifyAnchor; pending: boolean; close: () => void; back: () => void;
+}) {
   const key = draftKey(anchor, task.goal.id);
-  const [draft] = useState(() => readDraft(key));
   const [keep, setKeep] = useState(false);
   const [session, setSession] = useState<Session>();
+  const draft = useMemo(() => pending || session ? null : readDraft(key, task.ready), [key, pending, session, task.ready]);
   const [confirmation, setConfirmation] = useState<'leave' | 'erase'>();
   const [eraseFailed, setEraseFailed] = useState(false);
   const saved = typeof draft === 'object' && draft;
@@ -111,6 +114,22 @@ function Task({ task, anchor, close, back }: { task: Assignment; anchor: VerifyA
         : <button type="button" className="danger" onClick={erase}>Elimina il lavoro</button>}
     </div>
     {eraseFailed && <p role="alert">Non posso eliminare la copia. Controlla i permessi della scheda e riprova.</p>}
+  </Panel>;
+  if (pending) return <Panel close={leave} step="pending">
+    <h3 data-first tabIndex={-1}>{task.goal.description}</h3>
+    <p role="status">Controllo i requisiti dopo una contestazione. Se l’attesa continua, ricarica la pagina.</p>
+    {session && session.saving !== 'saved' && <p>Se ricarichi, perdi le modifiche non salvate.</p>}
+  </Panel>;
+  if (!task.ready) return <Panel close={close} step="blocked">
+    <h3 data-first tabIndex={-1}>{task.goal.description}</h3>
+    <p className="study-advice">Prima completa i nodi indicati. Aprili dalla Mappa e usa /practice per fare una prova valutata sugli obiettivi mancanti.</p>
+    <Criteria task={task} />
+    {draft === 'hidden' && <>
+      <p>La copia nella scheda rimane nascosta finché i requisiti non sono confermati.</p>
+      <button type="button" onClick={() => setConfirmation('erase')}>Elimina la copia</button>
+    </>}
+    {draft === 'unavailable' && <p role="alert">Non posso accedere alle copie di questa scheda. Controlla i permessi.</p>}
+    <button type="button" onClick={back}>Cambia competenza</button>
   </Panel>;
   if (!session) return <Panel close={close} step="plan">
     <h3 data-first tabIndex={-1}>{task.goal.description}</h3>
@@ -158,7 +177,7 @@ function Task({ task, anchor, close, back }: { task: Assignment; anchor: VerifyA
 }
 
 export function CapstoneDialog({ snapshot, anchor, topic, close }: {
-  snapshot: ProjectSnapshot; anchor: VerifyAnchor; topic?: string; close: () => void;
+  snapshot: DashboardSnapshot; anchor: VerifyAnchor; topic?: string; close: () => void;
 }) {
   const id = useId();
   const [query, setQuery] = useState(topic ?? '');
@@ -166,14 +185,9 @@ export function CapstoneDialog({ snapshot, anchor, topic, close }: {
   const { roadmap, focus } = snapshot;
   const task = useMemo(() => selected && assignment(roadmap, focus.availability, selected), [roadmap, focus.availability, selected]);
   if (task) {
-    const back = () => setSelected(undefined);
-    if (task.ready) return <Task task={task} anchor={anchor} back={back} close={close} />;
-    return <Panel close={close} step="blocked">
-      <h3 data-first tabIndex={-1}>{task.goal.description}</h3>
-      <p className="study-advice">Prima completa i nodi indicati. Aprili dalla Mappa e usa /practice per fare una prova valutata sugli obiettivi mancanti.</p>
-      <Criteria task={task} />
-      <button type="button" onClick={back}>Cambia competenza</button>
-    </Panel>;
+    const pending = focus.pendingContestations?.some((id) => task.nodes.some((node) => node.targets.some((target) => target.id === id))) ?? false;
+    return <Task key={task.ready ? 'ready' : 'blocked'} task={task} anchor={anchor} pending={pending}
+      back={() => setSelected(undefined)} close={close} />;
   }
   const matches = competencies(roadmap, query);
   return <Panel close={close} step="choose">

@@ -1,7 +1,7 @@
 import { teach } from '../fixtures/adaptive';
 import { expect, test } from './support/audited-test';
 import { openStudy, startProvider } from './support/fixtb-study';
-import { priorPass, studyProject } from './support/h10-project';
+import { seedPassBeforeClock, studyProject } from './support/h10-project';
 
 test.use({ trace: 'off' });
 
@@ -13,7 +13,7 @@ test('H10: sul telefono la bozza è facoltativa, recuperabile e cancellabile anc
     await expect(chat.getByText('Scegli una strada alternativa.')).toBeVisible();
     const { projectId, url } = await studyProject(page);
     await page.goto('about:blank');
-    for (const targetId of ['a1', 'a2', 'a3']) await priorPass(projectId, targetId, 2);
+    for (const targetId of ['a1', 'a2', 'a3']) await seedPassBeforeClock(projectId, targetId, 2);
     const phone = await browser.newContext({ storageState: await page.context().storageState(), isMobile: true,
       hasTouch: true, viewport: { width: 320, height: 568 }, colorScheme: 'dark' });
     try {
@@ -43,6 +43,8 @@ test('H10: sul telefono la bozza è facoltativa, recuperabile e cancellabile anc
       await fits();
       await button('Inizia il compito').tap();
       await product.fill(sample);
+      const browserData = () => tab.evaluate(() => JSON.stringify([sessionStorage, localStorage]));
+      expect(await browserData()).not.toContain('via del Ponte');
       await button('Fissa la prima versione').tap();
       const missing = dialog.getByRole('alert');
       await expect(missing).toContainText('previsione');
@@ -53,7 +55,7 @@ test('H10: sul telefono la bozza è facoltativa, recuperabile e cancellabile anc
       await button('Chiudi').tap();
       await button('Chiudi senza salvare').tap();
       await expect(dialog).toHaveCount(0);
-      expect(await tab.evaluate(() => JSON.stringify([sessionStorage, localStorage]))).not.toContain('via del Ponte');
+      expect(await browserData()).not.toContain('via del Ponte');
       await open();
       await keep.check();
       await button('Inizia il compito').tap();

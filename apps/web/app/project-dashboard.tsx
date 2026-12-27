@@ -30,7 +30,7 @@ import { PersonalDashboardPanel } from './personal-dashboard';
 import { CostsPanel } from './costs-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
-import { refreshesSnapshot } from './dashboard-events';
+import { refreshesSnapshot, type DashboardSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
 import { suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
@@ -197,7 +197,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
   const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [poolRevisions, setPoolRevisions] = useState<ReadonlyMap<string, number>>(new Map());
-  const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, DashboardSnapshot>>(() => new Map());
   const [notebookRevisions, setNotebookRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
@@ -618,6 +618,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'test_out_started' || event.type === 'pretest_started') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq >= event.seq) return current;
+        const assessment = event.type === 'test_out_started' ? { testOut: event.data } : { pretest: event.data };
+        return new Map(current).set(event.projectId, { ...existing, ...assessment, asOfSeq: event.seq });
+      });
+    }
     if (event.type === 'exercise_administered' || event.type === 'exercise_answer_submitted' || event.type === 'exercise_difficulty_closed' ||
         event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried' || event.type === 'exercise_evaluation_contested' ||
         event.type === 'exercise_clarification_requested' || event.type === 'exercise_clarification_answered') {
@@ -631,7 +639,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const index = exercises.findIndex((exercise) => exercise.exerciseId === event.data.exerciseId);
         if (index === -1) exercises.push(event.data);
         else exercises[index] = event.data;
-        return new Map(current).set(event.projectId, { ...existing, exercises, asOfSeq: event.seq });
+        const focus = event.type === 'exercise_evaluation_contested' && existing.asOfSeq < event.seq
+          ? { ...existing.focus, pendingContestations: [...(existing.focus.pendingContestations ?? []), event.data.targetId] }
+          : existing.focus;
+        return new Map(current).set(event.projectId, { ...existing, exercises, focus, asOfSeq: event.seq });
       });
     }
     if (event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried') {
