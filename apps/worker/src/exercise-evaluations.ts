@@ -6,6 +6,7 @@ import { reviewPlanSettings } from '../../../packages/instance/src/review-settin
 import { Value } from '@sinclair/typebox/value';
 import {
   EXERCISE_ENGINE_VERSION,
+  UNSTAMPED_REVIEWER_PROMPT_VERSION,
   classifyProviderAttempt,
   costOfInvocation,
   decideNextInvocation,
@@ -104,9 +105,11 @@ function verdictArguments(message: unknown): unknown {
   return call.arguments ?? null;
 }
 
-function reviewerResult(job: EvaluationJob, message: unknown, reviewerVersion: string): EvaluationResult | null {
+function reviewerResult(job: EvaluationJob, message: unknown, modelConfigId: string): EvaluationResult | null {
   const answer = job.answer;
   if (answer.kind !== 'answer' || typeof answer.response.text !== 'string') return null;
+  const savedVersion = record(message)?.reviewerVersion;
+  const reviewerVersion = typeof savedVersion === 'string' ? savedVersion : reviewerVersionOf(UNSTAMPED_REVIEWER_PROMPT_VERSION, modelConfigId);
   const evaluated = evaluateReviewerVerdict(job.item, answer.response.text, verdictArguments(message), reviewerVersion);
   if (evaluated.status !== 'scored') return null;
   return {
@@ -247,7 +250,7 @@ async function runReviewerCycle(
       if (decision.reason === 'completed') {
         // Validation already accepted a stored output before the crash: recommit it, never call again.
         const accepted = attempts.at(-1);
-        const result = accepted ? reviewerResult(job, accepted.rawOutput, reviewerVersion) : null;
+        const result = accepted ? reviewerResult(job, accepted.rawOutput, active.modelConfigId) : null;
         return result ?? 'interrupted';
       }
       if (decision.reason === 'configuration_error') {
@@ -261,7 +264,7 @@ async function runReviewerCycle(
     if (decision.action === 'resume_validation') {
       const received = attempts.at(-1);
       if (!received) return 'interrupted';
-      const result = await validateReceived(database, job, received, reviewerVersion);
+      const result = await validateReceived(database, job, received, active.modelConfigId);
       if (result) return result;
       continue;
     }
@@ -354,7 +357,7 @@ async function runReviewerCycle(
       // The raw output is persisted BEFORE validation, so a redelivery resumes without a new call.
       await recordProviderAttemptReceived(database.pool, {
         providerAttemptId,
-        rawOutput: response.message,
+        rawOutput: { ...response.message, reviewerVersion },
         tokenUsage: storedUsage(response.observedUsage),
         costUsd: cost.usd,
         catalogEstimateUsd: estimate.usd,
@@ -429,9 +432,9 @@ async function validateReceived(
   database: DatabaseConnection,
   job: EvaluationJob,
   attempt: ProviderAttemptRecord,
-  reviewerVersion: string,
+  modelConfigId: string,
 ): Promise<EvaluationResult | null> {
-  const result = reviewerResult(job, attempt.rawOutput, reviewerVersion);
+  const result = reviewerResult(job, attempt.rawOutput, modelConfigId);
   if (attempt.validation === 'pending') {
     await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, result ? 'accepted' : 'refused');
   }

@@ -139,6 +139,8 @@ export {
   exerciseCodeRefs,
   ExerciseItemSchema,
   ReviewerVerdictSchema,
+  UNSTAMPED_REVIEWER_PROMPT_VERSION,
+  isCompleteReviewerClaim,
   convertCriteriaToOutcome,
   countCorrectOptions,
   evaluateReviewerVerdict,

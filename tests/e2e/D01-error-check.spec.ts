@@ -40,6 +40,20 @@ const estimate = { item: interval, answer: 'Il centro è 10. Sono minuti.', firs
 const spread = { ...interval, itemId: 'd04-two', prompt: `${interval.prompt} Calcola anche l’ampiezza.`,
   referenceAnswer: `${interval.referenceAnswer} L’ampiezza è 4 minuti.`,
   evaluation: { criteria: [...interval.evaluation.criteria, { id: 'c4', text: 'Calcola l’ampiezza' }] } };
+const roots = {
+  ...item, itemId: 'd05-roots', prompt: 'La varianza è 9 min². Calcola la deviazione standard. Mostra il calcolo e il risultato in minuti.',
+  referenceAnswer: '√9 = 3. La deviazione standard è 3 minuti.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Calcola la radice di 9' }, { id: 'c2', text: 'Scrive il risultato in minuti' }] },
+};
+const withMeaning = {
+  ...roots, itemId: 'd05-meaning', prompt: `${roots.prompt} Distingui la varianza dalla deviazione standard.`,
+  referenceAnswer: `${roots.referenceAnswer} La varianza è espressa in minuti quadrati.`,
+  evaluation: { criteria: [roots.evaluation.criteria[0]!, { id: 'c2', text: 'Distingue le due misure e le loro unità' }] },
+};
+const wrongName = { text: 'calls the standard deviation the variance', quote: '3 minuti è la varianza', criterionId: null };
+const distinction = 'I 3 minuti indicano la deviazione standard. La varianza è 9 min² perché usa gli scarti al quadrato.';
+const answered = { item: roots, first: '√9 = 3', second: '3 minuti', answer: `√9 = 3. Ottengo 3 minuti. ${wrongName.quote}.` };
+const separate = { ...answered, message: 'Calcolo e unità sono corretti.', expected: null, misconceptions: [wrongName], corrections: [distinction] };
 const compared = { kind: 'comparison', criterionId: 'c2', basis: '√144=12', step: 'quindi scrivo 21 min nel report' };
 const values = { item: report, answer: '√144=12, quindi scrivo 21 min nel report', first: '√144=12', check: compared };
 const subjects = { item: relation, answer: 'B è più disperso di A, quindi scrivo che A è più disperso di B', first: 'B è più disperso di A',
@@ -51,6 +65,8 @@ const pending = 'Qual è la media fra 2 e 6?';
 const cases: {
   id: string; answer: string; message: string; expected: string | null; check?: { kind: string; basis?: string; step?: string; criterionId?: string };
   item?: typeof item | typeof exact; first?: string; second?: string; third?: string;
+  misconceptions?: { text: string; quote: string; criterionId: string | null }[];
+  corrections?: string[];
 }[] = [
   { id: 'principio', answer: 'Stessa media, stessa dispersione.', message: 'Controlla il legame che proponi fra media e dispersione.',
     check: { kind: 'principle', criterionId: 'c1', basis: 'Stessa media', step: 'stessa dispersione' }, expected: 'cerca un controesempio' },
@@ -85,6 +101,18 @@ const cases: {
   { ...gap, id: 'normalizzata', answer: '  DÉVIAZIONE  ', message: 'Hai completato il nome della misura.', expected: null },
   { ...values, id: 'contestata-cifre', message: 'Possiamo lasciare da parte questa valutazione.', expected: null },
   { ...subjects, id: 'sospesa-ruoli', message: 'Resta da controllare il confronto finale.', expected: null },
+  { ...separate, id: 'nome' },
+  { ...separate, id: 'sospesa-nome' },
+  { ...separate, id: 'contestata-nome' },
+  { ...separate, id: 'ripresa-nome' },
+  { ...separate, id: 'metodo', first: undefined, answer: `Ottengo 3 minuti. ${wrongName.quote}.`,
+    message: 'Il risultato ha l’unità giusta. Mostra come sei passato da 9 a 3.', expected: 'completa solo il punto' },
+  { ...answered, id: 'distinzione', item: withMeaning, second: undefined, message: distinction,
+    misconceptions: [{ ...wrongName, criterionId: 'c2' }], expected: 'completa solo il punto' },
+  { ...answered, id: 'negazione', answer: '√9 = 3. Ottengo 3 minuti. Non è la varianza.', message: 'Hai calcolato la deviazione standard.', expected: null },
+  { ...separate, id: 'due-errori', answer: `${answered.answer} La varianza può essere negativa.`,
+    misconceptions: [wrongName, { text: 'allows negative variance', quote: 'La varianza può essere negativa', criterionId: null }],
+    corrections: [distinction, 'La varianza non può essere negativa perché è una media di quadrati.'] },
 ];
 let scenario = cases[0]!;
 let hold: PromiseWithResolvers<void> | undefined;
@@ -127,12 +155,14 @@ test.beforeAll(async ({ browser }) => {
         targets: [{ id: 't1', conceptId: 'stats', revision: '1', statement: 'Calcolare la dispersione', requiredLevel: 3 }],
         performances: [{ id: performanceId, description: 'Confrontare dati', conceptIds: ['stats'] }] }
         : name === 'explain' ? { conceptId: 'stats', intent: 'Commentare', presentation: { message }, question,
+          outsideCorrections: event?.tipo === 'esito_esercizio' ? scenario.corrections : undefined,
           ...(answering ? { previousAnswer: 'correct' } : { errorCheck: scenario.check }) }
         : name === 'submit_verdict' ? { criteria: [
           ...(draft === spread ? [{ id: 'c4', met: false, quote: null }] : []),
           ...(scenario.third ? [{ id: 'c3', met: true, quote: scenario.third }] : []),
           { id: 'c2', met: !!scenario.second, quote: scenario.second ?? null }, { id: 'c1', met: !!first, quote: first },
-        ], misconceptions: [], flags: [] }
+        ], flags: [], misconceptions: scenario.id === 'ripresa-nome' && reviews <= 2
+          ? [{ ...wrongName, quote: 'Citazione mai scritta' }] : scenario.misconceptions ?? [] }
         : name === 'submit_exercise_draft' ? { item: draft }
         : name === 'submit_solver_feedback' ? { answer: 'referenceAnswer' in draft ? draft.referenceAnswer : 'deviazione', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Calcolo determinabile.', unresolvedSubstantialIssue: false, item: draft };
@@ -182,7 +212,7 @@ test.afterAll(async () => {
 });
 
 for (const example of cases) {
-  test(`D01/D02/D04: ${example.id} keeps the exercise grade and the intended reply`, async () => {
+  test(`${example.item === roots || example.item === withMeaning ? 'D05' : 'D01/D02/D04'}: ${example.id} keeps the exercise grade and the intended reply`, async () => {
     const invitation = page.getByRole('paragraph').filter({ hasText: 'Se vuoi,' });
     scenario = example;
     hold = example.id.startsWith('contestata') ? Promise.withResolvers<void>() : undefined;
@@ -192,7 +222,7 @@ for (const example of cases) {
     guidance = undefined;
     const draft = example.item ?? item;
     const closed = 'spaces' in draft;
-    const mobile = ['procedura', 'ignota', 'non-so', 'cifre', 'cifre-prosa', 'esatta', 'sospesa-ruoli', 'intervallo', 'contestata-95'].includes(example.id);
+    const mobile = ['procedura', 'ignota', 'non-so', 'cifre', 'cifre-prosa', 'esatta', 'sospesa-ruoli', 'intervallo', 'contestata-95', 'nome', 'metodo', 'sospesa-nome', 'due-errori'].includes(example.id);
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 });
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic: `Dispersione ${example.id}`, goal: { expectedKnowledge: 'Varianza', expectedCapabilities: 'Confrontare dati' } });
     await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
@@ -207,12 +237,8 @@ for (const example of cases) {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       return preparations.some((entry) => entry.status === 'admitted' && entry.itemId === draft.itemId) ? 'admitted' : JSON.stringify(preparations.map(({ status, level, failure }) => ({ status, level, failure })));
     }, { timeout: 30_000 }).toBe('admitted');
-    await page.reload();
-    if (mobile) {
-      await expect(page.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
-      await page.getByLabel('Azioni della sessione').getByRole('button', { name: 'Apri il menu' }).click();
-    }
-    const link = page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('link', { name: `Dispersione ${example.id}`, exact: true });
+    await page.goto('/');
+    const link = page.getByTestId(`home-project-${projectId}`);
     await expect(link).toBeVisible();
     await link.click();
     await expect(page.getByText('Partiamo dalla dispersione.')).toBeVisible();
@@ -220,6 +246,16 @@ for (const example of cases) {
     const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' });
     const panel = page.getByTestId('exercise-panel');
     await expect(panel.getByRole('heading', { name: draft.prompt })).toBeVisible();
+    const notices = panel.getByRole('paragraph').filter({ hasText: 'Da correggere, senza effetto sul voto' });
+    const separation = page.getByText('A parte, senza effetto sul voto.', { exact: true });
+    async function checkCorrections() {
+      const reasons = example.corrections ?? [];
+      await expect(separation).toHaveCount(!hold && reasons.length ? 1 : 0);
+      for (const reason of reasons) {
+        await expect(page.getByRole('paragraph').filter({ hasText: reason })).toHaveCount(hold ? 0 : 1);
+      }
+    }
+    await expect(notices).toHaveCount(0);
     if (!example.answer) {
       await tabTo(page, panel.getByTestId('exercise-dont-know'));
       await page.keyboard.press('Enter');
@@ -229,22 +265,31 @@ for (const example of cases) {
       await page.keyboard.insertText(example.answer);
       await page.keyboard.press('Control+Enter');
       await expect(panel.getByTestId('exercise-difficulty')).toBeFocused();
+      await expect(notices).toHaveCount(0);
       await expect(invitation).toHaveCount(0);
       await expect(panel.getByText('Risposta di riferimento', { exact: true })).toHaveCount(0);
       const difficulty = panel.getByRole('button', { name: 'Non so dirlo', exact: true });
       await tabTo(page, difficulty);
       await page.keyboard.press('Enter');
     }
-    if (example.id === 'guasto') {
+    const retry = example.id === 'guasto' || example.id === 'ripresa-nome';
+    if (retry) {
       await expect(panel.getByRole('alert')).toContainText('Valutazione non disponibile');
       await expect(page.getByText(outage)).toBeVisible();
+      await expect(notices).toHaveCount(0);
+      await expect(separation).toHaveCount(0);
       await expect(invitation).toHaveCount(0);
       await panel.getByRole('button', { name: 'Riprova valutazione' }).click();
     }
     const grade = !example.answer ? 'Non risposta: hai scelto «Non lo so»'
-      : example.second || example.id === 'normalizzata' ? 'Corretta'
-      : example.first || example.answer.startsWith(known) ? 'In parte' : 'Errata';
+      : (example.second && (example.first || example.answer.startsWith(known))) || example.id === 'normalizzata' ? 'Corretta'
+      : example.first || example.second || example.answer.startsWith(known) ? 'In parte' : 'Errata';
     await expect(panel.getByRole('heading', { name: grade, exact: true })).toBeVisible();
+    const quotes = (example.misconceptions ?? []).filter(({ criterionId }) => criterionId === null).map(({ quote }) => quote);
+    await expect(notices).toHaveCount(quotes.length);
+    if (quotes.length) await expect(notices.locator('bdi')).toHaveText(quotes);
+    if (example.id === 'metodo') await expect(panel.getByTestId('exercise-criterion-c1')).toContainText('Da rivedere');
+    if (example.id === 'distinzione') await expect(panel.getByTestId('exercise-criterion-c2')).toContainText('Da rivedere');
     const mark = panel.getByText('Da rivedere', { exact: true });
     if (example.third) {
       await expect(mark).toHaveCount(1);
@@ -257,11 +302,14 @@ for (const example of cases) {
       await panel.getByTestId('exercise-contest-submit').click();
       await expect(panel.getByTestId('exercise-contested')).toBeVisible();
       await expect(mark).toHaveCount(0);
+      await expect(notices).toHaveCount(0);
       hold.resolve();
     }
     const published = hold ? 'Hai contestato la valutazione. Lascio da parte questo risultato.' : example.message;
     await expect(page.getByRole('paragraph').filter({ hasText: published })).toBeVisible();
     if (hold) await expect(page.getByText(example.message, { exact: false })).toHaveCount(0);
+    await checkCorrections();
+    if (example.id === 'ripresa-nome') expect(reviews).toBe(3);
     if (example.expected) await expect(invitation).toContainText(example.expected);
     await expect(invitation).toHaveCount(example.expected ? 1 : 0);
     if (example.third) expect(guidance).toEqual({ kind: 'criterion', criterionId: 'c2' });
@@ -302,9 +350,11 @@ for (const example of cases) {
     if (example.expected) await expect(invitation).toContainText(example.expected);
     await expect(panel.getByRole('heading', { name: grade, exact: true })).toBeVisible();
     if (example.third) await expect(mark).toHaveCount(hold ? 0 : 1);
+    await expect(notices).toHaveCount(hold ? 0 : quotes.length);
+    await checkCorrections();
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === refs.exerciseId)).toHaveLength(1);
-    expect(returns).toBe(example.id === 'guasto' ? 2 : 1);
+    expect(returns).toBe(retry ? 2 : 1);
     if (example.id.startsWith('sospesa')) {
       const entries = async () => (await client.getProject(projectId)).conversation!.entries;
       const asked = (await entries()).find((entry) => entry.text.includes(pending));

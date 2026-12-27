@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administeredExerciseId, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 import type { ReviewerVerdict } from '../packages/engine/src/index';
+import { REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -208,7 +209,7 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     expect(payload.tools[0]?.function).toMatchObject({ name: 'submit_verdict', strict: true });
     const user = JSON.parse(payload.messages.find(({ role }) => role === 'user')!.content.map(({ text }) => text).join(''));
     expect(Object.keys(user).sort()).toEqual(['criteria', 'exercise', 'learnerAnswer', 'referenceAnswer', 'target', 'task']);
-    expect(evaluated.evidence.reviewerVersion).toMatch(/^reviewer-prompt-v2\/[a-f0-9]{12}$/);
+    expect(evaluated.evidence.reviewerVersion).toMatch(new RegExp(`^${REVIEWER_PROMPT_VERSION}/[a-f0-9]{12}$`));
     // It received the question, the reference answer, the criteria and the original answer...
     for (const expected of ['Spiegare una join', openItem.prompt, openItem.referenceAnswer, 'Collega i NULL alla mancata corrispondenza', answer]) expect(sent[0]).toContain(expected);
     expect(sent[0]).toContain(openItem.artifacts[0]!.goal);

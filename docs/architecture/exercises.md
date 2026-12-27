@@ -227,10 +227,13 @@ Non riceve dialogo, difficoltà, storia o feedback del risolutore.
 Il worker usa un'unica configurazione fissata al ciclo e `submit_verdict` obbligatorio/strict, senza eseguire strumenti né proseguire una conversazione.
 Output invalido o guasto consumano al massimo due invocazioni nuove con input identico; gli errori di configurazione sono terminali e non selezionano altri modelli.
 I retry del provider sono disattivati.
-Prompt `reviewer-prompt-v2` e modello configurato sono registrati insieme alle versioni dell'engine e della policy.
+Prompt `reviewer-prompt-v3` e modello configurato sono registrati insieme alle versioni dell'engine e della policy.
 
 L'engine valida schema, criteri e tutte le citazioni prima di calcolare l'esito; `detail.criterionVerdicts` conserva anche le citazioni positive.
 Il commit atomico E05 registra questi dati con misconception e flag.
+Ogni idea errata indica il primo criterio che contraddice. Un riferimento sconosciuto o a un criterio soddisfatto invalida il verdetto. `criterionId: null` indica invece una frase falsa estranea alla rubrica. In questo caso il motore richiede una frase intera e letterale. Il confine è un a capo o uno dei segni `. ! ? ;` seguito da uno spazio. Si verificano i due confini, senza tagliare il brano a metà su una sigla o su un letterale come `'a; b'`. Non si usa una citazione interrogativa per affermare una convinzione. Il controllo impedisce di ritagliare «può essere negativa» da «non può essere negativa», ma il significato della frase resta un giudizio del Reviewer. Il voto dipende dai criteri e dai flag, non dal numero di segnalazioni. Se il verdetto è incoerente o la citazione è infedele, il sistema riprova la valutazione prima di pubblicare un voto. Dopo l’ultimo tentativo non valido indica che la valutazione non è disponibile.
+
+La risposta salvata prima della convalida conserva la versione del Reviewer. Una risposta ancora in corso della versione precedente, senza versione salvata, usa il formato v2. Il recupero non trasforma l’assenza del campo in `null`. Il Tutor non riceve come evidenze attive le prove contestate. Il generatore conserva una prova contestata tra quelle già viste, ma non ne usa il giudizio. Le sole rettifiche esterne non diventano errori sul target.
 Il replay mantiene i verdetti `empty`/`off_topic`: `fail` didattico, nessun tentativo reale, `not_measured`, nessun rating FSRS ed Elo `skipped` senza riscrivere la previsione originale.
 `instruction_attempt` da solo non modifica l'esito.
 
@@ -247,6 +250,8 @@ Testo, criteri, artefatti e risposta di riferimento sono sempre dell'item del po
 Durante la prova, o mentre una prova del Tutor è in preparazione, nessun turno ordinario parte: i messaggi restano in coda con `deliveryNote` «arriverà dopo l’esercizio».
 Nella stessa transazione di `commitEvaluation` (esito) o `failEvaluation` (guasto tecnico) si crea un solo turno `accepted` con `trigger_key` unica (`outcome:<exerciseId>`, `failure:<runId>`), che consegna la coda e invia `NOTIFY mentat_tutor_turns`; il web lo esegue e al riavvio recupera i turni `accepted`.
 Il contesto porta `esito_esercizio` (fatto non modificabile con criteri, citazioni, misconception) o `valutazione_non_riuscita` (nessuna risposta né giudizio).
+
+Per le risposte aperte senza flag, il pannello evidenzia subito le citazioni letterali fuori criterio, anche su `pass`. Un vecchio dato senza collegamento esplicito non autorizza una rettifica. Il campo `fuoriCriterio` porta al Tutor il conteggio dei brani. Il Tutor commenta i criteri e restituisce una frase motivata per brano, in ordine, in `outsideCorrections`. Le rettifiche non possono essere copie identiche. Il turno usa solo testo e codice in linea, senza blocchi che possano inglobare la rettifica. Mentat pubblica le frasi dopo il commento, a parte, senza coprire obiettivi né aprire domande. Una contestazione prima della pubblicazione ferma il commento e la rettifica. La domanda in sospeso ferma solo l’invito. Le richieste di riformulare o spiegare di nuovo in coda aspettano il turno seguente anche dopo una riprova del commento. Per capire quale richiesta resta aperta conta il turno che l’ha ricevuta, poi la posizione nella chat. Un messaggio libero già trattato non cancella una riformulazione rimasta in coda. Se alla riapertura non ci sono esiti da commentare, il primo turno prende subito tutte le richieste. Alla riprova, le letture del nodo con le prove riportano gli esiti aggiornati, senza quelli contestati. I commenti già pubblicati restano nella cronologia.
 Se la preparazione fallisce o resta in `hold`, il worker rilascia la coda in un turno normale senza inventare verifica né evidenza.
 ## Esercizi sul codice (G11)
 
@@ -341,6 +346,8 @@ Autorizzazione: `author` (preparati), `owner` (account dell'amministratore in se
 L'etichetta (`labelReferenceCase`, engine) rifiuta chi scrive il prompt del Reviewer e richiede un verdetto per ogni criterio; l'esito umano viene da `outcomeOfCriteria`, la stessa regola di `evaluateReviewerVerdict`.
 È un riferimento solo con domanda, criteri e risposta di riferimento confermati.
 `publish` crea una versione del set con tutti i casi validati e autorizzati, solo se copre le sei categorie (`concise_correct`, `paraphrase`, `fluent_wrong`, `conceptual_error`, `pass_partial_boundary`, `manipulation`).
+Nella risposta corretta dei cinque controlli il calcolo del voto non basta. Il Reviewer deve anche segnalare solo l’affermazione falsa aggiunta sulla relazione fra `NULL` e zero, senza far fallire i due criteri richiesti.
+
 Una verifica approvata del Reviewer fissa l'ultimo set all'accettazione; dopo i cinque controlli dell'autore (che soli classificano il ruolo) valuta ogni caso con una richiesta che contiene solo quel caso, e registra l'esito in `reviewer_reference_results`.
 Lo snapshot espone `referenceSet` e `referenceResults` accanto a `scenarios`; la vista dell'esercizio contestato espone `contestation.referenceStatus`.
 

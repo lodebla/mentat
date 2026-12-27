@@ -281,6 +281,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
                 e.reviewer_version, e.engine_version, e.closed_scorer_version, a.item, a.answer
          FROM exercise_evidences e JOIN exercise_administrations a ON a.id=e.exercise_id
          WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
+           AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
          ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
       const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.rows.map((row) => row.item));
@@ -334,10 +335,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       chat: await latestUsableSummary(pool, { projectId: turn.project_id, kind: 'chat', sessionId: null, now: runtime.clock.now() }),
     });
     // TUTORPREP: in preparation there is no node: the Tutor reads the preparation as the learner sees it, and the conversation.
+    const currentNode = turn.kind === 'preparation' ? undefined : await readNode(turn.node_id);
     const context = turn.kind === 'preparation'
       ? tutorPreparationContext({ preparation: await readPreparationFacts(pool, turn.project_id), conversation: conversationContext })
       : tutorTurnContext({
-        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: await readNode(turn.node_id), learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
+        roadmap, nodeId: turn.node_id, goal: project.rows[0]?.goal, node: currentNode, learning, targetStates: await readTargetExerciseStates(pool, turn.project_id, learnerTime),
         pretestOrientations: await readPretestOrientations(pool, turn.project_id, learnerTime),
         // The session's Tutor actions, the latest first: its messages and its `next` proposals, which write no entry. `domandeDiFila`
         // counts the questions in a row that declared each target; any other action breaks it. LEARNQA: among them, in their place in
@@ -366,6 +368,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       });
     // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
     const confirmedReads = await withoutInactiveSources(pool, turn.project_id, turn.confirmed_reads);
+    for (const read of confirmedReads) {
+      if (read.result && typeof read.result === 'object' && 'recentEvidence' in read.result) {
+        read.result = read.conceptId === turn.node_id ? currentNode : await readNode(read.conceptId);
+      }
+    }
     let internalReads = confirmedReads.length;
     // What a history read returns is the learner's own words from another project: it lives only in the agent loop that asked for it, never in `confirmed_reads`,
     // which a retry or a later attempt reuses. A reused result would outlive an erasure, an exclusion or an archiving; a repeated call meets the current rules.
@@ -488,7 +495,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let promptPending = true;
     let confirmedCheck: ReturnCheck | undefined;
     let simulated: ProviderSimulationOutcome | null = null;
-    const guidedExercise = Boolean(returnFact?.guida) && !rephrase && !explainAgain;
+    const guidedExercise = !rephrase && !explainAgain && (returnFact?.guida || returnFact?.fuoriCriterio)
+      ? { outsideCount: returnFact.fuoriCriterio ?? 0 } : undefined;
     const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, guidedExercise, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
@@ -730,7 +738,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         }
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
-        const text = action.args.presentation.message + (invitation ? `\n\n${CHECK_INVITATION[invitation]}` : '');
+        const corrections = action.action === 'explain' ? action.args.outsideCorrections : undefined;
+        const text = action.args.presentation.message
+          + (corrections ? `\n\n**A parte, senza effetto sul voto.** ${corrections.join('\n\n')}` : '')
+          + (invitation ? `\n\n${CHECK_INVITATION[invitation]}` : '');
         await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, text, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });

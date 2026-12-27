@@ -258,7 +258,7 @@ export interface PretestQuestion {
 }
 
 /**
- * The evaluated questions of this project's pretests, oldest first: item, answer and outcome as the learner saw them once evaluated
+ * The evaluated, uncontested questions of this project's pretests, oldest first: item, answer and outcome as the learner saw them once evaluated
  * (criteria and the reviewer's detail too). A pretest has no session and may span several nodes, so neither the session log nor a node read
  * shows all of it. A question still open or being evaluated is left out: its solution must not reach the conversation before its outcome.
  */
@@ -267,8 +267,9 @@ export async function readPretest(client: Queryable, caller: HistoryCaller): Pro
     `SELECT a.id, a.answered_at, a.target_id, a.item, a.answer, x.outcome, x.criteria, x.detail
      FROM exercise_administrations a
      JOIN assessment_runs r ON r.id = a.assessment_run_id AND r.kind = 'pretest'
-     JOIN LATERAL (SELECT outcome, criteria, detail FROM exercise_evidences WHERE exercise_id = a.id ORDER BY created_at DESC LIMIT 1) x ON true
+     JOIN LATERAL (SELECT id, outcome, criteria, detail FROM exercise_evidences WHERE exercise_id = a.id ORDER BY created_at DESC LIMIT 1) x ON true
      WHERE a.project_id = $1 AND a.account_id = $2 AND a.evaluation_status = 'evaluated'
+       AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = x.id)
      ORDER BY r.ordinal, a.answered_at, a.id`,
     [caller.projectId, caller.accountId],
   );

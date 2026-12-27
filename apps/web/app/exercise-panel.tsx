@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
-import { exerciseFocus } from '../src/lib/exercise-focus';
+import { exerciseFocus, offCriterionQuotes } from '../src/lib/exercise-focus';
 import { NumberedCode } from './code-citations';
 import { Disclosure, Spinner } from './ui';
 import { Icon } from './icons';
@@ -302,6 +302,9 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
               <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
                 {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
             </li>))}</ul>}
+          {offCriterionQuotes(exercise).map((quote, index) => <p key={index} className="exercise-answer-line">
+            <strong>Da correggere, senza effetto sul voto</strong> · «<bdi>{quote}</bdi>»
+          </p>)}
           {solution?.type === 'open_short' && <Disclosure summary="Risposta di riferimento" testId="exercise-reference-answer"><TutorMarkdown text={solution.referenceAnswer} /></Disclosure>}
         </div>}
         {exercise.contestation

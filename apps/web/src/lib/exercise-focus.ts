@@ -1,4 +1,5 @@
 import type { ExerciseView } from '@mentat/contract';
+import { isCompleteReviewerClaim } from '@mentat/engine';
 
 export type ExerciseFocus =
   | { kind: 'start' }
@@ -7,10 +8,33 @@ export type ExerciseFocus =
 
 type EvaluatedView = Extract<ExerciseView, { phase: 'evaluated' }>;
 
+function isUncontestedGrade(view: ExerciseView | null): view is EvaluatedView {
+  return view?.phase === 'evaluated' && !view.contestation;
+}
+
 export function isOpenToHelp(view: ExerciseView | null): view is EvaluatedView {
-  if (view?.phase !== 'evaluated' || view.contestation) return false;
+  if (!isUncontestedGrade(view)) return false;
   const { outcome, detail } = view.evidence;
   return outcome !== 'pass' && !(Array.isArray(detail?.flags) && detail.flags.length > 0);
+}
+
+const NO_QUOTES: readonly string[] = [];
+
+export function offCriterionQuotes(view: ExerciseView | null): readonly string[] {
+  if (!isUncontestedGrade(view) || view.answer.kind !== 'answer') return NO_QUOTES;
+  const { type, text } = view.answer.response;
+  const detail = view.evidence.detail;
+  if (type !== 'open_short' || typeof text !== 'string') return NO_QUOTES;
+  if (!Array.isArray(detail?.flags) || detail.flags.length > 0) return NO_QUOTES;
+  if (!Array.isArray(detail.misconceptions)) return NO_QUOTES;
+  const misconceptions: unknown[] = detail.misconceptions;
+  const quotes: string[] = [];
+  for (const entry of misconceptions) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { criterionId, quote } = entry as Record<string, unknown>;
+    if (criterionId === null && typeof quote === 'string' && isCompleteReviewerClaim(text, quote)) quotes.push(quote);
+  }
+  return quotes;
 }
 
 export function exerciseFocus(view: ExerciseView | null): ExerciseFocus | undefined {

@@ -1,5 +1,9 @@
 import { Type } from '@sinclair/typebox';
 
+export const TUTOR_OUTSIDE_CORRECTIONS = Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
+  minItems: 1, description: 'Solo con fuoriCriterio. Una breve rettifica con il perché per ogni misconception con criterionId nullo, nello stesso ordine. Il voto resta separato.',
+}));
+
 const excerpt = Type.String({ minLength: 1, maxLength: 180 });
 export const TUTOR_ERROR_CHECK = Type.Optional(Type.Union([
   Type.Object({ kind: Type.Literal('unknown') }, { additionalProperties: false }),

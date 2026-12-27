@@ -224,11 +224,17 @@ describe('T19: «Termina sessione» through the public API', () => {
     expect(ended.focus.activeSessionId).toBeNull();
     expect(ended.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ status: 'suspended', outcomesToSee: [exerciseId] });
 
-    tutorScript.push({ name: 'ask', args: { conceptId: 'replication', intent: 'Riprendere', presentation: { message: RETURN_QUESTION }, response: { kind: 'free_text' } } });
+    tutorScript.push(
+      { name: 'ask', args: { conceptId: 'replication', intent: 'Riprendere', presentation: { message: RETURN_QUESTION }, response: { kind: 'free_text' } } },
+      { name: 'explain', args: { conceptId: 'replication', intent: 'Dare un primo passo', presentation: {
+        message: 'Parti dal ritardo della replica. Confronta il momento della lettura con quello in cui arriva la scrittura.',
+      } } },
+    );
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: ended.focus.activationVersion, nodeId: 'replication', sessionId });
     expect((await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');
-    // The resumed turn takes its scripted call before the next case scripts its own.
-    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some(({ text }) => text === RETURN_QUESTION) ?? false, { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries
+      .filter((entry) => entry.author === 'tutor' && !entry.interrupted)
+      .map((entry) => entry.action), { timeout: 60_000 }).toEqual(['exercise', 'explain']);
   }, 400_000);
 
   it('ends once, refuses repeated and stale closures, keeps the open question for the return and erases the card with the session', async () => {

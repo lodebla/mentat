@@ -65,12 +65,41 @@ describe('Tutor agent: feedback on a graded exercise', () => {
     script.push(first, comment);
     const action = await runTutorAgent({
       session: createPiModelSession({ configuration: configure(), endpoint }),
-      context: { evento: { tipo: 'esito_esercizio', guida: { kind: 'start' } } }, guidedExercise: true,
+      context: { evento: { tipo: 'esito_esercizio', guida: { kind: 'start' } } }, guidedExercise: { outsideCount: 0 },
       conceptId: 'joins', otherConceptIds: ['other'], readNode: async () => null, silenceTimeoutMs: 5_000,
       onProvisional: async (text) => { drafts.push(text); },
     });
     expect(action).toEqual({ action: 'explain', args: comment.args });
     expect(drafts).toEqual([]);
+  });
+
+  const reasons = ['Un NULL indica un dato mancante, non uno zero.', 'La chiave identifica la riga, non ne fissa l’ordine.'];
+  it.each([
+    ask('joins'), comment,
+    ...[
+      { outsideCorrections: [reasons[0]] }, { outsideCorrections: ['   ', reasons[1]] },
+      { outsideCorrections: [reasons[0], ` ${reasons[0]} `] },
+      { outsideCorrections: reasons, presentation: { message: 'Guarda qui:\n```sql\nSELECT 1' } },
+      { outsideCorrections: ['```sql\nSELECT 1', reasons[1]] },
+      { outsideCorrections: reasons, targetIds: ['joins-left'] }, { outsideCorrections: reasons, question: 'Riproviamo?' },
+      { outsideCorrections: reasons, previousAnswer: 'correct' }, { outsideCorrections: reasons, conceptId: 'other' },
+    ].map((extra) => ({ name: 'explain', args: { ...comment.args, ...extra } })),
+  ])('only publishes a complete separate correction on the same node after rejecting $name', async (first) => {
+    const accepted = { ...comment.args, outsideCorrections: reasons };
+    const drafts: string[] = [];
+    script.push(first, { name: 'explain', args: accepted });
+    const result = await runTutorAgent({
+      session: createPiModelSession({ configuration: configure(), endpoint }), conceptId: 'joins', otherConceptIds: ['other'],
+      context: { evento: { tipo: 'esito_esercizio', fuoriCriterio: 2 } }, guidedExercise: { outsideCount: 2 },
+      readNode: async () => null, silenceTimeoutMs: 5_000, onProvisional: async (text) => { drafts.push(text); },
+    });
+    expect(result).toEqual({ action: 'explain', args: accepted });
+    expect(drafts).toEqual([]);
+  });
+
+  it('rejects unsolicited corrections in the ordinary chat', async () => {
+    script.push({ name: 'explain', args: { ...comment.args, outsideCorrections: reasons } }, comment);
+    expect(await run()).toEqual({ action: 'explain', args: comment.args });
   });
 });
 describe('Tutor agent: reasoning effort of the role', () => {

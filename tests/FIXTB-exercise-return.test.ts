@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXERCISE_REQUEST_MESSAGE } from '../packages/contract/src/index';
 import { contestEvaluation, createDatabase } from '../packages/db/src/index';
+import { readGenerationHistory } from '../apps/worker/src/generation-context';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -266,13 +267,16 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     expect(requestsOf(tag)).toHaveLength(3);
   }, 240_000);
 
-  it.each(['ordinary', 'comparison', 'pending ask', 'new question', 'late challenge', 'comparison challenge', 'gap', 'gap challenge'] as const)('D01/D02/D04: recovers a comment without regrading or taking a pending reply (%s)', async (scenario) => {
+  it.each(['ordinary', 'comparison', 'pending ask', 'new question', 'late challenge', 'comparison challenge', 'gap', 'gap challenge', 'outside', 'outside challenge', 'outside pending ask'] as const)('D01/D02/D04/D05: recovers a comment without regrading or taking a pending reply (%s)', async (scenario) => {
     const { id, sessionId, activationVersion, tag, script, seeded } = await tutorStudy('Verifica dopo il riavvio', 2);
-    const ask = scenario === 'pending ask';
+    const ask = scenario.endsWith('pending ask');
     const question = 'Quale tabella conserva tutte le sue righe?';
     const comparing = scenario === 'comparison' || scenario === 'comparison challenge';
     const challenged = scenario.endsWith('challenge');
     const failed = comparing || scenario === 'new question';
+    const outside = scenario.startsWith('outside');
+    const quote = 'In SQL un NULL equivale a zero';
+    const correction = 'NULL indica un valore mancante. Lo zero invece è un numero.';
     const message = scenario === 'new question' ? question : comparing ? 'Il numero di righe cambia nella conclusione.' : 'Riparti dalla condizione che produce i NULL.';
     const first = comparing ? '12 righe' : 'Le righe di sinistra restano';
     const second = comparing ? 'quindi 21 righe' : 'la destra viene eliminata';
@@ -280,7 +284,8 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     if (ask) script.push({ name: 'ask', args: { ...explainAction(question).args, response: { kind: 'free_text' } } });
     script.push(exerciseAction('Prova una join.'), { name: 'explain', args: {
       ...explainAction(message).args, ...(scenario === 'gap challenge' ? { targetIds: ['t1'] } : {}),
-      ...(scenario.startsWith('gap') ? {} : { errorCheck }), ...(scenario === 'new question' ? { question } : {}),
+      ...(outside ? { outsideCorrections: [correction] } : scenario.startsWith('gap') ? {} : { errorCheck }),
+      ...(scenario === 'new question' ? { question } : {}),
     } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
     if (ask) {
@@ -288,10 +293,11 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
     }
     const { exerciseId } = await tutorExercise(id, seeded);
-    verdict = failed ? { ...partialVerdict, criteria: partialVerdict.criteria.map(({ id }) => ({ id, met: false, quote: null })) } : partialVerdict;
+    verdict = outside ? { ...partialVerdict, misconceptions: [{ text: 'equates null with zero', quote, criterionId: null }] }
+      : failed ? { ...partialVerdict, criteria: partialVerdict.criteria.map(({ id }) => ({ id, met: false, quote: null })) } : partialVerdict;
     const before = reviewerInputs.length;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
-      answer: { kind: 'answer', response: { type: 'open_short', text: `${first}${comparing ? ';' : ','} ${second}.` } } });
+      answer: { kind: 'answer', response: { type: 'open_short', text: outside ? `${first}. ${quote}.` : `${first}${comparing ? ';' : ','} ${second}.` } } });
     const hold = Promise.withResolvers<void>();
     tutorGate = hold;
     gatedTag = tag;
@@ -306,13 +312,17 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       await lock.query('BEGIN');
       const owner = await lock.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1 FOR UPDATE', [id]);
       hold.resolve();
-      const saved = await eventually(async () => (await db.pool.query(
+      const saved = await eventually(async () => (await db.pool.query<{ raw_output: unknown; trace: unknown; partial_text: string | null }>(
         `SELECT a.raw_output, a.trace, a.partial_text FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
          WHERE t.exercise_id=$1 AND a.validation='accepted' AND a.raw_output IS NOT NULL`, [exerciseId])).rows[0],
-      Boolean, 'No durable Tutor action.');
+      (attempt) => !!attempt, 'No durable Tutor action.');
       expect(JSON.stringify(saved)).not.toContain(first);
       expect(JSON.stringify(saved)).not.toContain(second);
       if (!failed) expect(saved).toMatchObject({ partial_text: null });
+      if (outside) {
+        expect(JSON.stringify(saved?.trace)).not.toContain(correction);
+        expect(JSON.stringify(saved?.raw_output)).not.toContain(quote);
+      }
       await environment.killWeb();
       await lock.query('COMMIT');
       try {
@@ -330,12 +340,20 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       const expected = challenged ? 'Hai contestato la valutazione. Lascio da parte questo risultato.' : message;
       const entries = recovered.conversation!.entries.filter((entry) => entry.text?.includes(expected) || entry.text?.includes(message));
       expect(entries).toHaveLength(1);
+      if (outside) {
+        const comments = recovered.conversation!.entries.filter((entry) => entry.text?.includes(correction));
+        expect(comments).toHaveLength(challenged ? 0 : 1);
+        if (!challenged) {
+          expect(entries[0]!.text).toContain(`${message}\n\n**A parte, senza effetto sul voto.** ${correction}`);
+        }
+      }
       if (challenged) {
         expect(entries[0]!.text).toBe(expected);
         const coverage = await db.pool.query(`SELECT covered_target_ids FROM tutor_entries WHERE id=$1`, [entries[0]?.entryId]);
         expect(coverage.rows).toEqual([{ covered_target_ids: [] }]);
       } else if (scenario === 'ordinary') expect(entries[0]!.text).toContain('cerca un controesempio');
-      else if (scenario === 'gap') expect(entries[0]!.text).toContain('completa solo il punto');
+      else if (scenario === 'gap' || scenario === 'outside') expect(entries[0]!.text).toContain('completa solo il punto');
+      else if (scenario === 'outside pending ask') expect(entries[0]!.text).not.toContain('Se vuoi,');
       else if (comparing && !challenged) expect(entries[0]!.text).toContain('confronta le cifre');
       else expect(entries[0]!.text).toBe(expected);
       if (ask) expect(recovered.conversation?.pausedQuestion).toMatchObject({ exerciseId, text: question });
@@ -346,6 +364,14 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       const view = await client.getExercise(id, exerciseId);
       expect(view).toMatchObject({ evidence: graded.evidence });
       if (challenged) expect(view).toMatchObject({ contestation: { eventId: expect.any(String) } });
+      if (outside) {
+        const history = await readGenerationHistory(db.pool, { accountId: owner.rows[0]!.account_id, projectId: id, targetId: 't1', roadmap: null });
+        const seen = history.seenExercises.find((item) => item.itemId === graded.item?.itemId);
+        expect(seen?.outcome).toBe(challenged ? 'not_evaluated' : 'partial');
+        expect(seen?.errors?.misconceptions).toBeUndefined();
+        if (challenged) expect(history.evidenceIds).not.toContain(graded.evidence.evidenceId);
+        else expect(seen?.errors?.unmetCriteria).toEqual(['Collega i NULL alla mancata corrispondenza']);
+      }
       if (scenario === 'new question') {
         const text = 'Quella di sinistra.';
         await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text });
@@ -391,6 +417,79 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     expect(preparation.some((event) => event.type === (mode === 'invalid' ? 'exercise_preparation_failed' : 'exercise_preparation_completed'))).toBe(true);
     for (const event of preparation) expect(event.causedBy).toBeUndefined();
   }, 240_000);
+
+  it.each(['rephrase', 'rephrase then text', 'challenge'] as const)('D05: retries an interrupted read with the current evidence and preserves queued requests (%s)', async (mode) => {
+    const { id, sessionId, activationVersion, tag, script, faults, seeded } = await tutorStudy('Riprova dopo la lettura del nodo', 2);
+    const quote = 'Un NULL vale zero';
+    const correction = 'NULL indica un dato assente, non il numero zero.';
+    const message = 'Hai indicato le righe conservate.';
+    const reworded = 'Prova a spiegare una join.';
+    const session = { sessionId, expectedActivationVersion: activationVersion };
+    script.push(exerciseAction('Prova una join.'), { name: 'read_node', args: { conceptId: 'joins' } });
+    await client.startTutor(id, { ...session, commandId: newCommandId() });
+    const { exerciseId } = await tutorExercise(id, seeded);
+    const original = (await client.getProject(id)).conversation!.entries.find((entry) => entry.action === 'exercise')!;
+    verdict = { ...partialVerdict, misconceptions: [{ text: 'equates null with zero', quote, criterionId: null }] };
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: `Le righe di sinistra restano. ${quote}.` } } });
+    const hold = Promise.withResolvers<void>();
+    tutorGate = hold;
+    gatedTag = tag;
+    try {
+      await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(2);
+      faults.push(401);
+      if (mode !== 'challenge') await client.rephraseTutorEntry(id, { ...session, commandId: newCommandId(), entryId: original.entryId, choice: 'shorter' });
+      if (mode === 'rephrase then text') await client.sendTutorMessage(id, { ...session, commandId: newCommandId(), text: 'Ricorda anche le righe di sinistra.' });
+    } finally { hold.resolve(); }
+    await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'failed', 'Did not fail after reading the grade.');
+    if (mode === 'challenge') {
+      await client.contestEvaluation(id, { commandId: newCommandId(), exerciseId });
+      script.push(explainAction('Lascio da parte questo risultato.'));
+    } else script.push({ name: 'explain', args: { ...explainAction(message).args, outsideCorrections: [correction] } }, explainAction(reworded));
+    await client.retryTutor(id, { ...session, commandId: newCommandId() });
+    const result = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'The retry did not finish.');
+    const entries = result.conversation!.entries.filter((entry) => entry.author === 'tutor' && !entry.interrupted);
+    const retried = userPart(requestsOf(tag)[3]!);
+    expect(retried).toContain('confirmedReads');
+    if (mode === 'challenge') {
+      expect(retried).toContain('esito_contestato');
+      expect(retried).not.toContain(quote);
+      expect(entries.some((entry) => entry.text.includes(correction))).toBe(false);
+    } else {
+      expect(retried).toContain(quote);
+      if (mode === 'rephrase then text') expect(retried).toContain('Ricorda anche le righe di sinistra.');
+      expect(entries.at(-2)?.text).toContain(correction);
+      expect(entries.at(-2)?.rephraseOf).toBeUndefined();
+      expect(entries.at(-1)).toMatchObject({ text: reworded, rephraseOf: original.entryId });
+    }
+  }, 120_000);
+
+  it('D05: a plain resume answers the queued rephrase without an extra opening turn', async () => {
+    const { id, sessionId, activationVersion, tag, script } = await tutorStudy('Riapertura senza alcun esercizio');
+    const session = { sessionId, expectedActivationVersion: activationVersion };
+    const message = 'Una LEFT JOIN mantiene tutte le righe della tabella di sinistra.';
+    const short = 'Conserva tutte le righe a sinistra.';
+    script.push(explainAction(message), explainAction('Seconda spiegazione.'), explainAction(short));
+    await client.startTutor(id, { ...session, commandId: newCommandId() });
+    const first = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'The first message did not arrive.');
+    const original = first.conversation!.entries.find((entry) => entry.text === message)!;
+    const hold = Promise.withResolvers<void>();
+    tutorGate = hold;
+    gatedTag = tag;
+    try {
+      await client.sendTutorMessage(id, { ...session, commandId: newCommandId(), text: 'E poi?' });
+      await expect.poll(() => requestsOf(tag).length, { timeout: 60_000 }).toBe(2);
+      await client.rephraseTutorEntry(id, { ...session, commandId: newCommandId(), entryId: original.entryId, choice: 'shorter' });
+      await client.endSession(id, { ...session, commandId: newCommandId() });
+    } finally { hold.resolve(); }
+    const ended = await client.getProject(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: ended.focus.activationVersion, nodeId: 'joins', sessionId });
+    const resumed = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'Resume did not finish.');
+    const messages = resumed.conversation!.entries.filter((entry) => entry.author === 'tutor' && !entry.interrupted);
+    expect(messages.map((entry) => entry.text)).toEqual([message, short]);
+    expect(messages.at(-1)?.rephraseOf).toBe(original.entryId);
+  }, 120_000);
 
   it.each(['failure', 'outcome'] as const)('keeps the %s fact when the failed return turn is retried explicitly', async (kind) => {
     const { id, sessionId, activationVersion, tag, script, faults, seeded } = await tutorStudy(`Riprova del ritorno ${kind}`, kind === 'failure' ? 2 : 1);

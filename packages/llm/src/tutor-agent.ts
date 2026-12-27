@@ -45,7 +45,7 @@ const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next']
 export async function runTutorAgent(input: {
   readonly session: PiModelSession;
   readonly context: unknown;
-  readonly guidedExercise?: boolean;
+  readonly guidedExercise?: { readonly outsideCount: number };
   readonly conceptId: string;
   /**
    * Other concepts an `ask`, `explain` or `artifact` may name besides the active node: in a review, the concepts of its planned items and
@@ -91,12 +91,26 @@ export async function runTutorAgent(input: {
     if (preparation && OTHER_ACTIONS.includes(name)) return { kind: 'pedagogical', action: name as PedagogicalAction };
     const parsed = registry.parse(name, args);
     const { call } = parsed;
-    if (!input.guidedExercise || call.kind !== 'pedagogical' || call.argumentError) return call;
-    if (call.action === 'explain') {
-      const explanation = parsed.args as ExplainArgs;
-      if (!explanation.question && explanation.conceptId === input.conceptId) return call;
+    if (call.kind !== 'pedagogical' || call.argumentError) return call;
+    const explanation = call.action === 'explain' ? parsed.args as ExplainArgs : undefined;
+    if (input.guidedExercise && (!explanation || explanation.question || explanation.conceptId !== input.conceptId)) {
+      return { ...call, argumentError: 'Commenta il punto indicato con explain sul nodo attivo, senza question né altre azioni.' };
     }
-    return { ...call, argumentError: 'Commenta il punto indicato con explain sul nodo attivo, senza question né altre azioni.' };
+    const expected = input.guidedExercise?.outsideCount ?? 0;
+    const notes = explanation?.outsideCorrections;
+    if ((notes?.length ?? 0) !== expected || notes?.some((note) => !note.trim())) {
+      return { ...call, argumentError: expected ? `Inserisci ${expected} rettifiche motivate in outsideCorrections.` : 'Ometti outsideCorrections.' };
+    }
+    if (notes && notes.length > 1 && new Set(notes.map((note) => note.trim())).size !== notes.length) {
+      return { ...call, argumentError: 'Spiega ogni idea con una rettifica distinta.' };
+    }
+    if (explanation && notes && (/^\s*```/m.test(explanation.presentation.message) || notes.some((note) => /^\s*```/m.test(note)))) {
+      return { ...call, argumentError: 'Usa testo o codice in linea, senza blocchi di codice.' };
+    }
+    if (explanation && notes && (explanation.targetIds?.length || explanation.previousAnswer || explanation.presentation.artifacts?.length)) {
+      return { ...call, argumentError: 'Correggi solo a parole, senza indicare obiettivi, artefatti né previousAnswer.' };
+    }
+    return call;
   };
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
   const inScope = (conceptId: unknown) => conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
@@ -158,10 +172,12 @@ export async function runTutorAgent(input: {
         + ' In explain e artifact indica in targetIds solo gli obiettivi che questo stesso messaggio spiega, con una spiegazione o un esempio svolto proprio su quell\'obiettivo: diventano coperti subito. Un obiettivo su cui chiedi soltanto una risposta o un tentativo, senza spiegarlo, lo dichiari solo in ask: allora chiudi il turno con ask, che lo rende coperto dopo la risposta del learner. Un obiettivo solo nominato, richiamato, anticipato o spiegato in un messaggio precedente non va dichiarato, e la conferma di una risposta del learner non copre nulla di nuovo; nel primo messaggio di un nodo dichiara solo l\'obiettivo, o i due, che spieghi davvero. Un obiettivo dichiarato resta coperto e apre gli esercizi su di esso: dichiararne uno che non hai spiegato toglie al learner la spiegazione e la scelta «Lo so già». exercises nel contesto dice per ogni target se è coperto, il livello della prossima prova, se un item è pronto, il livello più alto superato e l’ultimo esito con la sua origine. Il codice rifiuta exercise su un target non coperto, salvo che il learner abbia scritto di saperlo già: allora indica alreadyKnown con le sue parole esatte.'
         + ' Interpreta il senso della frase intera. Usa alreadyKnown solo se il learner afferma di conoscere proprio quell’obiettivo. Una domanda, un dubbio, una negazione o la sola richiesta di un esercizio non bastano. Se hai un dubbio, spiega prima.'
         + ' «Vorrei fare un esercizio.» non risponde alla tua domanda. Se hai un obiettivo coperto, proponi subito exercise, senza insistere sulla domanda. Dopo la prova richiesta commenta l’esito senza fare un’altra domanda: Mentat ripresenta quella rimasta aperta.'
-        + ' Se il contesto contiene un evento di tipo esito_esercizio, la prova è conclusa: l’esito è un fatto non modificabile, mai da rivalutare né da contraddire. Commentalo in modo breve e didattico, usando criteri, citazioni e misconception della risposta di riferimento solo come materiale per il commento, poi scegli la mossa successiva. Se il contesto contiene valutazione_non_riuscita, la risposta del learner non è stata valutata: scrivi un messaggio breve e rassicurante, senza giudicare la risposta, senza voto e senza ipotizzare un esito; spiega solo che può riprovare la valutazione, senza obiettivi in targetIds. Un esercizio proposto con exercise lo sceglie il sistema, e il learner lo vede dopo il tuo messaggio: quando chiami exercise o proponi un esercizio, il messaggio non ne scrive il testo e non ne descrive il contenuto, il contesto, i numeri, il tipo o la difficoltà (niente «con un prezzo da negozio», «un po\' più impegnativo», «con un prezzo non tondo»); di\' soltanto su quale obiettivo è la prova. Se il learner ha chiesto più sfida, consolidamento o meno carico, indicalo in learnerRequest: ne tiene conto il codice.'
+        + ' Se il contesto contiene un evento di tipo esito_esercizio, la prova è conclusa: l’esito è un fatto non modificabile, mai da rivalutare né da contraddire. Commentalo in breve. I criteri valutano solo ciò che era richiesto. Le misconception sono osservazioni su ciò che la persona ha scritto, non sulla risposta di riferimento. Se il contesto contiene valutazione_non_riuscita, la risposta del learner non è stata valutata: scrivi un messaggio breve e rassicurante, senza giudicare la risposta, senza voto e senza ipotizzare un esito; spiega solo che può riprovare la valutazione, senza obiettivi in targetIds. Un esercizio proposto con exercise lo sceglie il sistema, e il learner lo vede dopo il tuo messaggio: quando chiami exercise o proponi un esercizio, il messaggio non ne scrive il testo e non ne descrive il contenuto, il contesto, i numeri, il tipo o la difficoltà (niente «con un prezzo da negozio», «un po\' più impegnativo», «con un prezzo non tondo»); di\' soltanto su quale obiettivo è la prova. Se il learner ha chiesto più sfida, consolidamento o meno carico, indicalo in learnerRequest: ne tiene conto il codice.'
         + ' Nelle risposte aperte ignora i refusi che non cambiano il significato. Non riscrivere ciò che pensi che la persona intendesse dire. Nei completamenti contano le forme ammesse per ciascuno spazio.'
         + ' Per esito_esercizio con guida usa explain senza question. La guida indica un solo punto per presentation.message, non un nuovo voto. Con kind start («Non lo so») indica un dato o un vincolo della consegna e come usarlo per cominciare. Non attribuire un errore, non dare la soluzione, non abbassare il livello e non proporre subito un’altra prova. «Non so dirlo» riguarda solo la difficoltà.'
         + ' Con kind criterion riconosci in poche parole ciò che regge e spiega solo il punto indicato da criterionId, anche se ne mancano altri. Se manca un’idea, dai un indizio senza attribuire una convinzione. Se è esplicita e sbagliata, chiarisci perché. Non rifare i passi corretti. Con kind extra riprendi solo la scelta in più indicata da optionId, non un’opzione corretta già selezionata. Non mostrare ID o elenchi di criteri.'
+        + ' Se esito_esercizio indica fuoriCriterio, usa explain sul nodo attivo senza question, previousAnswer, targetIds né artefatti. In presentation.message commenta solo la parte valutata, anche se corretta. Rispetta la guida se presente. Non dire che è tutto giusto.'
+        + ' In outsideCorrections scrivi una rettifica per ogni voce di esito.dettaglio.misconceptions con criterionId nullo, nello stesso ordine. Il numero è fuoriCriterio. Per ciascuna indica in italiano il concetto corretto e una ragione concreta. Non duplicare le rettifiche. In questo turno evita blocchi di codice, anche nel commento. Non ripetere la frase falsa, non fare domande né commentare il voto. Mentat separa queste frasi dal voto. Se manca fuoriCriterio, ometti outsideCorrections.'
         + ' Anche per fail con un tentativo pertinente usa explain senza question e indica il punto da controllare. Non attribuire cause né anticipare la soluzione se non richiesta. Se rimane una domandaAperta, lasciale la precedenza e ometti errorCheck. Altrimenti, solo per criterion o fail con un tentativo pertinente proponi un solo errorCheck, sul criterio indicato se presente. Se quel passaggio manca, usa {"kind":"unknown"} invece di citare un passaggio già corretto. Non scrivere tu l’invito, lo aggiunge Mentat.'
         + ' Per un passaggio esplicito sul criterio mancato (criterionId) copia da rispostaDelLearner due frammenti letterali e consecutivi (basis, step) nell’ordine scritto. Usa comparison solo se l’ultima frase riporta lo stesso dato intero con due cifre scambiate oppure inverte i soggetti di un confronto direzionale («precede», «segue», «supera», «è più/meno … di»). Includi «quindi», «perciò», «dunque» o «pertanto» nel secondo brano, per esempio basis «√144=12» e step «quindi scrivo 21 min nel report», oppure «B supera A» e «quindi A supera B». Nel commento indica il criterio da verificare senza ricopiare i dati. Per unità diverse, conversioni o frasi equivalenti («A ha la stessa media di B» e viceversa) non proporre il confronto.'
         + ' Altrimenti scegli principle per una regola esplicita («Stessa media, stessa dispersione»), procedure per il metodo o l’ordine dei passi, execution per una singola operazione (basis «√64», step «7» in «√64=7»). In questi tre casi separa i brani con la punteggiatura, l’uguale o la freccia già presenti. Non troncare valori, unità o negazioni. Se il passaggio è incerto, c’è solo il risultato («21 min») o la risposta è chiusa, anche un completamento, usa {"kind":"unknown"}. Non dedurre il motivo dal voto o dalla difficoltà percepita. Ometti errorCheck per start ed extra, segnalazioni in dettaglio.flags, contestazioni e fuori da questo evento. Con esito_contestato non commentare il merito del voto.'

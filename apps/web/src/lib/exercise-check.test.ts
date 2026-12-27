@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EXERCISE_CONTESTED_MESSAGE, type ExerciseView } from '@mentat/contract';
 import { exerciseReturnFact } from './tutor-context';
 import { checkForReturn } from './exercise-check';
-import { exerciseFocus } from './exercise-focus';
+import { exerciseFocus, offCriterionQuotes } from './exercise-focus';
 
 const at = '2026-01-02T03:04:05.000Z';
 const proposal = { kind: 'execution', criterionId: 'root', basis: '√64', step: '7' } as const;
@@ -165,5 +165,85 @@ describe('D04: one point to work on after the grade', () => {
     const view = { ...partialOpen, evidence: { ...partialOpen.evidence, criteria: [{ id: 'given', met: true }] } };
     expect(exerciseFocus(view)).toBeUndefined();
     expect(checkForReturn(view, outcomeTurn, onChosen)).toBeUndefined();
+  });
+});
+
+const said = 'La somma è 12, quindi la media è 4. Ogni varianza è negativa.';
+const wrong = 'Ogni varianza è negativa.';
+const reviewed = (misconceptions: unknown, detail: Record<string, unknown> = { flags: [] }) => ({
+  ...partialOpen,
+  answer: { kind: 'answer' as const, response: { type: 'open_short', text: said } },
+  evidence: { ...partialOpen.evidence, detail: { ...detail, misconceptions } },
+});
+const offCriterion = [{ text: 'variance cannot be negative', quote: wrong, criterionId: null }];
+
+describe('D05: a false sentence the grade does not cover', () => {
+  it('keeps only exact learner words tied to no criterion, in the Reviewer order and multiplicity', () => {
+    const view = reviewed([
+      ...offCriterion,
+      { text: 'extra spaces', quote: 'Ogni  varianza', criterionId: null },
+      { text: 'not contiguous', quote: 'La somma è 12 e la media è 4', criterionId: null },
+      { text: 'mean is wrong', quote: 'la media è 4', criterionId: 'chosen' },
+      { text: 'same sentence, other idea', quote: wrong, criterionId: null },
+      { text: 'saved before D05', quote: 'La somma è 12' },
+      { text: 'other case', quote: 'ogni varianza', criterionId: null },
+      { text: 'paraphrase', quote: 'varianza negativa.', criterionId: null },
+      { text: 'empty', quote: '', criterionId: null },
+      { text: 'blank', quote: ' ', criterionId: null },
+      { text: 'no quote', criterionId: null },
+      { text: 'not a string', quote: 12, criterionId: null },
+      null,
+      wrong,
+      { text: 'clipped', quote: 'varianza è negativa.', criterionId: null },
+      { text: 'sum', quote: 'La somma è 12, quindi la media è 4', criterionId: null },
+    ]);
+    expect(offCriterionQuotes(view)).toEqual([wrong, wrong, 'La somma è 12, quindi la media è 4']);
+  });
+
+  it('says nothing new on an old detail or one without usable quotes', () => {
+    expect(offCriterionQuotes(reviewed([{ text: 'no subject', quote: 'è negativa.', criterionId: null }]))).toEqual([]);
+    expect(offCriterionQuotes(reviewed([{ text: 'saved before D05', quote: wrong }]))).toEqual([]);
+    expect(offCriterionQuotes(reviewed([{ text: 'linked', quote: wrong, criterionId: 'later' }]))).toEqual([]);
+    expect(offCriterionQuotes(reviewed([]))).toEqual([]);
+  });
+
+  it('reads the remark whatever the grade, without moving the D04 point', () => {
+    const view = reviewed(offCriterion);
+    for (const outcome of ['pass', 'partial', 'fail'] as const) {
+      expect(offCriterionQuotes({ ...view, evidence: { ...view.evidence, outcome } })).toEqual([wrong]);
+    }
+    expect(exerciseFocus(view)).toEqual({ kind: 'criterion', criterionId: 'chosen' });
+    for (const offered of [undefined, { kind: 'unknown' } as const, onChosen]) {
+      expect(checkForReturn(view, outcomeTurn, offered)).toBe(checkForReturn(reviewed([]), outcomeTurn, offered));
+    }
+    expect(checkForReturn(view, outcomeTurn)).toBe('gap');
+  });
+
+  it('shows nothing before the grade, when contested, flagged, unanswered or closed', () => {
+    const view = reviewed(offCriterion);
+    const excluded = [
+      null,
+      { ...submission, phase: 'evaluating' as const, difficulty },
+      { ...view, contestation },
+      reviewed(offCriterion, { flags: ['off_topic'] }),
+      { ...view, answer: { kind: 'dont_know' as const } },
+      { ...view, answer: { kind: 'answer' as const, response: { type: 'completion', text: said, answers: [] } } },
+      { ...view, answer: { kind: 'answer' as const, response: { type: 'multiple_choice', text: said, selectedOptionIds: ['o1'] } } },
+    ];
+    for (const blocked of excluded) expect(offCriterionQuotes(blocked)).toEqual([]);
+  });
+
+  it('shows nothing when the flags or the remarks are missing or malformed', () => {
+    const view = reviewed(offCriterion);
+    const malformed = [
+      reviewed(offCriterion, {}),
+      reviewed(offCriterion, { flags: 'none' }),
+      reviewed(offCriterion, { flags: null }),
+      reviewed(undefined),
+      reviewed({ 0: offCriterion[0] }),
+      { ...view, evidence: { ...view.evidence, detail: undefined } },
+      { ...view, answer: { kind: 'answer' as const, response: { type: 'open_short' } } },
+    ];
+    for (const unread of malformed) expect(offCriterionQuotes(unread)).toEqual([]);
   });
 });

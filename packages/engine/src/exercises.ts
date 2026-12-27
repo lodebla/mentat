@@ -730,7 +730,7 @@ const ReviewerCriterionVerdictSchema = Type.Union([
   ),
 ]);
 const ReviewerMisconceptionSchema = Type.Object(
-  { text: NonEmptyStringSchema, quote: Type.String() },
+  { text: NonEmptyStringSchema, quote: Type.String(), criterionId: Type.Union([NonEmptyStringSchema, Type.Null()]) },
   { additionalProperties: false },
 );
 const ReviewerFlagSchema = Type.Union([
@@ -747,12 +747,18 @@ export const ReviewerVerdictSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const UNSTAMPED_REVIEWER_PROMPT_VERSION = 'reviewer-prompt-v2';
+const PreviousReviewerVerdictSchema = Type.Object({
+  ...ReviewerVerdictSchema.properties,
+  misconceptions: Type.Array(Type.Omit(ReviewerMisconceptionSchema, ['criterionId'])),
+}, { additionalProperties: false });
+
 export type ReviewerVerdict = Static<typeof ReviewerVerdictSchema>;
 export type ReviewerFlag = Static<typeof ReviewerFlagSchema>;
 export interface ReviewerCorrectionDetail {
   readonly criterionVerdicts: ReviewerVerdict['criteria'];
   readonly flags: readonly ReviewerFlag[];
-  readonly misconceptions: ReviewerVerdict['misconceptions'];
+  readonly misconceptions: ReviewerVerdict['misconceptions'] | Static<typeof PreviousReviewerVerdictSchema>['misconceptions'];
 }
 export type ReviewerEvaluationResult =
   | { readonly status: 'invalid_item'; readonly errors: readonly string[] }
@@ -765,6 +771,18 @@ export type ReviewerEvaluationResult =
       readonly reviewerVersion: string;
       readonly engineVersion: typeof EXERCISE_ENGINE_VERSION;
     };
+
+export function isCompleteReviewerClaim(answer: string, quote: string): boolean {
+  if (!quote || quote.trim() !== quote || quote.endsWith('?')) return false;
+  for (const boundary of answer.matchAll(/(?:^|(?<=[.!?;])\s|\n)\s*/gu)) {
+    const start = boundary.index + boundary[0].length;
+    if (!answer.startsWith(quote, start)) continue;
+    const rest = answer.slice(start + quote.length);
+    if (/^(?:[.!;](?=\s|$)|[^\S\n]*(?:\n|$))/u.test(rest)) return true;
+    if (/[.!;]$/u.test(quote) && /^\s/u.test(rest)) return true;
+  }
+  return false;
+}
 
 export function normalizeCitation(value: string): string {
   return value
@@ -785,13 +803,13 @@ export type ReviewerVerdictScore =
   | { readonly status: 'scored'; readonly outcome: ExerciseScoringOutcome; readonly criteria: readonly CriterionResult[]; readonly detail: ReviewerCorrectionDetail };
 
 /** Validates a Reviewer verdict against the criteria of an exercise and the answer it quotes, and grades it with the product rule. */
-export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAnswer: string, verdictValue: unknown): ReviewerVerdictScore {
-  if (!Value.Check(ReviewerVerdictSchema, verdictValue)) {
-    return { status: 'invalid_verdict', errors: schemaValidationErrors(ReviewerVerdictSchema, verdictValue) };
-  }
+export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAnswer: string, verdictValue: unknown, reviewerVersion?: string): ReviewerVerdictScore {
+  const schema = reviewerVersion?.startsWith(`${UNSTAMPED_REVIEWER_PROMPT_VERSION}/`) ? PreviousReviewerVerdictSchema : ReviewerVerdictSchema;
+  if (!Value.Check(schema, verdictValue)) return { status: 'invalid_verdict', errors: schemaValidationErrors(schema, verdictValue) };
 
-  const verdict = verdictValue as ReviewerVerdict;
+  const verdict = verdictValue as Static<typeof schema>;
   const errors: string[] = [];
+  const answer = normalizeCitation(learnerAnswer);
   const expectedIds = new Set(criterionIds);
   const verdictById = new Map<string, ReviewerVerdict['criteria'][number]>();
   for (const criterion of verdict.criteria) {
@@ -801,7 +819,7 @@ export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAns
     if (criterion.met) {
       const quote = normalizeCitation(criterion.quote);
       if (quote.length === 0) errors.push(`criterion ${criterion.id} has an empty citation after normalization`);
-      else if (!normalizeCitation(learnerAnswer).includes(quote)) {
+      else if (!answer.includes(quote)) {
         errors.push(`criterion ${criterion.id} cites text absent from the learner answer`);
       }
     }
@@ -810,12 +828,16 @@ export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAns
     if (!verdictById.has(id)) errors.push(`criterion ${id} is missing from the verdict`);
   }
   for (const misconception of verdict.misconceptions) {
+    const criterionId = 'criterionId' in misconception ? misconception.criterionId : undefined;
+    if (typeof criterionId === 'string' && verdictById.get(criterionId)?.met !== false) {
+      errors.push('misconception must refer to an unmet criterion or to none');
+    }
     if (normalizeCitation(misconception.text).length === 0) {
       errors.push('misconception text must not be blank');
     }
     const quote = normalizeCitation(misconception.quote);
     if (quote.length === 0) errors.push('misconception citation is empty after normalization');
-    else if (!normalizeCitation(learnerAnswer).includes(quote)) {
+    else if (criterionId === null ? !isCompleteReviewerClaim(learnerAnswer, misconception.quote) : !answer.includes(quote)) {
       errors.push('misconception cites text absent from the learner answer');
     }
   }
@@ -845,7 +867,7 @@ export function evaluateReviewerVerdict(
   if (reviewerVersion.trim().length === 0) {
     return { status: 'invalid_verdict', errors: ['reviewerVersion must not be blank'] };
   }
-  const score = scoreReviewerVerdict(itemValidation.item.evaluation.criteria.map(({ id }) => id), learnerAnswer, verdictValue);
+  const score = scoreReviewerVerdict(itemValidation.item.evaluation.criteria.map(({ id }) => id), learnerAnswer, verdictValue, reviewerVersion);
   if (score.status === 'invalid_verdict') return score;
   return { ...score, reviewerVersion, engineVersion: EXERCISE_ENGINE_VERSION };
 }

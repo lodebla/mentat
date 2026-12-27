@@ -82,6 +82,7 @@ export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { 
   const result = await pool.query<HistoryRow>(
     `SELECT a.id AS item_id, a.item, a.target_id, a.answer, e.id AS evidence_id, e.outcome, e.criteria, e.detail
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+       AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
      WHERE a.account_id = $1 AND a.project_id = $2 AND a.target_id = ANY($3::text[]) AND a.answer IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM project_attachments source WHERE source.project_id = a.project_id AND source.status <> 'active' AND position(source.id::text in a.item::text) > 0)
      ORDER BY a.shown_at DESC LIMIT $4`,
@@ -97,7 +98,10 @@ export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { 
     const answer = record(row.answer);
     const wrongIds = new Set([...texts(detail?.incorrectSelectedOptionIds), ...(row.outcome !== 'pass' && typeof detail?.selectedOptionId === 'string' ? [detail.selectedOptionId] : [])]);
     const chosenWrong = [...(Array.isArray(item.options) ? item.options.flatMap((option) => { const entry = record(option); return entry && wrongIds.has(String(entry.id)) && typeof entry.text === 'string' ? [clip(entry.text)] : []; }) : []), ...closedErrors(item, detail)];
-    const misconceptions = Array.isArray(detail?.misconceptions) ? detail.misconceptions.flatMap((entry) => typeof record(entry)?.text === 'string' ? [clip(record(entry)!.text as string)] : []) : [];
+    const misconceptions = Array.isArray(detail?.misconceptions) ? detail.misconceptions.flatMap((entry) => {
+      const idea = record(entry);
+      return idea?.criterionId !== null && typeof idea?.text === 'string' ? [clip(idea.text)] : [];
+    }) : [];
     const failed = new Set(Array.isArray(row.criteria) ? row.criteria.flatMap((entry) => record(entry)?.met === false ? [String(record(entry)!.id)] : []) : []);
     const criteria = record(item.evaluation)?.criteria;
     const unmetCriteria = Array.isArray(criteria) ? criteria.flatMap((entry) => { const criterion = record(entry); return criterion && failed.has(String(criterion.id)) && typeof criterion.text === 'string' ? [clip(criterion.text)] : []; }) : [];

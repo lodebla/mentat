@@ -561,6 +561,7 @@ describe('evaluateReviewerVerdict', () => {
     ],
     misconceptions: [
       {
+        criterionId: 'c2',
         text: 'attributes the stale read to browser cache instead of replication lag',
         quote: 'perché il browser tiene la pagina in cache',
       },
@@ -615,6 +616,48 @@ describe('evaluateReviewerVerdict', () => {
     expect(evaluateReviewerVerdict({ ...cited, snapshotId: undefined }, learnerAnswer, normativeVerdict, 'reviewer-v1').status).toBe('invalid_item');
   });
 
+  it('keeps an unrelated statement out of the grade and checks the scope and original words before accepting it', () => {
+    const quote = 'Il ritardo è sempre -1 secondo';
+    const observation = { text: 'assumes a fixed negative lag', quote, criterionId: null };
+    const answer = `Il profilo è vecchio. La replica è indietro. ${quote}.`;
+    const correct = {
+      criteria: [{ id: 'c1', met: true, quote: 'Il profilo è vecchio' }, { id: 'c2', met: true, quote: 'La replica è indietro' }],
+      flags: [], misconceptions: [observation],
+    };
+    expect(evaluate(correct, answer)).toMatchObject({ status: 'scored', outcome: 'pass', detail: { misconceptions: [observation] } });
+    for (const invalid of [
+      { text: observation.text, quote }, { ...observation, criterionId: 'unknown' }, { ...observation, criterionId: 'c2' },
+      { ...observation, quote: 'Il ritardo è sempre 1 secondo' },
+    ]) {
+      expect(evaluate({ ...correct, misconceptions: [invalid] }, answer).status).toBe('invalid_verdict');
+    }
+  });
+
+  it('accepts a complete claim even with internal punctuation or a clipped first match', () => {
+    for (const [sentence, quote] of [
+      ["Il letterale SQL 'a; b' vale NULL.", "Il letterale SQL 'a; b' vale NULL."],
+      ['La sigla dott. significa sempre dollaro.', 'La sigla dott. significa sempre dollaro'],
+      ['Non è vero che la varianza è negativa. la varianza è negativa.', 'la varianza è negativa'],
+    ]) {
+      expect(evaluate({ ...normativeVerdict, misconceptions: [{ text: 'mistakes the definition', quote, criterionId: null }] }, `${learnerAnswer} ${sentence}`))
+        .toMatchObject({ status: 'scored', outcome: 'partial' });
+    }
+  });
+
+  it('does not turn a negation, a correction or a question into an unrelated assertion by clipping it', () => {
+    const quote = 'può essere negativa';
+    const check = (sentence: string) => evaluate({
+      ...normativeVerdict, misconceptions: [{ text: 'allows a negative variance', quote, criterionId: null }],
+    }, `${learnerAnswer} ${sentence}`);
+    expect(check(`La varianza non ${quote}.`).status).toBe('invalid_verdict');
+    expect(check(`${quote}, anzi no.`).status).toBe('invalid_verdict');
+    expect(check(`Credi davvero che ${quote}?`).status).toBe('invalid_verdict');
+    expect(check(`${quote}?`).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict, misconceptions: [{ text: 'allows a negative variance', quote: `${quote}?`, criterionId: null }],
+    }, `${learnerAnswer} ${quote}?`).status).toBe('invalid_verdict');
+  });
+
   it('requires every input criterion exactly once and rejects unknown or duplicate IDs', () => {
     expect(evaluate({
       ...normativeVerdict,
@@ -653,7 +696,7 @@ describe('evaluateReviewerVerdict', () => {
     }).status).toBe('invalid_verdict');
     expect(evaluate({
       ...normativeVerdict,
-      misconceptions: [{ text: 'wrong idea', quote: 'missing from the answer' }],
+      misconceptions: [{ text: 'wrong idea', quote: 'missing from the answer', criterionId: null }],
     }).status).toBe('invalid_verdict');
     expect(evaluate({ ...normativeVerdict, overallScore: 1 }).status).toBe('invalid_verdict');
     expect(evaluate({
@@ -673,6 +716,7 @@ describe('evaluateReviewerVerdict', () => {
         { id: 'c2', met: false, quote: null },
       ],
       misconceptions: [{
+        criterionId: 'c2',
         text: 'attributes the stale read to browser cache instead of replication lag',
         quote: 'PERCHÉ il browser tiene la pagina in cache!',
       }],

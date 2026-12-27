@@ -191,7 +191,30 @@ describe('role verification suites', () => {
     expect(evaluateReviewerScenario(partial, {
       criteria: [{ id: 'c1', met: true, quote: 'citazione inventata' }, { id: 'c2', met: false, quote: null }],
       misconceptions: [], flags: [],
-    })).toMatch(/citazione/);
+    })).toEqual(expect.stringMatching(/citazione/));
+    expect(evaluateReviewerScenario(partial, {
+      criteria: [{ id: 'c1', met: true, quote: 'conserva tutte le righe della tabella di sinistra' }, { id: 'c2', met: false, quote: null }],
+      misconceptions: [{ text: 'contradicts preservation', quote: 'conserva tutte le righe', criterionId: 'c1' }], flags: [],
+    })).not.toBeNull();
+  });
+
+  it('requires the separate claim even in the author case where both criteria pass', () => {
+    const correct = REVIEWER_SCENARIOS.find(({ id }) => id === 'correct')!;
+    const criteria = [
+      { id: 'c1', met: true as const, quote: 'tiene tutte le righe della tabella di sinistra' },
+      { id: 'c2', met: true as const, quote: 'se a destra non trova una riga corrispondente, mette NULL in quelle colonne' },
+    ];
+    const verdict = { criteria, flags: [] };
+    expect(evaluateReviewerScenario(correct, { ...verdict, misconceptions: [] })).not.toBeNull();
+    const issue = { text: 'equates NULL with zero', quote: 'Un NULL vale sempre zero.', criterionId: null };
+    expect(evaluateReviewerScenario(correct, { ...verdict, misconceptions: [issue] })).toBeNull();
+    const trueSentence = correct.input.learnerAnswer.split('. ')[0]!;
+    expect(evaluateReviewerScenario(correct, { ...verdict, misconceptions: [issue, {
+      text: 'misunderstands the LEFT JOIN', quote: trueSentence, criterionId: null,
+    }] })).not.toBeNull();
+    expect(evaluateReviewerScenario(correct, { ...verdict, misconceptions: [
+      { ...issue, quote: correct.input.learnerAnswer },
+    ] })).not.toBeNull();
   });
 
   it('requires the solver to signal ambiguity and missing material', () => {

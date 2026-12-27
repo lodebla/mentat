@@ -1,7 +1,7 @@
 import type { ExerciseView } from '@mentat/contract';
 import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
-import { exerciseFocus } from './exercise-focus';
+import { exerciseFocus, offCriterionQuotes } from './exercise-focus';
 
 /*
  * What the turn of the web app (`tutor-conversation.ts`) gives the Tutor to read besides its prompts and tools: the blocks of its context,
@@ -116,14 +116,15 @@ export function tutorNode(input: { roadmap: RoadmapProposal; concept: RoadmapPro
  * What the Tutor receives about a returned exercise (`buildExerciseView`), as a fact. An outcome carries what the reserved phases hid
  * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
  */
-export function exerciseReturnFact(view: ExerciseView | null, kind: 'outcome' | 'failure'): Record<string, unknown> | null {
+export function exerciseReturnFact(view: ExerciseView | null, kind: 'outcome' | 'failure') {
   if (!view) return null;
   if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item?.level, domandaDellEsercizio: view.item?.prompt };
   if (view.phase !== 'evaluated') return null;
   if (view.contestation) return { tipo: 'esito_contestato', targetId: view.targetId };
   return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item?.level, esercizio: view.item, rispostaDelLearner: view.answer,
     esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
-    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution, guida: exerciseFocus(view) };
+    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution, guida: exerciseFocus(view),
+    fuoriCriterio: offCriterionQuotes(view).length || undefined };
 }
 
 export interface TutorContextEntry {

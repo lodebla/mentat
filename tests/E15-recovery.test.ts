@@ -274,7 +274,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
   }, 400_000);
 
-  it('a received output stored before the commit is reused after a stop without a new call, and the result is applied once', async () => {
+  it.each(['current', 'v2 accepted', 'v2 pending'] as const)('a received output stored before the commit is reused after a stop without a new call, and the result is applied once (%s)', async (saved) => {
     const { id, exerciseId } = await administered('Output ricevuto', 2);
     const gate = newGate();
     verdictGates = [gate];
@@ -294,8 +294,19 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
       await holder.query('ROLLBACK');
       holder.release();
     }
+    const old = [{ text: 'assumes exactly one key', quote: 'una sola chiave' }];
+    if (saved !== 'current') {
+      await database.pool.query(
+        `UPDATE provider_attempts a SET raw_output = jsonb_set(a.raw_output - 'reviewerVersion', '{content,0,arguments,misconceptions}', $2::jsonb),
+           validation = $3 FROM exercise_evaluation_runs r WHERE a.evaluation_run_id = r.id AND r.exercise_id = $1`,
+        [exerciseId, JSON.stringify(old), saved === 'v2 accepted' ? 'accepted' : 'pending'],
+      );
+    }
     await environment.startWorker();
-    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    const recovered = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    if (saved !== 'current') expect(recovered).toMatchObject({ evidence: {
+      outcome: 'fail', reviewerVersion: expect.stringMatching(/^reviewer-prompt-v2\//), detail: { misconceptions: old },
+    } });
     expect(verdictRequests.length - calls).toBe(1);
     expect(await attemptStatuses(exerciseId)).toEqual(['received']);
     expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
