@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, readHistory, readSummarySources } from '../packages/db/src/index';
+import { readLimits } from '../packages/instance/src/limits';
 import { newCommandId } from '../packages/sdk/src/index';
 import { tutorRequestContext } from '../packages/testing/src/tutor-requests';
 import { admit, teach } from './fixtures/adaptive';
@@ -25,6 +26,7 @@ it('semplifica la domanda aperta con il solo originale, corregge il limite perso
     const base = { sessionId, expectedActivationVersion: 1 };
     const command = { ...base, commandId: newCommandId(), choice: 'simplify' as const, entryId: source.entryId, topic: 'il ruolo della replica' };
     const chat = async () => (await client.getProject(projectId)).conversation!;
+    const studyEntries = (await chat()).entries.map((entry) => entry.entryId);
     const start = requests.length;
     enqueue(simplify(altered), simplify(simplified));
     const open = () => client.rephraseTutorEntry(projectId, command);
@@ -54,6 +56,16 @@ it('semplifica la domanda aperta con il solo originale, corregge il limite perso
     expect(rows.rows.find((row) => row.id === answer.entryId)).toMatchObject({ covered_target_ids: [], question: null, question_outcome: null, worked_example: null });
     expect((await db.query('SELECT 1 FROM exercise_evidences WHERE project_id=$1', [projectId])).rowCount).toBe(0);
     expect((await db.query('SELECT 1 FROM assessment_runs WHERE project_id=$1', [projectId])).rowCount).toBe(0);
+    expect((await client.getPersonalDashboard({ projectId })).experience.feedback.rephrase).toBe(0);
+    const accountId = (await db.query('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0].account_id;
+    const caller = { projectId, accountId, limits: readLimits().history };
+    for (const scope of [sessionId, null]) {
+      const sources = await readSummarySources(db, { projectId, sessionId: scope, afterSeq: 0 });
+      expect(sources.map((entry) => entry.entryId)).toEqual(studyEntries);
+    }
+    const history = await readHistory(db, caller, { sessionId });
+    if ('error' in history) throw new Error(history.error);
+    expect(history.items.map((entry) => entry.entryId)).toEqual(studyEntries);
 
     const reply = requests.length;
     enqueue(teach('Giusto, la replica in ritardo non ha ancora la scrittura.'));

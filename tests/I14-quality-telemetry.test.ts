@@ -26,13 +26,14 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string; parameters?: { properties?: { example?: object } } } }[] };
+    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string; parameters?: { properties?: { example?: object; message?: object } } } }[] };
     if (input.model !== TUTOR_MODEL || !(input.tools ?? []).some((tool) => tool.function.name === 'explain')) {
       response.writeHead(400).end('Unexpected model or tool set.');
       return;
     }
-    const args = input.tools?.some((tool) => tool.function.parameters?.properties?.example)
-      ? { ...contrastAnswer.args, conceptId: 'node-a' }
+    const properties = input.tools?.find((tool) => tool.function.name === 'explain')?.function.parameters?.properties;
+    const args = properties?.example ? { ...contrastAnswer.args, conceptId: 'node-a' }
+      : properties?.message ? { conceptId: 'node-a', message: 'Ecco i passaggi da seguire.' }
       : { conceptId: 'node-a', intent: 'Spiegare il procedimento', presentation: { message: 'Ecco come si procede.' } };
     const call = { name: 'explain', arguments: JSON.stringify(args) };
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'i14-quality', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}) })}\n\n`;
@@ -73,7 +74,7 @@ async function study(topic: string): Promise<{ projectId: string; sessionId: str
   return { projectId, sessionId: activation.refs.sessionId! };
 }
 
-async function rephrase({ projectId, sessionId }: { projectId: string; sessionId: string }, choice: 'example' | 'contrast' = 'example'): Promise<void> {
+async function rephrase({ projectId, sessionId }: { projectId: string; sessionId: string }, choice: 'example' | 'contrast' | 'simplify' = 'example'): Promise<void> {
   const tutorEntries = async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor') ?? [];
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami il procedimento.' });
   await expect.poll(async () => (await tutorEntries()).length, { timeout: 90_000 }).toBeGreaterThan(0);
@@ -159,11 +160,14 @@ describe('I14 Quality aggregates', () => {
     }
   }, 60_000);
 
-  it('does not report a comparison as a «Riformula» choice', async () => {
+  it('does not report a comparison or simplification as a «Riformula» choice', async () => {
     const conversation = await study('Confrontare due casi');
     const before = reached.length;
     await rephrase(conversation, 'contrast');
     await expect.poll(async () => (await client.getProject(conversation.projectId)).conversation?.entries.at(-1)?.example?.phase, { timeout: 90_000 }).toBe('contrast');
+    const clarification = await study('Spiegare il procedimento');
+    await rephrase(clarification, 'simplify');
+    await expect.poll(async () => (await client.getProject(clarification.projectId)).conversation?.entries.at(-1)?.text, { timeout: 90_000 }).toBe('Ecco i passaggi da seguire.');
     await barrier('Riformula con un esempio');
     const choices = reached.slice(before).flatMap(({ body }) => JSON.parse(body).records as { kind: string; choice?: string }[])
       .filter(({ kind }) => kind === 'rephrase_choices');

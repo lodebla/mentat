@@ -162,7 +162,10 @@ test('with the keyboard: the choice is a message at the end, the explanation lin
   await page.keyboard.press('Enter');
   await expect(latest).toHaveAttribute('aria-expanded', 'true');
   const choices = page.getByRole('group', { name: 'Forma della riformulazione' });
-  await expect(choices.getByRole('button', { name: 'più semplice', exact: true })).toBeEnabled();
+  for (const name of ['più breve', 'con un esempio', 'con un diagramma', 'più dettagliata', 'più semplice']) {
+    await page.keyboard.press('Tab');
+    await expect(choices.getByRole('button', { name, exact: true })).toBeFocused();
+  }
   await page.keyboard.press('Escape');
   await expect(latest).toHaveAttribute('aria-expanded', 'false');
   await expect(choices).toHaveCount(0);
@@ -362,10 +365,12 @@ test('stopping a queued clarification cannot attach the preceding answer on the 
     await rephraseLatest(page, 'più breve');
     await expect.poll(() => tutorScript.length).toBe(1);
     await rephraseLatest(page, 'con un esempio');
-    await expect(page.getByText('in coda', { exact: true })).toBeVisible();
+    const queued = page.getByText('in coda', { exact: true });
+    await expect(queued).toBeVisible();
     first.resolve();
     await expect.poll(() => tutorScript.length).toBe(0);
-    await expect(page.getByText('Primo chiarimento completo.', { exact: true })).toBeVisible();
+    await expect(queued).toHaveCount(0);
+    await expect(page.locator('.tutor-entry[data-author="tutor"]').getByText('Primo chiarimento completo.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Ferma', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Ferma', exact: true })).toHaveCount(0);
     second.resolve();
