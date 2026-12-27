@@ -62,6 +62,7 @@ test('richiamo privato da tastiera, confronto facoltativo e risposta alla domand
       await expect(panel).not.toContainText(question);
       await input.press('Enter');
       await expect(answer).toBeFocused();
+      await expect(answer).toHaveJSProperty('spellcheck', false);
       await expect(dialog).toContainText('repliche');
       await expect(dialog).not.toContainText(question);
       await expect(dialog).not.toContainText(clue);
@@ -75,6 +76,7 @@ test('richiamo privato da tastiera, confronto facoltativo e risposta alla domand
       await expect(commit).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(note).toBeFocused();
+      await expect(note).toHaveJSProperty('spellcheck', false);
       await expect(note).toHaveValue('');
       await expect(dialog).not.toContainText(question);
     });
@@ -87,6 +89,10 @@ test('richiamo privato da tastiera, confronto facoltativo e risposta alla domand
       await expect(dialog).not.toBeVisible();
       const back = chat.getByRole('button', { name: 'Torna al confronto' });
       await expect(back).toBeFocused();
+      await back.press('Shift+Tab');
+      await expect(chat.getByRole('region', { name: 'Messaggi da rileggere' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(chat.getByTestId('recall-back')).toBeFocused();
       await expect(chat.locator(`[data-entry-id="${original}"]`)).toContainText(question);
       await expect(chat.getByText(clue, { exact: true })).toBeVisible();
       await expect(reply).toBeDisabled();

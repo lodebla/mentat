@@ -328,8 +328,11 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-callout[data-tone="warning"] { background: var(--warning-soft); } .tutor-callout[data-tone="warning"] > .icon { color: var(--warning); }
 .tutor-callout[data-tone="danger"] { background: var(--danger-soft); } .tutor-callout[data-tone="danger"] > .icon { color: var(--danger); }
 .tutor-older { display: flex; justify-content: center; }
+.tutor-scroll[data-follow-end] { overflow-anchor: none; }
+.tutor-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: inherit; min-width: 0; border: 0; margin: 0; padding: 0; }
+.tutor-history:disabled details:not([open]) { display: none; }
+.tutor-scroll[tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 /* An empty thread is not a box: a quiet line where the first message will be. */
-.tutor-history { display: contents; }
 .tutor-scroll > .empty-state, .tutor-history > .empty-state { border: 0; padding-block: 1.5rem 0.5rem; }
 .tutor-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
 /* The Tutor's words are the page itself: text with no box. The learner's are a quiet bubble on the right. */

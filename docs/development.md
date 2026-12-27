@@ -418,7 +418,9 @@ Con `/challenge` chiedi di applicare lo stesso principio in una situazione diver
 
 Per ricordare senza suggerimenti, scrivi `/recall` nella chat di studio. Puoi aggiungere un tema sulla stessa riga. Mentat copre la chat. Scrivi quello che ricordi, poi scegli **Fissa il tentativo**. Se non ti viene in mente nulla, scegli **Non ricordo**. Puoi annotare un dubbio o una correzione senza cambiare il primo tentativo. **Rileggi la chat** mostra i messaggi già presenti. Con **Torna al confronto** ritrovi i due testi.
 
-Il richiamo non invia i testi o gli allegati, non assegna voti e non cambia le scadenze dei ripassi. Chiudendo, ricaricando o passando a un altro nodo perdi i testi. Se fissi il tentativo o rileggi la chat, la scheda conserva l’identificativo del turno. Così `/verify` può segnalarti che hai appena ripassato lo stesso nodo.
+Il richiamo non invia i testi o gli allegati, non assegna voti e non cambia le scadenze dei ripassi. Chiudendo, ricaricando o passando a un altro nodo perdi i testi. Durante la rilettura puoi selezionare un brano, ma non salvarlo in Appunti o aprire una soluzione chiusa.
+
+Se fissi il tentativo o rileggi la chat, Mentat conserva l’identificativo del turno nella scheda. Sul nodo attivo, `/verify` considera la verifica nello stesso turno una pratica recente. Una scheda indipendente non riceve il segnale. Se la scheda non permette il salvataggio, `/verify` ti avvisa che non può controllare i tentativi e non li considera autonomi.
 
 Per verificare un concetto senza voto, scrivi `/verify rete` nella chat di studio. Se il nome indica più nodi, scegli quello che intendi. Con `/verify` puoi cercare nella mappa. Se più nodi hanno lo stesso nome e gli stessi prerequisiti, o intendi un altro significato, precisa il contesto. In questo caso non usiamo lo storico. Non cambi il nodo della chat. Usa uno spazio dopo `/verify` e una sola riga. L’apertura non risponde al Tutor e non invia gli allegati.
 

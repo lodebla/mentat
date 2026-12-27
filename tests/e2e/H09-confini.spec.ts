@@ -60,6 +60,13 @@ test('aprire non è esercitarsi, la pratica resta nel turno e una prova altrove 
     const other = await page.context().newPage();
     await other.goto(page.url());
     const otherInput = other.getByLabel('Messaggio al Tutor');
+    await otherInput.fill('/verify Alfa');
+    await otherInput.press('Enter');
+    const separate = other.getByRole('dialog', { name: 'Verifica privata' });
+    await separate.getByRole('button', { name: 'Conferma e inizia' }).click();
+    await expect(separate.getByLabel('Il tuo primo tentativo')).toBeFocused();
+    await expect(separate.getByText(/potresti aver già visto/)).toHaveCount(0);
+    await other.keyboard.press('Escape');
     await otherInput.fill('/recall');
     await otherInput.press('Enter');
     await expect(other.getByLabel('Cosa ricordi?', { exact: true })).toHaveValue('');
