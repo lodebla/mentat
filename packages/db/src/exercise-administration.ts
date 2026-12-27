@@ -112,7 +112,7 @@ interface DecisionInput extends AdministrationInput { conceptId?: string; sessio
  */
 async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
   const given = await client.query<{ seq: number; action: 'explain' | 'artifact'; at: Date | null }>(
-    `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
+    `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_study_entries e
      JOIN learning_sessions s ON s.id = e.session_id
      LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
      WHERE e.project_id = $1

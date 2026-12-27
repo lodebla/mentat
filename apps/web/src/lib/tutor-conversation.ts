@@ -20,7 +20,7 @@ import { ensureSummary, settleContinuity } from '../../../worker/src/context-sum
 import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { CriticFocus, IsolatedTutorChoice, ProviderSimulationOutcome } from '@mentat/contract';
-import { teachBackTurn, workedExampleTurn, type IsolatedTutorTurn } from '@mentat/llm';
+import { contrastTurn, teachBackTurn, workedExampleTurn, type IsolatedTutorTurn } from '@mentat/llm';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
 import { searchForTurn, webSearchOrigin, type WebRead } from './web-search-permission';
@@ -56,10 +56,10 @@ type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: 
  */
 async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
   const taken = await db.query<TakenMessage>(
-    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again, e.from_notebook FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again, e.from_notebook FROM tutor_study_entries e JOIN tutor_turns t ON t.id = e.turn_id
      WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered' AND e.teach_back IS NULL
        AND (t.id = $2 OR (t.status = 'failed'
-         AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
+         AND NOT EXISTS (SELECT 1 FROM tutor_study_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
          AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1
            AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id = t.project_id AND ev.refs->>'turnId' = t.id::text))))
      ORDER BY e.seq`, [sessionId, turnId]);
@@ -238,7 +238,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     // The learner just resumed this node: the first message is short and picks the thread up where it was left.
     const resumed = await pool.query<{ suspended_at: Date; seq: number }>(
       `SELECT suspended_at, seq FROM tutor_resumptions WHERE session_id=$1
-         AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`, [turn.session_id]);
+         AND seq > COALESCE((SELECT max(seq) FROM tutor_study_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`, [turn.session_id]);
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const labsEnabled = Boolean(process.env.MENTAT_LAB_ORIGIN);
@@ -293,7 +293,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
         // every change of node: `messaggiSenzaProva` counts back to the latest of them.
         tutorActions: (await pool.query<{ action: string | null; covered_target_ids: string[] }>(
           `SELECT action, covered_target_ids FROM (
-             SELECT seq, action, covered_target_ids FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND teach_back IS NULL
+             SELECT seq, action, covered_target_ids FROM tutor_study_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND teach_back IS NULL
              UNION ALL
              SELECT seq, 'next', '{}'::text[] FROM project_events WHERE project_id = $2 AND session_id = $1 AND event_type = 'next_step_proposed'
              UNION ALL
@@ -307,7 +307,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
         // ONECHAT: the first turn of a section knows where the chat came from; a study turn knows the review ended since the Tutor last wrote.
         nodeChange: turn.kind === 'study' ? (await pool.query<{ previous_node_id: string; changed_by: 'learner' | 'tutor' }>(
           `SELECT previous_node_id, changed_by FROM tutor_node_changes WHERE session_id=$1
-             AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`,
+             AND seq > COALESCE((SELECT max(seq) FROM tutor_study_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`,
           [turn.session_id])).rows.map((row) => ({ daNodo: row.previous_node_id, da: row.changed_by }))[0] ?? null : null,
         reviewReport: turn.kind === 'study' ? await readReviewReport(pool, { projectId: turn.project_id, sessionId: turn.session_id }) : null,
         rephrase, rephraseDays, rephraseCounts, artifactOutcomes, review, reviewPrerequisites: reviewScope?.prerequisites, conversation: conversationContext,
@@ -465,14 +465,15 @@ async function readTutorRequest(pool: Pool, turnId: string, turn: TutorTurn): Pr
   { local: DeliveredAction } | { teachBack: IsolatedTutorTurn | undefined; socratic?: SocraticHelp }
 > {
   if (turn.example_entry_id) {
-    const { rows } = await pool.query<{ request: string; text: string; question: string | null; options: string[] | null }>(
-      `SELECT e.text AS request, original.text, original.question, original.options FROM tutor_entries e
+    const { rows } = await pool.query<{ choice: 'example' | 'contrast'; request: string; text: string; question: string | null; options: string[] | null }>(
+      `SELECT e.rephrase_choice AS choice, e.text AS request, original.text, original.question, original.options FROM tutor_entries e
        JOIN tutor_entries original ON original.id=e.rephrase_of AND original.session_id=e.session_id
-       WHERE e.id=$1 AND e.session_id=$2 AND e.rephrase_choice='example'`, [turn.example_entry_id, turn.session_id]);
+       WHERE e.id=$1 AND e.session_id=$2 AND e.rephrase_choice IN ('example', 'contrast')`, [turn.example_entry_id, turn.session_id]);
     if (!rows[0]) throw new Error('The example request is no longer available.');
-    const { request, text, question, options } = await withoutInactiveSources(pool, turn.project_id, rows[0]);
+    const { choice, ...material } = rows[0];
+    const { request, text, question, options } = await withoutInactiveSources(pool, turn.project_id, material);
     const source = [text, ...(question && question !== text ? [question] : []), ...(options ?? [])].join('\n');
-    return { teachBack: workedExampleTurn({ conceptId: turn.node_id, request, source }) };
+    return { teachBack: (choice === 'contrast' ? contrastTurn : workedExampleTurn)({ conceptId: turn.node_id, request, source }) };
   }
   if (!turn.teach_back_entry_id) {
     const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown; from_notebook: boolean }>(
@@ -632,7 +633,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
-      if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
+      if (!valid.rowCount || (turn.example_entry_id && await blocksStudyHelp(pool, turn.project_id, turn.session_id))) {
+        throw new Error('Tutor turn was superseded.');
+      }
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
       if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId) throw new Error('Tutor configuration changed.');
       attemptId = randomUUID();
@@ -882,7 +885,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
           covered, question, question === null ? null : action.args.conceptId, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
           turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent, ...action.socratic }) : null,
-          action.action === 'explain' ? action.args.criticMove ?? null : null, feedbackQuestionId, example ? JSON.stringify(example) : null, example ? 'completion' : null]);
+          action.action === 'explain' ? action.args.criticMove ?? null : null, feedbackQuestionId, example ? JSON.stringify(example) : null,
+          example ? ('counterexample' in example ? 'contrast' : 'completion') : null]);
         if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
           await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
         }

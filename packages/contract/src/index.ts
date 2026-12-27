@@ -1702,8 +1702,7 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-/** The four forms of «Riformula». «Mostrami il codice» is added with the Repository spec on the same contract. */
-export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed')]);
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast')]);
 export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
 /** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
 export const RephraseTutorEntryRequestSchema = Type.Object({
@@ -1717,7 +1716,7 @@ export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestS
 export const RevealExampleRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
   entryId: UuidSchema,
-  part: Type.Union([Type.Literal('completion'), Type.Literal('independent')]),
+  part: Type.Union([Type.Literal('completion'), Type.Literal('independent'), Type.Literal('contrast')]),
 }, { additionalProperties: false });
 export type RevealExampleRequest = Static<typeof RevealExampleRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
@@ -1938,6 +1937,8 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   turnId: Type.Optional(UuidSchema),
+  /** Last study turn when a comparison follows it. Commands still check turnId. */
+  studyTurnId: Type.Optional(UuidSchema),
   pausedQuestion: Type.Optional(Type.Object({
     entryId: UuidSchema, exerciseId: UuidSchema, text: Type.String(), options: Type.Optional(Type.Array(Type.String())),
   }, { additionalProperties: false })),

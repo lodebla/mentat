@@ -40,7 +40,7 @@ export function verificationEntry(snapshot: ProjectSnapshot): VerifyAnchor | 'as
   if (conversation.status !== 'idle' || !conversation.turnId) return null;
   return {
     sessionId: active.sessionId, expectedActivationVersion: focus.activationVersion, conceptId: active.nodeId,
-    afterTurnId: conversation.turnId, projectId: snapshot.projectId, roadmapVersion: roadmap.version,
+    afterTurnId: conversation.studyTurnId ?? conversation.turnId, projectId: snapshot.projectId, roadmapVersion: roadmap.version,
     snapshotId: snapshot.repositorySource?.snapshot.snapshotId,
   };
 }
@@ -158,7 +158,7 @@ export function markKey(anchor: VerifyAnchor, subject: Subject) {
 export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor, subject: Subject, mark: TabMark): Entry {
   for (let i = entries.length - 1; i >= 0; i--) {
     const last = entries[i]!;
-    if (last.author !== 'tutor') continue;
+    if (last.author !== 'tutor' || last.example?.phase === 'contrast') continue;
     const guide = last.teachBack && 'role' in last.teachBack && last.teachBack.role === 'socratic' ? last.teachBack : null;
     const about = guide ? guide.conceptId : last.questionNodeId ?? last.nodeId ?? anchor.conceptId;
     const feedback = subject.kind === 'own' ? !!last.feedbackNodeId : last.feedbackNodeId === subject.id;

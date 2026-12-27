@@ -136,7 +136,7 @@ export async function readSummarySources(client: Queryable, input: { projectId: 
   const entries = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; citations: unknown; answered: boolean }>(
     `SELECT e.id, e.seq, e.author, e.text, e.action, e.citations,
             EXISTS (SELECT 1 FROM tutor_entries reply WHERE reply.reply_to_entry_id = e.id AND reply.delivery_status = 'delivered') AS answered
-     FROM tutor_entries e
+     FROM tutor_study_entries e
      WHERE e.project_id = $1 AND ($2::uuid IS NULL OR e.session_id = $2) AND e.seq > $3 AND NOT e.interrupted AND e.delivery_status = 'delivered' AND e.teach_back IS NULL
        AND NOT EXISTS (SELECT 1 FROM tutor_entries queued WHERE queued.project_id = $1 AND ($2::uuid IS NULL OR queued.session_id = $2)
                        AND queued.seq > $3 AND queued.seq < e.seq AND queued.delivery_status = 'queued')

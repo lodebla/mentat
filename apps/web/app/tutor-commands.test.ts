@@ -46,6 +46,22 @@ describe('parseDraft', () => {
     for (const text of ['«/socratic»', '/socratic/nota', 'prima\n/socratic']) expect(parseDraft(text)).toEqual({ kind: 'text' });
   });
 
+  it('prepares /contrast as a single-line command outside the four forms of «Riformula»', () => {
+    expect(REPHRASE_COMMANDS.map(({ choice }) => choice)).not.toContain('contrast');
+    expect(parseDraft('/c')).toMatchObject({ kind: 'menu', commands: [{ token: 'contrast', choice: 'contrast', label: 'confronta due casi' }] });
+    expect(tokens('/')).toContain('contrast');
+    expect(parseDraft('/contrast')).toMatchObject({ kind: 'command', command: { choice: 'contrast' } });
+    expect(parseDraft('/contrast')).not.toHaveProperty('topic');
+    expect(parseDraft('/contrast   letture locali ')).toMatchObject({ kind: 'command', command: { choice: 'contrast' }, topic: 'letture locali' });
+    expect(parseDraft(`/contrast ${'a'.repeat(201)}`)).toEqual({ kind: 'invalid_topic', length: 201 });
+    for (const draft of ['/contrast\nletture', '/contrast a\nb', '/contrast\tqui', '/contrast a\u2028b', '/contrast \0'])
+      expect(parseDraft(draft).kind, JSON.stringify(draft)).toBe('invalid_topic');
+    expect(cancelledDraft('/contrast\n/verify')).toBe(' /verify');
+    expect(cancelledDraft('/contrast  letture locali ')).toBe('letture locali');
+    for (const draft of ['«/contrast»', '/contrast/nota', 'prima\n/contrast']) expect(parseDraft(draft), draft).toEqual({ kind: 'text' });
+    for (const draft of ['/Contrast', '/contrasto', '/con letture']) expect(parseDraft(draft).kind, draft).toBe('unknown');
+  });
+
   it('prepares the explicit decision as a draft without turning an ordinary quote into a command', () => {
     expect(parseDraft('/feynman')).toMatchObject({ kind: 'command', command: { token: 'feynman', choice: 'teachback' } });
     expect(parseDraft('/feynman   Scelgo il titolo «Spiega perché»  ')).toMatchObject({ kind: 'command', topic: 'Scelgo il titolo «Spiega perché»' });
@@ -153,6 +169,22 @@ describe('commandTarget', () => {
     expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: entries[2] });
   });
 
+  it('keeps the original message as the command target before and after the comparison is revealed', () => {
+    const source = entry(1, 'tutor');
+    const cases = { situation: 'Replica', claim: 'Dato nuovo', caseA: 'Scrittura applicata', caseB: 'In coda' };
+    const entries = [source, entry(2, 'tutor', { example: { phase: 'contrast', ...cases } })];
+    expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: source });
+    entries.push(entry(3, 'tutor', { example: { phase: 'compared', ...cases, counterexample: 'B', rule: 'Serve la scrittura.' } }));
+    expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: source });
+    expect(commandTarget({ ...ready, entries, sectionStart: 1 })).toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('does not silently switch to a different question when the latest one is a recall from another node', () => {
+    const entries = [entry(1, 'tutor', { nodeId: 'a' }), entry(2, 'tutor', { nodeId: 'a', questionNodeId: 'b' })];
+    expect(commandTarget({ ...ready, entries, contrast: true })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('altro nodo') });
+    expect(commandTarget({ ...ready, entries })).toEqual({ kind: 'ready', entry: entries[1] });
+  });
+
   it('explains why nothing can be rephrased: another node, a turn in progress, a session that is not study', () => {
     const entries = [entry(1, 'tutor'), entry(2, 'learner')];
     expect(commandTarget({ ...ready, entries, sectionStart: 1 })).toMatchObject({ kind: 'unavailable' });
@@ -160,5 +192,14 @@ describe('commandTarget', () => {
     expect(commandTarget({ ...ready, entries, responding: true })).toMatchObject({ kind: 'unavailable' });
     expect(commandTarget({ ...ready, entries, exerciseInFlight: true })).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('esercizio') });
     expect(commandTarget({ ...ready, entries, study: false })).toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('speaks of a comparison, not a rephrase, when /contrast cannot start', () => {
+    const entries = [entry(1, 'tutor'), entry(2, 'learner')];
+    for (const blocked of [{ study: false }, { responding: true }, { exerciseInFlight: true }, { sectionStart: 1 }]) {
+      const target = commandTarget({ ...ready, entries, ...blocked, contrast: true });
+      expect(target, JSON.stringify(blocked)).toMatchObject({ kind: 'unavailable', reason: expect.stringMatching(/confronto/) });
+    }
+    expect(commandTarget({ ...ready, entries, contrast: true })).toEqual({ kind: 'ready', entry: entries[0] });
   });
 });

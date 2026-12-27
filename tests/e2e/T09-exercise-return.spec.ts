@@ -170,14 +170,17 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     expect(entries.find((entry) => entry.text === 'Restano, con valori NULL.')?.replyToEntryId).toBe(questionId);
     await askExercise.click();
     await expect(chat.getByText('Proviamo la INNER JOIN.')).toBeVisible();
-    await composer.fill('/example INNER JOIN');
-    await expect(chat.getByTestId('tutor-command')).toContainText('preparando un esercizio');
-    await expect(chat.getByRole('button', { name: 'Riformula', exact: true })).toHaveCount(0);
-    await composer.press('Enter');
-    await expect(composer).toHaveValue('/example INNER JOIN');
-    await expect(chat.getByTestId('tutor-send')).toBeDisabled();
     const pending = await client.getProject(projectId);
-    await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId: pending.focus.activeSessionId!, expectedActivationVersion: pending.focus.activationVersion, entryId: questionId, choice: 'example', topic: 'INNER JOIN' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
+    for (const choice of ['contrast', 'example'] as const) {
+      const command = `/${choice} INNER JOIN`;
+      await composer.fill(command);
+      await expect(chat.getByTestId('tutor-command')).toContainText('preparando un esercizio');
+      await expect(chat.getByRole('button', { name: 'Riformula', exact: true })).toHaveCount(0);
+      await composer.press('Enter');
+      await expect(composer).toHaveValue(command);
+      await expect(chat.getByTestId('tutor-send')).toBeDisabled();
+      await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId: pending.focus.activeSessionId!, expectedActivationVersion: pending.focus.activationVersion, entryId: questionId, choice, topic: 'INNER JOIN' })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required' } });
+    }
     await composer.fill('Una domanda per dopo');
     await expect(chat.getByTestId('tutor-send')).toBeEnabled();
     await composer.fill('/example INNER JOIN');

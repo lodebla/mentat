@@ -161,10 +161,17 @@ const tutor = (change: Partial<TutorEntry> = {}): TutorEntry =>
 const learner: TutorEntry = { entryId: turn, sessionId, seq: 2, author: 'learner', text: 'Va bene' };
 const ownSubject = (title: string, context: string): Subject => ({ kind: 'own', title, context });
 const unmarked: TabMark = { available: true, turn: null };
+const cases = { situation: 'Due repliche', claim: 'Il dato è visibile', caseA: 'Applicato', caseB: 'In coda' };
+const hidden = tutor({ action: 'explain', example: { phase: 'contrast', ...cases } });
+const revealed = tutor({ action: 'explain', example: { phase: 'compared', ...cases, counterexample: 'B', rule: 'Serve l’applicazione.' } });
 
 it.each<[string, TutorEntry[], Subject, TabMark, Entry]>([
   ['no Tutor entry yet', [], nodeA, unmarked, 'fresh'],
   ['a neutral question on the node', [tutor({ nodeId: 'a' })], nodeA, unmarked, 'fresh'],
+  ['an unrevealed comparison after a neutral question', [tutor(), hidden], nodeA, unmarked, 'fresh'],
+  ['a revealed rule is guidance', [tutor(), revealed], nodeA, unmarked, 'recent'],
+  ['an unrevealed comparison does not hide an earlier rule', [revealed, hidden], nodeA, unmarked, 'recent'],
+  ['an unrevealed comparison does not clear a private mark', [tutor(), hidden], nodeA, { available: true, turn }, 'recent'],
   ['a free question delivered as a hint', [tutor({ hint: true })], nodeA, unmarked, 'recent'],
   ['a requested explanation about this concept in a different section', [tutor({ nodeId: 'b', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'a' } })], nodeA, unmarked, 'recent'],
   ['a requested explanation about another concept in this section', [tutor({ nodeId: 'a', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'b' } })], nodeA, unmarked, 'fresh'],

@@ -373,6 +373,8 @@ describe('TUTORCTX: the map of the roadmap, where each target starts, the recall
     const conversation = snapshot.conversation!;
     expect(conversation.entries.at(-1)).toMatchObject({ author: 'tutor', action: 'ask', text: expect.stringContaining('come filtri le righe'), nodeId: 'joins', questionNodeId: 'basi',
       options: ['Con WHERE', 'Con HAVING'] });
+    await expect(client.rephraseTutorEntry(id, { commandId: newCommandId(), sessionId: joinsSession, entryId: conversation.entries.at(-1)!.entryId,
+      expectedActivationVersion: snapshot.focus.activationVersion, choice: 'contrast' })).rejects.toMatchObject({ status: 404 });
     expect(conversation.entries.at(-1)).not.toHaveProperty('feedbackNodeId');
     expect(JSON.stringify(conversation)).not.toContain('come si ordinano');
     const verifyStart = (project: ProjectSnapshot, nodeId: string) => {

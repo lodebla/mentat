@@ -171,7 +171,7 @@ async function readExperience(client: PoolClient, ids: readonly string[]): Promi
   const signals = await client.query<{ interruptions: string; continue_requests: string; rephrase: string; reports: string }>(
     `SELECT (SELECT count(*) FROM tutor_turns WHERE project_id = ANY($1::uuid[]) AND stopped_by_learner) AS interruptions,
             (SELECT count(*) FROM project_events WHERE project_id = ANY($1::uuid[]) AND event_type = 'next_node_requested') AS continue_requests,
-            (SELECT count(*) FROM tutor_entries WHERE project_id = ANY($1::uuid[]) AND rephrase_choice IS NOT NULL) AS rephrase,
+            (SELECT count(*) FROM tutor_study_entries WHERE project_id = ANY($1::uuid[]) AND rephrase_choice IS NOT NULL) AS rephrase,
             (SELECT count(*) FROM artifact_events WHERE project_id = ANY($1::uuid[]) AND kind = 'report') AS reports`, [ids]);
   const row = signals.rows[0];
   return {

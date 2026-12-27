@@ -10,6 +10,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * and schemas of the role's files and of the tools it is offered, as sent (`tests/fixtures/prompt-material.ts`): a change without a new
  * revision fails it.
  *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `tutor-questions.ts`, `teach-back.ts`, `critic.ts`, `pupil.ts` (whole), `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`,
+ *    `worked-example.ts` (whole),
  *    the whole of `apps/web/src/lib/tutor-context.ts`, the pure builder of its turn context (blocks, keys, fixed texts, which entries and in
  *    which order, the preparation turn and what `read_pretest` returns) and of the messages that answer a refused action, the whole of
  *    `packages/engine/src/study-coach.ts` (local technique and hint), `packages/engine/src/preparation-context.ts` (the block `preparazione` of a turn in preparation, TUTORPREP), and the texts of
@@ -38,7 +39,7 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v32',
+  tutor: 'tutor-prompt-v33',
   solver: 'solver-prompt-v2',
   exercise_generator: 'exercise-generator-prompt-v12',
   roadmap_generator: 'roadmap-generator-prompt-v6',
@@ -47,7 +48,7 @@ export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'revie
 };
 
 /** The revision of the Tutor loop rules applied by the code (§10: `packages/engine/src/tutor-turn.ts` and the turn of the worker). */
-export const TUTOR_RULES_REVISION = 'tutor-rules-v5';
+export const TUTOR_RULES_REVISION = 'tutor-rules-v6';
 
 /**
  * The prompt version in the identity of every configuration saved before T25, and still in the Reviewer's: its prompt version is recorded

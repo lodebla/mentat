@@ -92,7 +92,7 @@ async function readFacts(client: PoolClient, selection: Selection) {
        WHERE ${which(['contestation'], 'k', 'k.event_id::text')} ${order('k', 'content_seq')}`, parameters),
     client.query<{ id: string; project_id: string; account_id: string; seq: string; choice: string }>(
       `SELECT e.id, e.project_id, p.account_id, e.content_seq AS seq, e.rephrase_choice AS choice
-       FROM tutor_entries e JOIN projects p ON p.id = e.project_id ${scope('e', 'content_seq')}
+       FROM tutor_study_entries e JOIN projects p ON p.id = e.project_id ${scope('e', 'content_seq')}
        WHERE e.rephrase_choice IS NOT NULL AND ${which(['rephrase'], 'e', 'e.id::text')} ${order('e', 'content_seq')}`, parameters),
     client.query<{ id: string; project_id: string; account_id: string; seq: string; fact_type: 'RelaxedUnlock' | 'TargetLearned'; fact: { reason?: string; targetId?: string; targetRevision?: string } }>(
       `SELECT lc.project_id || ':' || lc.fact_type || ':' || lc.fact_key AS id, lc.project_id, p.account_id, lc.quality_seq AS seq, lc.fact_type, lc.fact

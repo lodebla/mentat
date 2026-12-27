@@ -84,6 +84,10 @@
 .worked-example .teach-actions button { margin-inline-start: 0; }
 .worked-example textarea + small { margin-block-start: .4rem; }
 .worked-example details { margin-top: 1rem; }
+.worked-example .example-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem; margin-block: .6rem; }
+.worked-example .example-cases > div { display: block; min-width: 0; padding: .5rem .7rem; border: 1px solid var(--accent-line); border-radius: .5rem; font-size: inherit; }
+.worked-example .example-cases dt { font-weight: 600; }
+.worked-example .example-cases dd { margin: .2rem 0 0; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .verify-concept .verify-options { display: grid; gap: .4rem; margin: .5rem 0 1rem; padding: .2rem; list-style: none; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-options button { display: block; width: 100%; min-height: 44px; padding: .45rem .7rem; text-align: start; white-space: normal; }
