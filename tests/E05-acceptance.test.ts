@@ -238,6 +238,14 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === 'e05-erasure-recall' && entry.status === 'admitted') ?? false, 'Erasure item was not prepared.');
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
+    // The first test left a trial open outside any chat: the chat starts no other until the learner concludes it.
+    const open = (await client.getProject(projectId)).exercises!.filter((entry) => entry.phase === 'awaiting_answer');
+    expect(open).toHaveLength(1);
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1' }))
+      .rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required', factId: open[0]!.exerciseId } });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: open[0]!.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: open[0]!.exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(projectId, open[0]!.exerciseId), (view) => view.phase === 'evaluated', 'The open trial was not evaluated.');
     const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 't1' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
       answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });

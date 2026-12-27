@@ -389,7 +389,7 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       const pupilTurn = (JSON.parse(surface) as Trace).turns.find((item) => item.turnId === pupilRefs.turnId)!;
       const attempts = pupilTurn.steps.filter((step) => step.kind === 'tool_call' && step.tool === 'explain');
       expect(attempts.map((step) => JSON.parse(step.text!).presentation.result)).toEqual([
-        undefined, { redacted: 'text', length: 5 }, undefined,
+        undefined, { redacted: 'solution', length: 5 }, undefined,
       ]);
       expect(JSON.stringify(pupilTurn)).not.toMatch(/73521|74521|75521|84521|dato-privato|Nota privata|osservazione-privata/);
     }

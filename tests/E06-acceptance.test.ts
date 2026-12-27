@@ -331,6 +331,14 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
   it('erases a session’s deferred administration and cancels its in-flight preparation', async () => {
     const focused = await client.getProject(projectId);
     const sessionId = focused.focus.activeSessionId!;
+    // The test-out of t2 asked from the roadmap is still open: the chat starts no other trial until the learner concludes it.
+    const open = focused.exercises!.filter((entry) => entry.phase === 'awaiting_answer');
+    expect(open.map((entry) => entry.targetId)).toEqual(['t2']);
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2' }))
+      .rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_answer_required', factId: open[0]!.exerciseId } });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: open[0]!.exerciseId, answer: { kind: 'dont_know' } });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercises!.find((entry) => entry.exerciseId === open[0]!.exerciseId)!.phase === 'evaluated'
+      && snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'The open test-out was not concluded.');
     // Nothing of t2 at its current level (1) is left in the pool (a retirement is a fact the selection honours): the administration waits for a preparation.
     const database = createDatabase(environment.databaseUrl);
     try {

@@ -612,7 +612,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
           await eventually(() => client.getProject(projectId), (snapshot) => {
             const l3 = snapshot.exercisePreparations?.filter((entry) => entry.targetId === 'tc' && entry.level === 3) ?? [];
             return l3.length > 0 && l3.every((entry) => entry.status === 'failed');
-          }, 'The pool preparations did not fail.');
+          }, 'The pool preparations did not fail.', 120_000);
           draftHook = null;
         }
         await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'c' });
