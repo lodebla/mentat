@@ -115,11 +115,12 @@ export function tutorNode(input: { roadmap: RoadmapProposal; concept: RoadmapPro
  * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
  */
 export function exerciseReturnFact(exerciseView: unknown, kind: 'outcome' | 'failure'): Record<string, unknown> | null {
-  const view = exerciseView as { phase: string; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
+  const view = exerciseView as { phase: string; contestation?: unknown; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
     evidence?: { outcome: string; label: string; criteria: unknown; detail: unknown; afterClarification: boolean } } | null;
   if (!view) return null;
   if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item.level, domandaDellEsercizio: view.item.prompt };
   if (view.phase !== 'evaluated' || !view.evidence) return null;
+  if (view.contestation) return { tipo: 'esito_contestato', targetId: view.targetId };
   return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item.level, esercizio: view.item, rispostaDelLearner: view.answer,
     esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
     difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution };

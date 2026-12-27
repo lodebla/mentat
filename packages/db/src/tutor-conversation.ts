@@ -551,6 +551,20 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
+const IMPLICIT_REPLY_TARGET = `SELECT a.id FROM (
+    SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
+      AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1
+  ) a WHERE NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id=a.id AND r.reply_confirmed)
+    AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
+    AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
+      AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)`;
+
+export async function canPublishExerciseCheck(client: PoolClient, exerciseId: string, sessionId: string, projectId: string): Promise<boolean> {
+  const evidence = await client.query(`SELECT 1 FROM exercise_evidences e WHERE e.exercise_id=$1
+    AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id=e.id)
+    AND NOT EXISTS (${IMPLICIT_REPLY_TARGET})`, [exerciseId, sessionId, projectId]);
+  return evidence.rowCount === 1;
+}
 /**
  * A learner message with no «Rispondi» replies to the latest question the Tutor asked in its chat (an `ask`, or a message that left one in
  * `question`, TUTOR12), while no confirmed answer, change of node or end of the activity followed it. A command replies to nothing and
@@ -564,13 +578,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at, reply_confirmed)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
-       COALESCE($11::uuid, (SELECT a.id FROM (SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
-          AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1) a
-        WHERE NOT $12::boolean
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.reply_confirmed)
-        AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
-        AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
-          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10,$11::uuid IS NOT NULL)`,
+       COALESCE($11::uuid, CASE WHEN NOT $12::boolean THEN (${IMPLICIT_REPLY_TARGET}) END),$7::jsonb,$8,$9,$10,$11::uuid IS NOT NULL)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
       input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command]);
   return entryId;

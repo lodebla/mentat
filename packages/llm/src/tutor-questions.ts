@@ -1,5 +1,14 @@
 import { Type } from '@sinclair/typebox';
 
+const excerpt = Type.String({ minLength: 1, maxLength: 180 });
+export const TUTOR_ERROR_CHECK = Type.Optional(Type.Union([
+  Type.Object({ kind: Type.Literal('unknown') }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Union([Type.Literal('principle'), Type.Literal('procedure'), Type.Literal('execution')]),
+    criterionId: Type.String({ minLength: 1 }), basis: excerpt, step: excerpt,
+  }, { additionalProperties: false }),
+], { description: 'Solo nel commento a un esito parziale o errato. Indica un criterio non soddisfatto e due frammenti consecutivi della risposta (premessa e passaggio), oppure solo kind unknown.' }));
+
 /**
  * TUTOR12: the Tutor's verdict on the learner's reply to the open question of the chat (`domandaAperta` in the context; `rispostaOra`
  * when a message of the turn follows it, a fact: the Tutor decides whether it is an answer); the code records it on that question, and a

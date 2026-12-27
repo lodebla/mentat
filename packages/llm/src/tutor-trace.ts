@@ -21,6 +21,7 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
   intent: 'text', message: 'text', goal: 'text', options: 'text', text: 'text', alternatives: 'text', cells: 'text', question: 'text',
   pattern: 'text', query: 'text',
   quote: 'learner', learnerRequest: 'learner', alreadyKnown: 'learner',
+  errorCheck: 'learner', criterionId: 'criterion', basis: 'learner', step: 'learner',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',
 };
