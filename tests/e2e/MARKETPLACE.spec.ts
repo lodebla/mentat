@@ -148,6 +148,8 @@ test('dalla verifica della fotografia all’adozione, con materiali indipendenti
     await page.getByRole('combobox', { name: 'Lingua' }).selectOption('it');
     await expect(button('Statistics')).toHaveCount(0);
     await button('Leggere i dati').click();
+    // The list has a button with the same name, and the open detail takes the focus.
+    await expect(page.getByRole('heading', { name: 'Leggere i dati', exact: true })).toBeFocused();
     const withdraw = button('Ritira dal catalogo');
     await withdraw.press('Enter');
     await expect(button('Conferma il ritiro')).toBeFocused();
