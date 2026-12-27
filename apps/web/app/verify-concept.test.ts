@@ -164,6 +164,9 @@ const unmarked: TabMark = { available: true, turn: null };
 const cases = { situation: 'Due repliche', claim: 'Il dato è visibile', caseA: 'Applicato', caseB: 'In coda' };
 const hidden = tutor({ action: 'explain', example: { phase: 'contrast', ...cases } });
 const revealed = tutor({ action: 'explain', example: { phase: 'compared', ...cases, counterexample: 'B', rule: 'Serve l’applicazione.' } });
+const challenge = { situation: 'Assistenza in biblioteca', facts: 'Media di otto minuti.', decision: 'Puoi annunciare dieci minuti per tutti?' };
+const unsolved = tutor({ action: 'explain', example: { phase: 'challenge', ...challenge } });
+const solved = tutor({ action: 'explain', example: { phase: 'resolved', ...challenge, solution: 'No.', connection: 'La media non è il massimo.', limit: 'Con il massimo a nove, sì.' } });
 
 it.each<[string, TutorEntry[], Subject, TabMark, Entry]>([
   ['no Tutor entry yet', [], nodeA, unmarked, 'fresh'],
@@ -172,6 +175,9 @@ it.each<[string, TutorEntry[], Subject, TabMark, Entry]>([
   ['a revealed rule is guidance', [tutor(), revealed], nodeA, unmarked, 'recent'],
   ['an unrevealed comparison does not hide an earlier rule', [revealed, hidden], nodeA, unmarked, 'recent'],
   ['an unrevealed comparison does not clear a private mark', [tutor(), hidden], nodeA, { available: true, turn }, 'recent'],
+  ['an unopened challenge after a neutral question', [tutor(), unsolved], nodeA, unmarked, 'fresh'],
+  ['an opened challenge solution is guidance', [tutor(), solved], nodeA, unmarked, 'recent'],
+  ['an unopened challenge does not hide an earlier solution', [solved, unsolved], nodeA, unmarked, 'recent'],
   ['a free question delivered as a hint', [tutor({ hint: true })], nodeA, unmarked, 'recent'],
   ['a requested explanation about this concept in a different section', [tutor({ nodeId: 'b', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'a' } })], nodeA, unmarked, 'recent'],
   ['a requested explanation about another concept in this section', [tutor({ nodeId: 'a', action: 'explain', teachBack: { role: 'socratic', entryId: turn, conceptId: 'b' } })], nodeA, unmarked, 'fresh'],

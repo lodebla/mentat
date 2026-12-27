@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { CriticFocusSchema, RoadmapPatchOutputSchema, TeachBackStrategySchema } from '../../packages/contract/src/index';
-import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL, WEB_SEARCH_TUTOR_TOOL, contrastTurn, teachBackTurn, workedExampleTurn } from '../../packages/llm/src/index';
+import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL, WEB_SEARCH_TUTOR_TOOL, challengeTurn, contrastTurn, teachBackTurn, workedExampleTurn } from '../../packages/llm/src/index';
 import { summaryTool } from '../../apps/worker/src/context-summaries';
 import { decisionTool, draftTool } from '../../apps/worker/src/exercise-preparation';
 import { refreshRepositoryReferencesTool } from '../../apps/worker/src/repository-roadmap-refresh';
@@ -19,6 +19,7 @@ import { artifactTool } from '../../apps/worker/src/static-artifacts';
 export const PROMPT_SOURCES = {
   tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/teach-back.ts', 'packages/llm/src/critic.ts', 'packages/llm/src/pupil.ts', 'packages/llm/src/clarification-agent.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts',
     'packages/llm/src/worked-example.ts', 'packages/llm/src/contrast.ts', 'packages/llm/src/contrast-values.ts',
+    'packages/llm/src/challenge.ts', 'packages/llm/src/challenge-values.ts',
     'packages/engine/src/study-coach.ts', 'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
   exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
@@ -45,6 +46,7 @@ export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly
     ...teachBackTurn({ conceptId: 'a', title: 'Alfa', text: 'Una domanda', strategy: 'socratic' }).registry.tools,
     ...workedExampleTurn({ conceptId: 'a', source: 'Una domanda', request: 'Un esempio' }).registry.tools,
     ...contrastTurn({ conceptId: 'a', source: 'Una domanda', request: 'Un confronto' }).registry.tools,
+    ...challengeTurn({ conceptId: 'a', source: 'Una domanda', request: 'Una sfida' }, []).registry.tools,
     ...CriticFocusSchema.anyOf.flatMap(({ const: focus }) => teachBackTurn({ conceptId: 'a', title: 'Alfa', strategy: 'critico',
       text: 'Un motivo', defense: { choice: 'Una scelta', focus } }).registry.tools)],
   solver: [SOLVER_FEEDBACK_TOOL],

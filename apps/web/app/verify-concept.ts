@@ -1,5 +1,6 @@
 import { isTutorTopic, type Conversation, type ExerciseView, type ProjectSnapshot } from '@mentat/contract';
 import { currentDraft, type Anchor } from './teach-back';
+import { unrevealedStudy } from './tutor-commands';
 import { evidence, substantive } from './verify-evidence';
 import { advance, begin, type Case, type Entry, type Path, type PathEvent, type Start } from './verify-path';
 
@@ -158,7 +159,7 @@ export function markKey(anchor: VerifyAnchor, subject: Subject) {
 export function startEntry(entries: readonly TutorEntry[], anchor: VerifyAnchor, subject: Subject, mark: TabMark): Entry {
   for (let i = entries.length - 1; i >= 0; i--) {
     const last = entries[i]!;
-    if (last.author !== 'tutor' || last.example?.phase === 'contrast') continue;
+    if (last.author !== 'tutor' || unrevealedStudy(last)) continue;
     const guide = last.teachBack && 'role' in last.teachBack && last.teachBack.role === 'socratic' ? last.teachBack : null;
     const about = guide ? guide.conceptId : last.questionNodeId ?? last.nodeId ?? anchor.conceptId;
     const feedback = subject.kind === 'own' ? !!last.feedbackNodeId : last.feedbackNodeId === subject.id;

@@ -89,6 +89,7 @@ export type TutorTurnDecision =
 
 export const REPHRASE_LABELS = {
   shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata', contrast: 'confronta due casi',
+  challenge: 'applica il principio a un caso nuovo',
 } as const;
 export type RephraseChoice = keyof typeof REPHRASE_LABELS;
 

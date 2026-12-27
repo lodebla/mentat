@@ -93,7 +93,7 @@ p.study-checks-status[role]:has(> button), .practice-picker p[role="alert"]:has(
 
 .worked-example .example-value { color: var(--accent-text); font-variant-numeric: tabular-nums; }
 .worked-example .example-note { padding-inline-start: .8rem; border-inline-start: .18rem solid var(--accent-line); }
-.worked-example p { white-space: pre-wrap; }
+.worked-example p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .worked-example .teach-actions { margin-block-start: 1rem; justify-content: start; }
 .worked-example .teach-actions button { margin-inline-start: 0; }
 .worked-example textarea + small { margin-block-start: .4rem; }

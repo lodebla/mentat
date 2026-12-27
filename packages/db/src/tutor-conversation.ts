@@ -6,7 +6,7 @@ import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } fro
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, SOCRATIC_NODE_MESSAGE, isCriticFocus, isTutorTopic, notebookQuestion, type CodeCitation, type Conversation, type CriticFocus, type IsolatedTutorChoice, type NotebookPassage, type RephraseTutorEntryRequest, type StudyActivity, type TeachBackRequest, type WebResource, type WebSearchIssue } from '@mentat/contract';
-import type { ContrastExample, ExampleView, RevealExampleRequest, WorkedExample } from '@mentat/contract';
+import type { ExampleView, RevealExampleRequest, TutorExample } from '@mentat/contract';
 import { exampleView, revealPhase } from './worked-example';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, STUDY_STRATEGIES, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
@@ -118,7 +118,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
   const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; question: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; rephrase_request_seq: number | null; node_id: string | null; question_node_id: string | null; feedback_node_id: string | null; hint: boolean; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; activity_technique: StudyActivity['technique'] | null; teach_back: Conversation['entries'][number]['teachBack'] | null;
-    worked_example: WorkedExample | ContrastExample | null; example_phase: ExampleView['phase'] | null }>(
+    worked_example: TutorExample | null; example_phase: ExampleView['phase'] | null }>(
     `SELECT latest.*, CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND NOT latest.interrupted THEN
        (SELECT activity_technique FROM tutor_turns WHERE id=latest.turn_id) END AS activity_technique,
      CASE WHEN $3::int IS NOT NULL AND latest.author='tutor' AND latest.rephrase_of IS NOT NULL THEN (
@@ -519,7 +519,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, activity, teachBack, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, failedTurnId, now } = input;
   const passage = input.passage ? { sourceId: input.passage.sourceId, version: input.passage.version, start: input.passage.start, end: input.passage.end } : undefined;
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}${rephrase.topic ? `: ${rephrase.topic}` : ''}` : input.text;
-  const isolated = !!rephrase?.guided || rephrase?.choice === 'contrast';
+  const standalone = rephrase?.choice === 'contrast' || rephrase?.choice === 'challenge';
+  const isolated = !!rephrase?.guided || standalone;
   // The command identity covers the files through their digests, not their contents.
   const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(passage ? { passage } : {}), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(activity ? { activity } : {}),
@@ -596,11 +597,11 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     if (rephrase) {
       if (rephrase.guided && rephrase.choice !== 'example') return { kind: 'invalid_request', message: 'La guida richiede un esempio.' };
-      if (isolated && kind !== 'study') return { kind: 'invalid_request', message: 'Apri una chat di studio per usare gli esempi guidati e i confronti.' };
+      if (isolated && kind !== 'study') return { kind: 'invalid_request', message: 'Apri una chat di studio per usare gli esempi guidati, i confronti e le sfide.' };
       const target = await scope.client.query(`SELECT 1 FROM tutor_study_entries e WHERE id=$1 AND session_id=$2 AND author='tutor' AND NOT interrupted
         AND ($4::text IS NULL OR COALESCE(e.question_node_id, e.node_id, $4) = $4)
         AND (NOT $3::boolean OR NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>e.seq))`,
-      [rephrase.entryId, sessionId, isolated, rephrase.choice === 'contrast' ? nodeId : null]);
+      [rephrase.entryId, sessionId, isolated, standalone ? nodeId : null]);
       if (!target.rowCount) return { kind: 'not_found' };
       // ↻ is no path of help during a trial, nor while the Tutor prepares one: it is refused, never held like a message.
       if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };

@@ -26,6 +26,7 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
   comparison: 'learner', reference: 'learner', example: 'solution', consequence: 'solution', unit: 'solution',
   variable: 'text', given: 'text', step: 'solution', result: 'solution',
   situation: 'text', claim: 'text', caseA: 'text', caseB: 'text', counterexample: 'solution', rule: 'solution',
+  prerequisites: 'criterion', facts: 'text', decision: 'text', connection: 'solution', limit: 'solution',
   left: 'solution', right: 'solution', operation: 'solution', relation: 'solution',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',

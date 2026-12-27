@@ -4,10 +4,12 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { createPortal } from 'react-dom';
 import type { ExampleView, RevealExampleRequest } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
+import { EXAMPLE_PHASES, type Isolated } from './tutor-commands';
 
 type Part = RevealExampleRequest['part'];
 type Submission = { request: RevealExampleRequest; status: 'sending' | 'uncertain' | 'refused' };
 type Drafts = Map<string, { sessionId: string; notes: Record<Part, string> }>;
+type Card = Record<'title' | 'start' | 'review' | 'ask' | 'reveal' | 'revealing' | 'refused' | 'lookup', string>;
 const DraftContext = createContext<RefObject<Drafts | null> | null>(null);
 
 export function ExampleDrafts({ sessionId, children }: { sessionId: string | null | undefined; children: ReactNode }) {
@@ -21,10 +23,24 @@ export function ExampleDrafts({ sessionId, children }: { sessionId: string | nul
   return <DraftContext.Provider value={drafts}>{children}</DraftContext.Provider>;
 }
 
-const STAGE: Record<ExampleView['phase'], number> = { completion: 0, contrast: 0, practice: 1, review: 2, compared: 2 };
+const NO_NOTES: Record<Part, string> = { completion: '', independent: '', contrast: '', challenge: '' };
+
+/** The words of an isolated study; those of the worked example depend on its step. */
+const ISOLATED_CARD = {
+  contrast: {
+    title: 'Confronto fra casi', start: 'Confronta i casi', review: 'Rivedi il confronto', ask: 'Quale condizione cambia la conclusione e perché?',
+    reveal: 'Mostra la regola', revealing: 'Apro la regola…', lookup: 'Non ho potuto aggiornare il confronto. Riprova ad aprirlo.',
+    refused: 'Regola non disponibile. Torna alla chat e riapri il confronto quando puoi riprendere lo studio.',
+  },
+  challenge: {
+    title: 'Sfida senza voto', start: 'Apri la sfida', review: 'Rivedi la sfida', ask: 'Cosa decidi e perché?',
+    reveal: 'Mostra una soluzione', revealing: 'Apro la soluzione…', lookup: 'Non ho potuto aggiornare la sfida. Riprova ad aprirla.',
+    refused: 'Soluzione non disponibile. Torna alla chat e riapri la sfida quando puoi riprendere lo studio.',
+  },
+} as const satisfies Record<Isolated, Card>;
 
 function furthestView(live: ExampleView, page?: ExampleView) {
-  return page && STAGE[page.phase] > STAGE[live.phase] ? page : live;
+  return page && EXAMPLE_PHASES[page.phase].stage > EXAMPLE_PHASES[live.phase].stage ? page : live;
 }
 
 export function ExampleGuide({ client, projectId, sessionId, entryId, seq, version, example, older, onFollow }: {
@@ -34,7 +50,7 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
   const [open, setOpen] = useState(false);
   const [practice, setPractice] = useState(false);
   const drafts = useContext(DraftContext)!;
-  const [notes, setNotes] = useState(() => drafts.current?.get(entryId)?.notes ?? { completion: '', independent: '', contrast: '' });
+  const [notes, setNotes] = useState(() => drafts.current?.get(entryId)?.notes ?? NO_NOTES);
   const [refreshed, setRefreshed] = useState<ExampleView>();
   const [lookup, setLookup] = useState<'loading' | 'failed'>();
   const [submission, setSubmission] = useState<Submission>();
@@ -44,13 +60,13 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
   const leave = useRef<HTMLButtonElement>(null);
   const id = useId();
   const view = furthestView(example, refreshed);
-  const contrast = view.phase === 'contrast' || view.phase === 'compared';
-  const done = view.phase === 'review' || view.phase === 'compared';
+  const { study, stage } = EXAMPLE_PHASES[view.phase];
+  const done = stage === 2;
   const last = view.phase === 'review' || (view.phase === 'practice' && practice);
-  const part: Part = contrast ? 'contrast' : last ? 'independent' : 'completion';
+  const part: Part = study === 'example' ? last ? 'independent' : 'completion' : study;
   const draft = notes[part];
   const solution = view.phase === 'review' ? view.independent : view.phase === 'practice' && !practice ? view.completion : null;
-  const revealed = view.phase === 'compared' || solution !== null;
+  const revealed = done || solution !== null;
   const status = submission?.request.part === part ? submission.status : undefined;
   useLayoutEffect(() => {
     if (!open) return;
@@ -121,17 +137,21 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
       setSubmission({ request, status: 'uncertain' });
     }
   }
-  const title = contrast ? 'Confronto fra casi' : 'Esempio guidato';
-  const start = view.phase === 'compared' ? 'Rivedi il confronto' : contrast ? 'Confronta i casi'
-    : view.phase === 'review' ? 'Rivedi le soluzioni' : older ? 'Apri l’esempio'
-    : view.phase === 'completion' ? 'Completa il caso' : 'Riprendi l’esempio';
+  const card: Card = study === 'example' ? {
+    title: 'Esempio guidato', review: 'Rivedi le soluzioni',
+    start: older ? 'Apri l’esempio' : view.phase === 'completion' ? 'Completa il caso' : 'Riprendi l’esempio',
+    ask: last ? 'Come risolvi il caso?' : 'Come concludi?',
+    reveal: draft.trim() ? 'Confronta' : last ? 'Mostra la soluzione' : 'Mostra il passaggio', revealing: 'Apro la soluzione…',
+    refused: 'Soluzione non disponibile. Torna alla chat e riapri l’esempio quando puoi riprendere lo studio.',
+    lookup: 'Non ho potuto aggiornare l’esempio. Riprova ad aprirlo.',
+  } : ISOLATED_CARD[study];
   const note = draft.trim() && <div className="example-note"><strong>Il tuo appunto</strong><p>{draft}</p></div>;
   const form = <>
-    <label htmlFor={id}>{contrast ? 'Quale condizione cambia la conclusione e perché?' : last ? 'Come risolvi il caso?' : 'Come concludi?'}</label>
+    <label htmlFor={id}>{card.ask}</label>
     <textarea id={id} rows={3} autoComplete="off" spellCheck={false} aria-describedby={`${id}-help`} value={draft}
       onChange={(event) => {
         const next = { ...notes, [part]: event.target.value };
-        if (next.completion || next.independent || next.contrast) {
+        if (Object.values(next).some(Boolean)) {
           drafts.current ??= new Map();
           drafts.current.set(entryId, { sessionId, notes: next });
         } else drafts.current?.delete(entryId);
@@ -139,20 +159,18 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
       }} />
     <small id={`${id}-help`}>Appunto facoltativo, solo qui. Si perde se ricarichi o cambi chat. Nessun voto.</small>
     {status === 'uncertain' ? <p role="alert">Conferma non ricevuta. <button ref={retry} type="button" onClick={reveal}>Riprova</button></p>
-      : status === 'refused' ? <p role="alert">{contrast ? 'Regola non disponibile. Torna alla chat e riapri il confronto quando puoi riprendere lo studio.'
-        : 'Soluzione non disponibile. Torna alla chat e riapri l’esempio quando puoi riprendere lo studio.'}</p>
+      : status === 'refused' ? <p role="alert">{card.refused}</p>
       : <div className="teach-actions"><button type="button" className="primary" disabled={status === 'sending'} onClick={reveal}>
-        {status === 'sending' ? contrast ? 'Apro la regola…' : 'Apro la soluzione…'
-          : contrast ? 'Mostra la regola' : draft.trim() ? 'Confronta' : last ? 'Mostra la soluzione' : 'Mostra il passaggio'}
+        {status === 'sending' ? card.revealing : card.reveal}
       </button></div>}
   </>;
   return <div className="teach-actions">
-    <button className="small" type="button" aria-haspopup="dialog" aria-busy={lookup === 'loading'} onClick={() => { if (lookup !== 'loading') void show(); }}>{start}</button>
-    {lookup === 'failed' && <p role="alert">{contrast ? 'Non ho potuto aggiornare il confronto. Riprova ad aprirlo.' : 'Non ho potuto aggiornare l’esempio. Riprova ad aprirlo.'}</p>}
-    {open && createPortal(<dialog ref={modal} aria-label={title} className="study-coach teach-back worked-example" data-compact
+    <button className="small" type="button" aria-haspopup="dialog" aria-busy={lookup === 'loading'} onClick={() => { if (lookup !== 'loading') void show(); }}>{done ? card.review : card.start}</button>
+    {lookup === 'failed' && <p role="alert">{card.lookup}</p>}
+    {open && createPortal(<dialog ref={modal} aria-label={card.title} className="study-coach teach-back worked-example" data-compact
       onCancel={(event) => { event.preventDefault(); close(); }} onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
-      <header><h2>{title}</h2><button ref={leave} className="ghost small" type="button" onClick={close}>Torna alla chat</button></header>
-      {contrast ? <>
+      <header><h2>{card.title}</h2><button ref={leave} className="ghost small" type="button" onClick={close}>Torna alla chat</button></header>
+      {view.phase === 'contrast' || view.phase === 'compared' ? <>
         <h3 ref={prompt} tabIndex={-1}>{view.phase === 'compared' ? 'La regola' : 'In quale dei due casi vale l’ipotesi?'}</h3>
         <p>{view.situation}</p>
         <p><strong>Ipotesi</strong> · {view.claim}</p>
@@ -165,6 +183,19 @@ export function ExampleGuide({ client, projectId, sessionId, entryId, seq, versi
           <p><strong>Il caso {view.counterexample} è il controesempio.</strong> L’ipotesi vale nel caso {view.counterexample === 'A' ? 'B' : 'A'}.</p>
           <p>{view.rule}</p>
           <small>Quale dettaglio potresti cambiare senza cambiare la conclusione?</small>
+        </> : form}
+      </> : view.phase === 'challenge' || view.phase === 'resolved' ? <>
+        <h3 ref={prompt} tabIndex={-1}>{view.phase === 'resolved' ? 'Una soluzione' : 'Un caso nuovo'}</h3>
+        <p><strong>{view.situation}</strong></p>
+        <p>{view.facts}</p>
+        <p><strong>{view.decision}</strong></p>
+        {view.phase === 'resolved' ? <>
+          {note}
+          <p><strong>Una scelta motivata</strong></p>
+          <p>{view.solution}</p>
+          <p><strong>Il principio</strong> · {view.connection}</p>
+          <p><strong>Quando cambia la scelta</strong> · {view.limit}</p>
+          <small>Quale dato ti ha aiutato a decidere?</small>
         </> : form}
       </> : <>
         <h3 ref={prompt} tabIndex={-1}>{last ? solution ? 'Soluzione del terzo caso' : 'Terzo caso, senza aiuti'

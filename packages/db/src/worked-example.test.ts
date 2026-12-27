@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { challengeAnswer } from '../../../tests/fixtures/challenge';
 import { contrastAnswer } from '../../../tests/fixtures/contrast';
 import { workedAnswer } from '../../../tests/fixtures/worked-example';
 import { exampleView, revealPhase } from './worked-example';
@@ -24,6 +25,23 @@ it('compares the two cases once and never through the steps of a worked example'
   expect(revealPhase('completion', 'contrast')).toBeNull();
   expect(revealPhase('practice', 'contrast')).toBeNull();
   expect(revealPhase('review', 'contrast')).toBeNull();
+});
+
+it('reveals a challenge only on request, once and without opening the steps of another study', () => {
+  const example = challengeAnswer.args.example;
+  const { situation, facts, decision } = example;
+  const question = { phase: 'challenge', situation, facts, decision };
+  expect(exampleView(example, 'challenge')).toEqual(question);
+  expect(exampleView(example, 'resolved')).toEqual({ phase: 'resolved', ...example });
+  expect(revealPhase('challenge', 'challenge')).toBe('resolved');
+  for (const phase of ['completion', 'practice', 'review', 'contrast', 'compared'] as const) {
+    expect(exampleView(example, phase)).toEqual(question);
+    expect(revealPhase(phase, 'challenge')).toBeNull();
+  }
+  for (const part of ['challenge', 'completion', 'contrast', 'independent'] as const) {
+    expect(revealPhase('resolved', part)).toBeNull();
+    if (part !== 'challenge') expect(revealPhase('challenge', part)).toBeNull();
+  }
 });
 
 it('excludes future answers from the page', () => {

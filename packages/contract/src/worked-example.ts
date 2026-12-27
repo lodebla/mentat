@@ -16,11 +16,20 @@ export const ContrastExampleSchema = Type.Object({
 }, closed);
 export type ContrastExample = Static<typeof ContrastExampleSchema>;
 
+const challenge = { situation: text(240), facts: text(700), decision: text(320) };
+export const ChallengeExampleSchema = Type.Object({
+  ...challenge, solution: text(600), connection: text(500), limit: text(400),
+}, closed);
+export type ChallengeExample = Static<typeof ChallengeExampleSchema>;
+export type TutorExample = WorkedExample | ContrastExample | ChallengeExample;
+
 export const ExampleViewSchema = Type.Union([
   Type.Object({ ...problem, phase: Type.Literal('completion'), completion: Type.Object({ given, step }, closed) }, closed),
   Type.Object({ ...problem, phase: Type.Literal('practice'), completion: solved, independent: Type.Object({ given }, closed) }, closed),
   Type.Object({ ...problem, phase: Type.Literal('review'), completion: solved, independent: solved }, closed),
   Type.Object({ ...cases, phase: Type.Literal('contrast') }, closed),
   Type.Object({ ...ContrastExampleSchema.properties, phase: Type.Literal('compared') }, closed),
+  Type.Object({ ...challenge, phase: Type.Literal('challenge') }, closed),
+  Type.Object({ ...ChallengeExampleSchema.properties, phase: Type.Literal('resolved') }, closed),
 ]);
 export type ExampleView = Static<typeof ExampleViewSchema>;

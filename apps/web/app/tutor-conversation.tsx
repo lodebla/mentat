@@ -21,7 +21,7 @@ import { PrepareCodeQuestion } from './coding-block';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
-import { cancelledDraft, canRephrase, commandDraft, commandTarget, CONTRAST_COMMAND, isContrastEntry, literalTopic, parseDraft, REPHRASE_COMMANDS, type RephraseCommand, type TutorCommand } from './tutor-commands';
+import { cancelledDraft, canRephrase, commandDraft, commandTarget, isIsolated, isolatedOf, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
 import { currentRephrase, studyPoint, useRephrases } from './pending-rephrase';
 import { ExampleGuide } from './worked-example';
 import { providerRecipients } from './attachments-view';
@@ -196,7 +196,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const activeSession = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId);
   const activeNodeId = activeSession?.nodeId;
   const activeTitle = nodeTitle(activeNodeId);
-  const latest = everyEntry.findLast((entry) => !isContrastEntry(entry));
+  const latest = everyEntry.findLast((entry) => !isolatedOf(entry));
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
   const ofThisChat = chatExercise(snapshot, sessionId, sections.at(-1)?.seq ?? 0);
   const exercise = away ? undefined : snapshot.exercises?.findLast(ofThisChat);
@@ -240,7 +240,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const clarification = currentRephrase(rephrases.point, everyEntry, sectionStart);
   const showReturn = clarification && !away && activeSession?.kind === 'study' && !exerciseInFlight && !responding
     && !commandPending && !failure && !confirmingExercise && parsed.kind === 'text';
-  const failedCommand = failedRequest && (failedRequest.choice === 'contrast' ? CONTRAST_COMMAND : REPHRASE_COMMANDS.find((command) => command.choice === failedRequest.choice));
+  const failedCommand = failedRequest && rephraseCommand(failedRequest.choice);
   const study = !away && activeSession?.kind === 'study';
   const activityReady = !pending && !responding && !commandPending && !failure && !exerciseInFlight && !confirmingExercise && shown?.status === 'idle';
   const section = { sessionId: draftSession, expectedActivationVersion: snapshot.focus.activationVersion, conceptId: activeNodeId ?? '' };
@@ -259,8 +259,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const verifying = parsed.kind === 'command' && parsed.command.choice === 'verify';
   const guiding = parsed.kind === 'command' && parsed.command.choice === 'socratic';
   const practicing = parsed.kind === 'command' && parsed.command.choice === 'practice';
-  const exampleCommand = parsed.kind === 'command' && parsed.command.choice === 'example';
-  const contrastCommand = parsed.kind === 'command' && parsed.command.choice === 'contrast';
+  const studyCommand = parsed.kind === 'command' ? studyOf(parsed.command.choice) : null;
   const verifyAnchor = verifyEntry !== 'assessment' && teachBack.available ? verifyEntry : null;
   const target = parsed.kind === 'text' || away ? null
     : commandPending || failedCommand
@@ -268,10 +267,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : practicing ? study && activityReady && !practice.locked ? { kind: 'practice' as const }
         : { kind: 'unavailable' as const, reason: practice.recovery ? 'Verifica l’invio precedente prima di scegliere un altro esercizio.'
           : practice.message ?? 'Aspetta la fine del turno prima di scegliere un esercizio.' }
-      : (exampleCommand || contrastCommand) && verifyEntry === 'assessment'
+      : studyCommand && verifyEntry === 'assessment'
         ? { kind: 'unavailable' as const, reason: snapshot.exercisePreparations?.some((entry) => entry.pendingSessionId === draftSession)
           ? 'Il Tutor sta preparando un esercizio. Puoi lasciare la richiesta in bozza.'
-          : `Concludi la prova prima di chiedere ${contrastCommand ? 'un confronto' : 'un esempio'}.` }
+          : `Concludi la prova prima di chiedere ${STUDY_REQUEST[studyCommand]}.` }
       : verifying ? verifyAnchor ? { kind: 'verify' as const }
         : { kind: 'unavailable' as const, reason: verifyEntry === 'assessment' ? 'Concludi la prova in corso prima di aprire la verifica privata.'
           : !study ? 'La verifica privata si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire la verifica privata.' }
@@ -281,8 +280,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : teaching ? teachBack.available ? { kind: 'teachback' as const }
         : { kind: 'unavailable' as const, reason: exerciseInFlight ? 'Concludi l’esercizio prima di aprire Teach Back.'
           : !study ? 'Teach Back si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire Teach Back.' }
-      : commandTarget({ entries: (exampleCommand || contrastCommand) && replyTo ? everyEntry.filter((entry) => entry.entryId === replyTo.entryId) : everyEntry,
-        sectionStart, study, responding, exerciseInFlight, contrast: contrastCommand });
+      : commandTarget({ entries: studyCommand && replyTo ? everyEntry.filter((entry) => entry.entryId === replyTo.entryId) : everyEntry,
+        sectionStart, study, responding, exerciseInFlight, isolated: isIsolated(studyCommand) ? studyCommand : undefined });
   const active = parsed.kind === 'menu' && target?.kind === 'ready' && activeOption && parsed.commands.includes(activeOption) ? activeOption : undefined;
   const startKey = `${sessionId ?? ''}:${sectionStart}`;
   useEffect(() => {
@@ -525,7 +524,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : { title: activeTitle ?? '', topic: parsed.topic });
     } else if (parsed.command.choice === 'teachback') teachBack.open(parsed.command.token === 'feynman'
       ? { strategy: 'critico', choice: parsed.topic } : { topic: parsed.topic });
-    else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic, guided: exampleCommand ? true : undefined });
+    else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic, guided: studyCommand === 'example' ? true : undefined });
   }
   function completeCommand(command: TutorCommand) {
     setText(commandDraft(command));
@@ -646,7 +645,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (entry.author === 'learner' && entry.teachBack) explanations.set(entry.entryId, entry);
   }
   const original = teachBack.available && latest?.teachBack && 'role' in latest.teachBack ? explanations.get(latest.teachBack.entryId) : undefined;
-  const lastMessage = latest?.interrupted ? everyEntry.findLast((entry) => !entry.interrupted && !isContrastEntry(entry)) : latest;
+  const lastMessage = latest?.interrupted ? everyEntry.findLast((entry) => !entry.interrupted && !isolatedOf(entry)) : latest;
   const currentQuestion = latest?.action === 'ask' && !latest.interrupted && latest.seq > sectionStart && study && !exerciseInFlight && !responding
     ? latest : undefined;
   const guidedQuestion = lastMessage?.teachBack && 'questionSeq' in lastMessage.teachBack ? lastMessage.teachBack.questionSeq : undefined;
@@ -688,7 +687,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} id={`tutor-entry-${sessionId ?? ''}-${seq}`} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
-      {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom contrast={isContrastEntry(entry)}
+      {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom isolated={isolatedOf(entry)}
         original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.teachBack && teachBackNote(entry.teachBack)}
       {entry.activityLabel && <p className="tutor-note">Tecnica scelta · {entry.activityLabel}</p>}

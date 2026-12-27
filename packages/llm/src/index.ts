@@ -11,6 +11,7 @@ export * from './tutor-agent';
 export * from './teach-back';
 export * from './worked-example';
 export * from './contrast';
+export * from './challenge';
 export * from './clarification-agent';
 export * from './solver-tool';
 export * from './role-verification';

@@ -2,7 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { InlineMarkdown } from './tutor-markdown';
-import { TOPIC_MAX_LENGTH, REPHRASE_COMMANDS, type CommandTarget, type ParsedDraft, type RephraseCommand, type TutorCommand } from './tutor-commands';
+import { ISOLATED, isIsolated, TOPIC_MAX_LENGTH, REPHRASE_COMMANDS, type CommandTarget, type Isolated, type ParsedDraft, type RephraseCommand, type TutorCommand } from './tutor-commands';
 
 /**
  * ↻ under a Tutor message: the only control, named «Riformula», opens the four forms. It is always shown under the latest Tutor
@@ -28,10 +28,10 @@ export function RephraseControl({ entryId, latest, onChoose }: { entryId: string
   </div>;
 }
 
-export function RephrasedFrom({ original, contrast }: { original: string | undefined; contrast: boolean }) {
-  const label = contrast ? 'Confronto a partire da' : 'Riformulazione di';
+export function RephrasedFrom({ original, isolated }: { original: string | undefined; isolated: Isolated | null }) {
+  const label = isolated ? ISOLATED[isolated].from : 'Riformulazione di';
   return <p><small>{label}{original === undefined ? ' un messaggio precedente'
-    : <>{contrast ? ' ' : ': '}«<InlineMarkdown text={excerptOf(original)} />»</>}</small></p>;
+    : <>{isolated ? ' ' : ': '}«<InlineMarkdown text={excerptOf(original)} />»</>}</small></p>;
 }
 
 function excerptOf(text: string): string {
@@ -56,7 +56,7 @@ function commandHint(parsed: Exclude<ParsedDraft, { kind: 'text' }>, target: Com
   if (target.kind === 'practice') return 'Cerca un obiettivo del nodo, poi scegli se allenarti o fare una prova valutata.';
   if (target.kind === 'socratic') return 'Una domanda alla volta. Solo “Dimmelo” chiede la spiegazione al Tutor.';
   if (parsed.command.choice === 'example') return 'Vedi un esempio svolto, poi prova con dati diversi. Nessun voto.';
-  if (parsed.command.choice === 'contrast') return 'Vedi due casi simili e prevedi dove vale l’ipotesi. Nessun voto.';
+  if (isIsolated(parsed.command.choice)) return ISOLATED[parsed.command.choice].hint;
   if (parsed.command.token === 'feynman') return 'Apri il Critico e controlla la scelta prima di inviarla.';
   if (target.kind === 'teachback') return 'Apri Teach Back per scrivere la tua spiegazione. Non invii ancora nulla.';
   return parsed.topic ? 'Invia per chiedere la riformulazione.' : 'Puoi aggiungere il punto da chiarire prima di inviare.';
@@ -78,7 +78,9 @@ export function CommandPanel({ id, parsed, target, active, replying, withFiles, 
       {parsed.commands.map((command) => <li key={command.token} id={commandOptionId(id, command)} role="option" aria-selected={command === active} data-testid={`tutor-command-${command.token}`}
         onMouseDown={(event) => event.preventDefault()} onClick={() => onComplete(command)}><code>/{command.token}</code> {command.label}</li>)}
     </ul>}
-    {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary"><strong>{parsed.command.choice === 'contrast' ? 'Confronto fra casi' : `Versione ${parsed.command.label}`}</strong> di «<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
+    {parsed.kind === 'command' && target.kind === 'ready' && <p className="tutor-command-summary">{isIsolated(parsed.command.choice)
+      ? <><strong>{ISOLATED[parsed.command.choice].title}</strong>{parsed.topic && <> su «{parsed.topic}»</>} · Da </>
+      : <><strong>Versione {parsed.command.label}</strong> di </>}«<InlineMarkdown text={excerptOf(target.entry.text)} />»{note && <small> · {note}</small>}</p>}
     {parsed.kind === 'command' && target.kind === 'teachback' && <p className="tutor-command-summary">
       {parsed.command.token === 'feynman' ? <><strong>Critico</strong>{parsed.topic && <> · {parsed.topic}</>}</>
         : <><strong>Teach Back</strong> · {parsed.topic ?? 'Concetto attuale'}</>}{note && <small> · {note}</small>}</p>}
@@ -99,7 +101,7 @@ export function FailedCommand({ command, topic, original, status, disabled, onRe
   command: RephraseCommand; topic: string | undefined; original: string | undefined; status: 'uncertain' | 'refused' | 'retrying'; disabled: boolean; onRetry: () => void; onDiscard: () => void;
 }) {
   const retrying = status === 'retrying';
-  const [label, request] = command.choice === 'contrast' ? ['Confronto fra casi', 'il confronto fra casi'] : [command.label, `la riformulazione ${command.label}`];
+  const [label, request] = isIsolated(command.choice) ? [ISOLATED[command.choice].title, ISOLATED[command.choice].request] : [command.label, `la riformulazione ${command.label}`];
   return <p className="tutor-command-failed" data-testid="tutor-command-failed" aria-busy={retrying}>
     <span role={retrying ? 'status' : 'alert'}>↻ {label}{topic !== undefined && <> · su «{topic}»</>} di {original === undefined ? 'un messaggio precedente' : <>«<InlineMarkdown text={excerptOf(original)} />»</>}. {retrying ? 'Attendo la conferma.' : status === 'uncertain' ? 'Conferma non ricevuta. Puoi riprovare senza duplicare la richiesta.' : 'Richiesta rifiutata.'}</span>
     <button type="button" className="small" data-testid="tutor-command-retry" aria-label={`Riprova ${request}`} disabled={disabled} onClick={onRetry}>Riprova</button>
