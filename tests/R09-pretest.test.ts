@@ -486,34 +486,6 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(stopped.focus.activeSessionId).toBeNull();
   }, 180_000);
 
-  // The cap (15) has no other end-to-end test: only this run proves it. A run holds one open question at a time, so the fifteen answers
-  // are sequential by design.
-  it('stops at fifteen answers when the roadmap has more nodes, one question per node, without touching the nodes never asked', async () => {
-    const projectId = await approvedProject('Pretest al limite', wide);
-    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    expect((await client.getProject(projectId)).pretest?.limit).toBe(15);
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
-    const asked: string[] = [];
-    for (let index = 0; index < 15; index++) {
-      if (index > 0) await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
-      const exercise = await openQuestion(projectId, 'pretest', asked);
-      asked.push(exercise.exerciseId);
-      await answer(projectId, exercise, true);
-      expect((await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.answered === index + 1, 'Counter did not move.')).pretest?.answered).toBe(index + 1);
-    }
-    const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Limit did not conclude.');
-    expect(concluded.pretest).toMatchObject({ conclusionReason: 'limit', answered: 15 });
-    const administered = concluded.exercises!.map((exercise) => exercise.targetId);
-    // Each node once, on its probe (the L3 target); the sixteenth and seventeenth nodes have no answer and no classification.
-    expect([...administered].sort()).toEqual(wideIds.slice(0, 15).map((id) => `${id}-l3`).sort());
-    for (const targetId of ['n16-l2', 'n16-l3', 'n17-l2', 'n17-l3']) expect(concluded.pretest!.classifications[targetId]).not.toBe('verified_l2');
-    // A probe is written for its whole node: n1's draft and decision both received its title and both its targets, and nothing else.
-    const n1 = { title: 'Nodo n1', targets: [2, 3].map((requiredLevel) => ({ id: `n1-l${requiredLevel}`, statement: `Obiettivo L${requiredLevel} di n1`, requiredLevel })) };
-    expect(probeConcepts.filter((entry) => entry.targetId === 'n1-l3').map(({ tool, concept }) => ({ tool, concept })))
-      .toEqual(expect.arrayContaining([{ tool: 'submit_exercise_draft', concept: n1 }, { tool: 'submit_exercise_decision', concept: n1 }]));
-    await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' })).rejects.toThrow();
-  }, 300_000);
-
   it('a technical evaluation failure leaves the target unassessed, never needs_check', async () => {
     openL2 = true;
     try {
@@ -612,7 +584,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
           await eventually(() => client.getProject(projectId), (snapshot) => {
             const l3 = snapshot.exercisePreparations?.filter((entry) => entry.targetId === 'tc' && entry.level === 3) ?? [];
             return l3.length > 0 && l3.every((entry) => entry.status === 'failed');
-          }, 'The pool preparations did not fail.', 120_000);
+          }, 'The pool preparations did not fail.');
           draftHook = null;
         }
         await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'c' });
@@ -622,4 +594,33 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
       } finally { released.resolve(); draftHook = null; }
     }, 180_000);
   }
+
+  // Last in the file: its long roadmap leaves more than a hundred background preparations queued ahead of those of any later project.
+  // The cap (15) has no other end-to-end test: only this run proves it. A run holds one open question at a time, so the fifteen answers
+  // are sequential by design.
+  it('stops at fifteen answers when the roadmap has more nodes, one question per node, without touching the nodes never asked', async () => {
+    const projectId = await approvedProject('Pretest al limite', wide);
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    expect((await client.getProject(projectId)).pretest?.limit).toBe(15);
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const asked: string[] = [];
+    for (let index = 0; index < 15; index++) {
+      if (index > 0) await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+      const exercise = await openQuestion(projectId, 'pretest', asked);
+      asked.push(exercise.exerciseId);
+      await answer(projectId, exercise, true);
+      expect((await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.answered === index + 1, 'Counter did not move.')).pretest?.answered).toBe(index + 1);
+    }
+    const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Limit did not conclude.');
+    expect(concluded.pretest).toMatchObject({ conclusionReason: 'limit', answered: 15 });
+    const administered = concluded.exercises!.map((exercise) => exercise.targetId);
+    // Each node once, on its probe (the L3 target); the sixteenth and seventeenth nodes have no answer and no classification.
+    expect([...administered].sort()).toEqual(wideIds.slice(0, 15).map((id) => `${id}-l3`).sort());
+    for (const targetId of ['n16-l2', 'n16-l3', 'n17-l2', 'n17-l3']) expect(concluded.pretest!.classifications[targetId]).not.toBe('verified_l2');
+    // A probe is written for its whole node: n1's draft and decision both received its title and both its targets, and nothing else.
+    const n1 = { title: 'Nodo n1', targets: [2, 3].map((requiredLevel) => ({ id: `n1-l${requiredLevel}`, statement: `Obiettivo L${requiredLevel} di n1`, requiredLevel })) };
+    expect(probeConcepts.filter((entry) => entry.targetId === 'n1-l3').map(({ tool, concept }) => ({ tool, concept })))
+      .toEqual(expect.arrayContaining([{ tool: 'submit_exercise_draft', concept: n1 }, { tool: 'submit_exercise_decision', concept: n1 }]));
+    await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' })).rejects.toThrow();
+  }, 300_000);
 });
