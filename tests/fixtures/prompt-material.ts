@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { RoadmapPatchOutputSchema } from '../../packages/contract/src/index';
 import { CONTESTATION_TOOL, CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL } from '../../packages/llm/src/index';
 import { summaryTool } from '../../apps/worker/src/context-summaries';
-import { decisionTool, draftTool } from '../../apps/worker/src/exercise-preparation';
+import { decisionTool, draftTool, repairDecisionTool } from '../../apps/worker/src/exercise-preparation';
 import { refreshRepositoryReferencesTool } from '../../apps/worker/src/repository-roadmap-refresh';
 import { proposalTool } from '../../apps/worker/src/roadmap-generation';
 import { artifactTool } from '../../apps/worker/src/static-artifacts';
@@ -40,7 +40,7 @@ export const PROMPT_SOURCES = {
 export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly unknown[]>> = {
   tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, CONTESTATION_TOOL],
   solver: [SOLVER_FEEDBACK_TOOL],
-  exercise_generator: [draftTool, decisionTool, ...REPOSITORY_TUTOR_TOOLS],
+  exercise_generator: [draftTool, decisionTool, repairDecisionTool, ...REPOSITORY_TUTOR_TOOLS],
   roadmap_generator: [proposalTool, RoadmapPatchOutputSchema, refreshRepositoryReferencesTool, ...REPOSITORY_TUTOR_TOOLS],
   artifact_generator: [artifactTool('diagram'), artifactTool('chart'), artifactTool('interactive_chart')],
   continuity_summary: [summaryTool],

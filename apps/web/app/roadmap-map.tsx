@@ -271,9 +271,10 @@ function exerciseHistory(snapshot: ProjectSnapshot) {
   const doubts: { id: string; prompt: string; status: string }[] = [];
   for (const view of views.values()) {
     if (view.phase === 'error') resumable.push(view);
-    if (view.phase !== 'evaluated' || !view.contestation?.reply) continue;
+    if (view.phase !== 'evaluated' || !view.contestation) continue;
     const reply = view.contestation.reply;
-    const status = reply.status === 'pending' ? 'In attesa' : reply.status === 'answered' ? 'Risposta del Tutor' : 'Da riprovare';
+    if (!reply && !view.contestation.unrequestedCriterionIds) continue;
+    const status = !reply ? 'Criterio segnalato' : reply.status === 'pending' ? 'In attesa' : reply.status === 'answered' ? 'Risposta del Tutor' : 'Da riprovare';
     doubts.push({ id: view.exerciseId, prompt: view.item?.prompt ?? 'Prova precedente', status });
   }
   return { resumable, doubts };

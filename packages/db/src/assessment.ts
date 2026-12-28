@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { countCorrectOptions, type ExerciseItem } from '@mentat/engine';
-import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
+import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_SCOPE_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { abandonedTrial } from './abandoned-trial';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
@@ -349,8 +349,8 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
   );
   const memory = snapshot.rows[0];
-  const contested = (await client.query<{ event_id: string; contested_at: Date; reason: string | null; reply: JsonObject | null }>(
-    `SELECT c.event_id, c.contested_at, c.reason, (
+  const contested = (await client.query<{ event_id: string; contested_at: Date; reason: string | null; unrequested_ids: string[] | null; reply: JsonObject | null }>(
+    `SELECT c.event_id, c.contested_at, c.reason, c.case_record->'unrequestedCriterionIds' AS unrequested_ids, (
        SELECT CASE r.status WHEN 'answered' THEN jsonb_build_object('status', 'answered', 'message', r.message)
                             WHEN 'failed' THEN jsonb_build_object('status', CASE WHEN r.model_config_id IS NULL THEN 'unavailable' ELSE 'failed' END, 'replyId', r.id)
                             ELSE jsonb_build_object('status', 'pending') END
@@ -360,7 +360,8 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const away = row.session_id ? await client.query(
     'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
   return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
-    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE,
+    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason,
+      ...(contested.unrequested_ids ? { unrequestedCriterionIds: contested.unrequested_ids, message: EXERCISE_SCOPE_MESSAGE } : { message: EXERCISE_CONTESTED_MESSAGE }),
       ...(contested.reply ? { reply: contested.reply } : {}),
       ...await readContestationReferenceStatus(client, stored.id) } } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),

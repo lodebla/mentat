@@ -11,6 +11,7 @@ type ContestationReference =
 
 interface ContestationContext {
   readonly reason: string;
+  readonly unrequestedCriterionIds?: readonly string[];
   readonly prompt: string;
   readonly answer: ExerciseAnswer;
   readonly outcome: ExerciseScoringOutcome;
@@ -24,6 +25,7 @@ export interface ContestationCase {
   readonly answer: ExerciseAnswer;
   readonly verdict: { readonly outcome: ExerciseScoringOutcome; readonly criteria: readonly CriterionResult[]; readonly detail?: unknown };
   readonly reason: string;
+  readonly unrequestedCriterionIds?: readonly string[];
 }
 
 const label = ({ id, text }: Label): Label => ({ id, text });
@@ -54,6 +56,7 @@ export function contestationContext(input: ContestationCase): ContestationContex
   const { item, answer, verdict, reason } = input;
   const context: ContestationContext = {
     reason,
+    ...(input.unrequestedCriterionIds ? { unrequestedCriterionIds: input.unrequestedCriterionIds } : {}),
     prompt: item.prompt,
     answer: answer.kind === 'answer' ? { kind: answer.kind, response: answer.response } : { kind: answer.kind },
     outcome: verdict.outcome,

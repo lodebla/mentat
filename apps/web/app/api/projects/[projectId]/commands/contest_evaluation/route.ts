@@ -12,7 +12,7 @@ export async function POST(
 ): Promise<Response> {
   return handleAssessmentCommand(request, context, ContestEvaluationRequestSchema, async ({ runtime: state, accountId, projectId, input, now }) => {
     const outcome = await contestEvaluation(state.database.pool, {
-      accountId, projectId, commandId: input.commandId, exerciseId: input.exerciseId, reason: input.reason, now,
+      accountId, projectId, commandId: input.commandId, exerciseId: input.exerciseId, reason: input.reason, unrequestedCriterionIds: input.unrequestedCriterionIds, now,
     });
     if (outcome.kind === 'completed' && input.reason?.trim()) {
       scheduleContestationReplies(state, accountId, input.exerciseId);

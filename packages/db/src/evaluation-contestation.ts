@@ -18,7 +18,7 @@ import { readProjectMemoryPolicy } from './memory-policies';
 export const causeNotDistinguished = 'causa non distinta: criteri o Reviewer';
 
 interface EvidenceRow {
-  id: string; outcome: string; criteria: unknown; detail: unknown; reviewer_version: string | null; closed_scorer_version: string | null;
+  id: string; outcome: string; criteria: { id: string; met: boolean }[]; detail: unknown; reviewer_version: string | null; closed_scorer_version: string | null;
 }
 
 /** Elo of the target, revision and level of a contested evidence, chronologically over what is still valid; one recalculation fact per contestation. */
@@ -45,10 +45,12 @@ async function recalculateEloFor(client: PoolClient, input: { projectId: string;
 
 export async function contestEvaluation(
   pool: Pool,
-  input: { accountId: string; projectId: string; commandId: string; exerciseId: string; reason?: string | undefined; now: Date },
+  input: { accountId: string; projectId: string; commandId: string; exerciseId: string; reason?: string | undefined; unrequestedCriterionIds?: readonly string[] | undefined; now: Date },
 ): Promise<CommandOutcome> {
   const reason = input.reason && hasVisibleExerciseText(input.reason) ? input.reason.trim() : null;
-  return runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType: 'contest_evaluation', payload: { exerciseId: input.exerciseId, reason }, now: input.now }, async (scope) => {
+  const ids = input.unrequestedCriterionIds;
+  const report = ids ? { unrequestedCriterionIds: ids.length > 1 ? [...ids].sort() : ids } : {};
+  return runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType: 'contest_evaluation', payload: { exerciseId: input.exerciseId, reason, ...report }, now: input.now }, async (scope) => {
     const { client } = scope;
     const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
     if (!exercise) return { kind: 'not_found' };
@@ -58,6 +60,11 @@ export async function contestEvaluation(
     }
     const evidence = (await client.query<EvidenceRow>('SELECT id, outcome, criteria, detail, reviewer_version, closed_scorer_version FROM exercise_evidences WHERE exercise_id = $1', [exercise.id])).rows[0];
     if (!evidence) throw new Error('An evaluated exercise has no evidence.');
+    const item = exercise.item as ExerciseItem;
+    if (ids && (item.type !== 'open_short' || exercise.answer?.kind !== 'answer'
+      || !ids.every((id) => item.evaluation.criteria.some((c) => c.id === id) && evidence.criteria.some((c) => c.id === id && !c.met)))) {
+      return { kind: 'invalid_request', message: 'Only unmet criteria of this open answer can be reported.' };
+    }
     const already = (await client.query<{ seq: number }>('SELECT seq FROM evidence_contestations WHERE evidence_id = $1', [evidence.id])).rows[0];
     if (already) {
       // The evidence is already contested: another command, another tab or a repeat adds no event, no retirement and no work.
@@ -66,10 +73,9 @@ export async function contestEvaluation(
       return { kind: 'completed', receipt, queueWorkId: null };
     }
 
-    const item = exercise.item as ExerciseItem;
     const eventId = randomUUID();
     const seq = Number((await client.query<{ seq: number }>('SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1', [input.projectId])).rows[0]!.seq);
-    const caseRecord = { exerciseId: exercise.id, item, answer: exercise.answer, verdict: { outcome: evidence.outcome, criteria: evidence.criteria, detail: evidence.detail, reviewerVersion: evidence.reviewer_version, closedScorerVersion: evidence.closed_scorer_version }, reason };
+    const caseRecord = { exerciseId: exercise.id, item, answer: exercise.answer, verdict: { outcome: evidence.outcome, criteria: evidence.criteria, detail: evidence.detail, reviewerVersion: evidence.reviewer_version, closedScorerVersion: evidence.closed_scorer_version }, reason, ...report };
     await client.query(
       `INSERT INTO evidence_contestations (event_id, project_id, evidence_id, exercise_id, seq, reason, cause_note, case_record, contested_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,

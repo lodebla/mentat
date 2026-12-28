@@ -219,6 +219,36 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(pretest).not.toContainText('Il pretest non è disponibile');
 });
 
+test('D07: report just one missing request without a comment, then reopen it', async ({ page }) => {
+  const id = await approvedProject('SQL D07 criterio');
+  await page.goto(`/#project-${id}`);
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Inizia' }).click();
+  await answerWrong(pretest);
+  const panel = pretest.getByTestId('exercise-panel');
+  await panel.getByTestId('exercise-contest').click();
+  const form = panel.getByTestId('exercise-contest-form');
+  await expect(form.getByText(/Che cosa succede alle righe senza corrispondenza/)).toBeVisible();
+  const request = form.getByRole('checkbox', { name: 'Nomina i NULL' });
+  await request.check();
+  await panel.getByTestId('exercise-contest-reason').fill('Da scartare');
+  await panel.getByTestId('exercise-contest-cancel').click();
+  await panel.getByTestId('exercise-contest').click();
+  await expect(request).not.toBeChecked();
+  await expect(panel.getByTestId('exercise-contest-reason')).toHaveValue('');
+  const before = contestationCalls;
+  await request.press('Space');
+  await panel.getByTestId('exercise-contest-submit').click();
+  await expect(panel.getByTestId('exercise-contested')).toContainText('non conta nelle stime');
+  await page.reload();
+  await expect(panel.getByTestId('exercise-criterion-c2')).toContainText('Segnalato come non richiesto');
+  await expect(panel.getByTestId('exercise-criterion-c2')).not.toContainText('Non soddisfatto');
+  await expect(panel.getByTestId('exercise-criterion-c1')).toContainText('Non soddisfatto');
+  await expect(panel.getByTestId('exercise-contest-reply')).toHaveCount(0);
+  expect(contestationCalls).toBe(before);
+  expect((await client.getProject(id)).focus.activeSessionId).toBeFalsy();
+});
+
 test('a disputed pretest answer gets a reply without opening study or counting as a second miss', async ({ page }) => {
   const id = await approvedProject('SQL R09 dubbio');
   await page.goto(`/#project-${id}`);

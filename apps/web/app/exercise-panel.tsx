@@ -143,11 +143,13 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
       setMessage(error instanceof MentatApiError && error.status === 409 ? draftDiscarded : 'Risposta non inviata. Riprova.');
     } finally { setBusy(false); }
   }
-  async function contest() {
+  async function contest(form: HTMLFormElement) {
     if (busy) return;
     setBusy(true); setWorking('contest'); setMessage('');
     // A retry after an uncertain outcome reuses the same command, so the contestation is applied once.
-    const command = contestCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, ...(reason.trim() ? { reason: reason.trim() } : {}) };
+    const ids = new FormData(form).getAll('unrequestedCriterionIds').map(String);
+    const command = contestCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId,
+      ...(reason.trim() ? { reason: reason.trim() } : {}), ...(ids.length ? { unrequestedCriterionIds: ids } : {}) };
     contestCommand.current = command;
     try { await client.contestEvaluation(exercise.projectId, command); contestCommand.current = null; setContesting(false); }
     catch (error) {
@@ -214,14 +216,18 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
   const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence) : [];
+  const unmet = contesting ? criteria.filter((criterion) => !criterion.met) : [];
+  const reported = exercise.phase === 'evaluated' ? exercise.contestation?.unrequestedCriterionIds : undefined;
   const focus = exerciseFocus(exercise);
   const focusId = focus?.kind === 'criterion' ? focus.criterionId : focus?.kind === 'extra' ? focus.optionId : undefined;
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   const outcome = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'none' : exercise.evidence.outcome : undefined;
   const prompt = leadParagraph(item.prompt);
+  const questionForReview = (unmet.length > 0 || (showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending')))
+    && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>;
   const marker = focusId && <> · <strong>Da rivedere</strong></>;
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId} data-phase={exercise.phase} data-outcome={outcome}>
-    {showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending') && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>}
+    {unmet.length === 0 && questionForReview}
     <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : prompt.lead ? <InlineMarkdown text={prompt.lead} /> : 'Domanda'}</h3>
     {/* The question is the heading; the schema, the code or the list it comes with are blocks under it, not one bold paragraph. */}
     {exercise.phase === 'awaiting_answer' && prompt.rest && <div className="exercise-prompt"><TutorMarkdown text={prompt.rest} /></div>}
@@ -303,12 +309,14 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         </table> : <div className="exercise-answers">
           <p className="exercise-answer-line">La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
           {solution && solutionLines(solution).map((line) => <p key={line.id} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line.text} />{line.id === focusId && marker}</p>)}
-          {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => (
-            <li key={criterion.id} data-met={criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
-              <Icon name={criterion.met ? 'check' : 'x'} />
-              <span><span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span><InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
+          {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => {
+            const disputed = reported?.includes(criterion.id);
+            return <li key={criterion.id} data-met={disputed ? undefined : criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
+              <Icon name={disputed ? 'info' : criterion.met ? 'check' : 'x'} />
+              <span>{disputed ? <strong>Segnalato come non richiesto: </strong> : <span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span>}<InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
                 {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
-            </li>))}</ul>}
+            </li>;
+          })}</ul>}
           {offCriterionQuotes(exercise).map((quote, index) => <p key={index} className="exercise-answer-line">
             <strong>Da correggere, senza effetto sul voto</strong> · «<bdi>{quote}</bdi>»
           </p>)}
@@ -331,13 +339,22 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
             </div>}
           </>
           : contesting
-            ? <form className="exercise-contest-form" data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(); }}>
+            ? <form className="exercise-contest-form" data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(event.currentTarget); }}>
+              {unmet.length > 0 && <fieldset disabled={busy} aria-describedby={`${headingId}-scope`}>
+                <legend>Che cosa non chiedeva la domanda? (facoltativo)</legend>
+                {questionForReview}
+                {unmet.map((criterion) => <label key={criterion.id} className="exercise-option">
+                  <input type="checkbox" name="unrequestedCriterionIds" value={criterion.id} onChange={() => { contestCommand.current = null; }} />
+                  <span><InlineMarkdown text={criterion.text} /></span>
+                </label>)}
+                <p id={`${headingId}-scope`} className="muted">Se prepariamo una nuova prova, indichiamo al generatore quali criteri hai segnalato. Non gli inviamo il tuo commento.</p>
+              </fieldset>}
               <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} disabled={busy}
                 aria-describedby={`${headingId}-reason`} onChange={(event) => { contestCommand.current = null; setReason(event.target.value); }} /></label>
               <p id={`${headingId}-reason`} className="muted">Se scrivi un motivo, lo inviamo al servizio del Tutor con la domanda, la tua risposta, la valutazione e la soluzione. Se il Tutor risponde, leggi qui la spiegazione. Il voto non cambia.</p>
               <div className="actions">
                 <button data-testid="exercise-contest-submit" type="submit" disabled={busy} aria-busy={busy && working === 'contest'}>Invia contestazione</button>
-                <button className="ghost" data-testid="exercise-contest-cancel" type="button" disabled={busy} onClick={() => setContesting(false)}>Annulla</button>
+                <button className="ghost" data-testid="exercise-contest-cancel" type="button" disabled={busy} onClick={() => { contestCommand.current = null; setReason(''); setContesting(false); }}>Annulla</button>
               </div>
             </form>
             : <button className="ghost small exercise-contest" data-testid="exercise-contest" type="button" onClick={() => setContesting(true)}>Contesta il voto</button>}

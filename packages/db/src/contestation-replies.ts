@@ -19,6 +19,7 @@ type SavedCase = {
   answer: ExerciseAnswer;
   verdict: { outcome: ExerciseScoringOutcome; criteria: CriterionResult[]; detail: unknown };
   reason: string;
+  unrequestedCriterionIds?: readonly string[];
 };
 
 export interface ContestationReplyResult {

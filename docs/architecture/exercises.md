@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 knowledge:
   - intent
   - observed
@@ -323,14 +323,14 @@ Il commit resta l'unico punto che applica prova, Elo, carta FSRS, concessioni e 
 ## Contestazione di un voto (E16)
 «Contesta il voto» è disponibile su ogni esito valutato, corrente (pannello dell'esercizio) o storico («Esiti precedenti» nella conversazione, su richiesta), con «Perché?
 (facoltativo)» e «Invia contestazione»; non su una somministrazione in `error` (nessun voto) né su una non valutata.
-Il comando `contest_evaluation` (`{commandId, exerciseId, reason?}`) è idempotente per comando e per evidenza: una seconda contestazione della stessa evidenza, anche con un altro `commandId` e in concorrenza, restituisce la ricevuta già completata senza nuovo evento, ritiro o sostituzione.
+Il comando `contest_evaluation` (`{commandId, exerciseId, reason?, unrequestedCriterionIds?}`) è idempotente per comando e per evidenza: una seconda contestazione della stessa evidenza, anche con un altro `commandId` e in concorrenza, restituisce la ricevuta già completata senza nuovo evento, ritiro o sostituzione.
 
 Un solo commit contiene: l'evento `exercise_evaluation_contested` riferito all'evidenza, la riga `evidence_contestations` (motivo, esercizio, risposta e verdetto come erano: il `case_record` per la coda umana; per gli aperti `cause_note` «causa non distinta: criteri o Reviewer»; `reference_status = awaiting_human_review`, mai riferimento prima di una valutazione umana indipendente), il ricalcolo cronologico dell'Elo (`elo_recalculations`, fatto a parte nominato dall'evento: gli `elo_update` originali restano), la memoria FSRS ricostruita dalle sole osservazioni ancora valide (`target_memory_states` e un `memory_snapshots` legato all'evento) e il ricalcolo dell'apprendimento.
 L'evidenza, la risposta e il verdetto non sono mai riscritti: la validità (`active`/`contested`) è una proiezione di questi fatti (`readEvidenceValidity`) e le altre evidenze dello stesso item restano attive.
 
 Niente viene revocato né regalato: le concessioni già emesse (`TargetLearned`, accesso, disponibilità) restano, il tentativo reale resta conteggiato, e senza altro supporto valido corrente il target mostra `needsVerification` senza bloccare l'avanzamento.
 L'item è ritirato con motivo `contested` (E14) e ne è accodata una sostituzione (`replacesItemId`): la catena delle contestazioni per E18 si ricava da qui.
-La scheda mostra «Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto».
+Per le contestazioni senza criteri selezionati la scheda mostra «Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto».
 
 Limite: la cancellazione mirata (`targeted-erasure`) non ricostruisce l'Elo, né quello originale né i ricalcoli: i ricalcoli di un'evidenza cancellata spariscono con essa (cascade), ma quelli causati da un'altra evidenza restano com'erano.
 
@@ -339,6 +339,14 @@ Limite: la cancellazione mirata (`targeted-erasure`) non ricostruisce l'Elo, né
 Se scrivi un motivo, il Tutor risponde sulla scheda della prova, anche nel pretest. Il servizio configurato per il Tutor riceve il motivo, la consegna, la tua risposta, la soluzione e il giudizio originale con le citazioni visibili sulla scheda. Non riceve la conversazione, i suggerimenti, i commenti del valutatore, le figure o gli estratti di codice. Può segnalare un problema nella soluzione, ma non cambia il voto, non concede un superamento e non prende il posto della revisione umana. Lascia il motivo vuoto per contestare senza chiedere una spiegazione. I motivi già registrati prima di questa funzione non vengono inviati.
 
 Puoi continuare senza aspettare. Ritrovi la risposta in «Dubbi sulle prove» sulla mappa anche dopo il pretest o il ripasso. Nello studio puoi anche aprire «Esiti precedenti». Se il tuo account viene sospeso mentre aspetti, puoi leggere la risposta alla riattivazione, senza un nuovo invio. Se il Tutor non risponde, «Richiedi di nuovo la spiegazione» ripete solo la richiesta al Tutor e può comportare una nuova chiamata a pagamento. Anche dopo un’interruzione la contestazione resta valida.
+
+### Se la domanda non chiedeva un passaggio (D07)
+
+Apri «Contesta il voto» dopo una risposta aperta. Puoi indicare uno o più criteri non soddisfatti che, secondo te, la domanda non chiedeva. Senza commento non parte una chiamata al Tutor. Se aggiungi il motivo, il Tutor riceve anche la selezione e confronta quei criteri con la domanda. Annulla cancella la bozza. Al primo invio Mentat conserva la selezione con il caso. La ritrovi in «Dubbi sulle prove» anche senza spiegazione.
+
+La segnalazione non dimostra né un errore della rubrica né una tua lacuna. Nello storico il criterio resta leggibile come segnalato. Restano anche la domanda, la risposta e il voto originali. La prova non sostiene più le stime né nuove concessioni. Non diventa una risposta corretta.
+
+Se il ritiro avvia una sostituzione, il generatore riceve i riferimenti ai criteri della vecchia domanda, non il commento né la risposta dal modulo di contestazione. Se la fonte non è più attiva, non riceve la vecchia domanda né quei riferimenti. La nuova prova resta privata. Deve chiedere ciò che valuta o togliere il vincolo estraneo senza cambiare che cosa misura in memoria. Dopo l’ultima modifica il generatore deve citare, per ogni criterio finale, le parole della nuova domanda che lo richiedono. Mentat verifica la presenza delle citazioni, non il significato. Non basta cambiare solo un numero e lasciare uguali i criteri. Se archivi un allegato usato nella preparazione, Mentat blocca il successivo invio. Puoi riprovare senza la vecchia domanda né i criteri segnalati se quella domanda citava il file. Se il controllo non passa, la prova non entra nel pool. Il nuovo tentativo manuale usa la segnalazione che ha causato il ritiro. I limiti dei ritiri ripetuti restano in vigore.
 
 ### Casi di riferimento del Reviewer (I15)
 

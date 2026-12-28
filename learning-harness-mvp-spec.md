@@ -1057,6 +1057,7 @@ Il learner vede l'esito (`pass`, `partial`, `fail`) solo dopo una valutazione va
 - La contestazione aggiunge un evento che esclude l'evidenza dalle stime correnti e da nuove concessioni; non revoca progresso o accessi già acquisiti (§4.8). Il tentativo reale resta nel conteggio di §4.4.
 - Contestare non regala un superamento: se manca altro supporto valido sulla revisione corrente, il target diventa da riconfermare e riceve un altro esercizio, senza bloccare l'avanzamento.
 - Una contestazione ritira l'esercizio dal pool attivo e ne accoda la sostituzione (§7); le altre evidenze dello stesso esercizio restano attive.
+- **Passaggio non richiesto (D07).** Su una risposta aperta effettiva si possono indicare i criteri non soddisfatti che la consegna, secondo il learner, non chiedeva. La segnalazione non è una diagnosi e non cambia lo storico. Il motivo scritto resta facoltativo e solo quello richiede una spiegazione al Tutor. Se parte una sostituzione, il generatore deve riformulare la consegna o correggere la rubrica. Per ogni criterio della versione finale deve indicare un passo letterale della nuova consegna che lo richiede. Il codice controlla la copertura e la presenza dei passi, non la loro pertinenza. Una copia cosmetica o una copertura incompleta non è ammessa.
 - Ogni caso contestato (esercizio, risposta, verdetto, motivazione) viene salvato: alimenta l'estensione del set di valutazione umana (§15.8.15), ma entra tra i casi di riferimento solo dopo una valutazione umana indipendente.
 
 ### Calibrazione umana e sperimentazione privata
