@@ -17,6 +17,9 @@ export async function readNodeEvidence(
        LEFT JOIN exercise_evaluation_runs er ON er.id=e.evaluation_run_id
        LEFT JOIN work_items w ON w.id=er.work_id
        WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_revision=($3::jsonb ->> e.target_id)
+         AND ($5::uuid IS NULL OR EXISTS (
+           SELECT 1 FROM project_roadmaps WHERE project_id=$1 AND status='approved' AND proposal->'targets' @> $6::jsonb
+         ))
      ), recent_targets AS (
        SELECT DISTINCT target_id FROM ranked_with_contested WHERE recency <= $4
      ), attempts AS (
@@ -37,7 +40,7 @@ export async function readNodeEvidence(
          'criteria',criteria, 'detail',detail, 'reviewerVersion',reviewer_version, 'engineVersion',engine_version,
          'closedScorerVersion',closed_scorer_version) END AS recent
      FROM attempts WHERE recency <= $4 OR reviewable ORDER BY recency`,
-    [projectId, accountId, revisions, RECENT_EVIDENCE_LIMIT, referenceId],
+    [projectId, accountId, revisions, RECENT_EVIDENCE_LIMIT, referenceId, referenceId ? JSON.stringify(targets) : null],
   );
   return rows;
 }

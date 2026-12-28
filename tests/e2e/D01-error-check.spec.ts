@@ -121,6 +121,9 @@ let returns = 0;
 let reviews = 0;
 let guidance: unknown;
 let lastErrors: unknown;
+let rejectComment = false;
+const queuedQuestion = 'Spiegami anche l’unità.';
+const unitExplanation = 'La deviazione standard usa la stessa unità dei dati.';
 const outage = 'Puoi riprovare la valutazione senza riscrivere la risposta.';
 let provider: Server;
 let page: Page;
@@ -147,10 +150,22 @@ test.beforeAll(async ({ browser }) => {
       const context = name === 'explain' ? tutorRequestContext(body) : undefined;
       const event = context?.evento as { tipo: string; guida?: unknown } | undefined;
       if (event && scenario.id === 'd11') lastErrors = (context?.node as { recentErrors: unknown }).recentErrors;
-      if (event) { returns++; guidance = event.guida; await hold?.promise; }
+      if (event) {
+        returns++;
+        guidance = event.guida;
+        await hold?.promise;
+        if (rejectComment) {
+          rejectComment = false;
+          response.writeHead(401, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: { message: 'credential rejected' } }));
+          return;
+        }
+      }
+      const conversation = context?.conversation as { entries: { author: string; text: string }[] } | undefined;
+      const followUp = !event && conversation?.entries.some((entry) => entry.author === 'learner' && entry.text === queuedQuestion);
       const answering = scenario.id.startsWith('sospesa') && (context?.domandaAperta as { rispostaOra?: boolean } | undefined)?.rispostaOra;
       const question = scenario.id.startsWith('sospesa') && !event && !answering ? pending : undefined;
-      const message = answering ? 'La media è corretta.' : !event ? `Partiamo dalla dispersione.${question ? ` ${question}` : ''}` : event.tipo === 'valutazione_non_riuscita' ? outage : scenario.message;
+      const message = followUp ? unitExplanation : answering ? 'La media è corretta.' : !event ? `Partiamo dalla dispersione.${question ? ` ${question}` : ''}` : event.tipo === 'valutazione_non_riuscita' ? outage : scenario.message;
       const first = scenario.first ?? (scenario.answer.startsWith(known) ? known : null);
       const draft = scenario.item ?? item;
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'stats', title: 'Dispersione', estimatedMinutes: 30, prerequisiteIds: [] }],
@@ -378,7 +393,7 @@ const units = 'L’unità è il minuto';
 const response = `${claim}. ${units}.`;
 const challenge = 'La media da sola non fissa gli scarti dei singoli valori.';
 
-for (const mode of ['after_success', 'repeated', 'different', 'other_step', 'withdrawn'] as const) {
+for (const mode of ['after_success', 'repeated', 'different', 'other_step', 'withdrawn', 'ambiguous', 'inline', 'queued'] as const) {
   test(`D11: a change of chat preserves an exact observation, not an old judgement (${mode})`, async () => {
     test.setTimeout(120_000);
     await page.setViewportSize(mode === 'after_success' ? { width: 390, height: 844 } : { width: 1280, height: 900 });
@@ -390,15 +405,27 @@ for (const mode of ['after_success', 'repeated', 'different', 'other_step', 'wit
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     const first = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'stats', newChat: true });
     await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't1', level: 2, at: new Date('2026-01-02T03:00:00.000Z') });
-    const draft = (subject: string) => ({ ...item, itemId: `d11-${subject}`,
-      prompt: (subject === 'autobus'
+    const criterion = mode === 'ambiguous' ? 'Calcola la radice della varianza'
+      : mode === 'inline' ? 'Distingue `AVG` da `STDDEV`' : item.evaluation.criteria[0]!.text;
+    function draft(subject: string) {
+      let prompt = subject === 'autobus'
         ? 'Due gruppi di autobus partono da quartieri diversi e impiegano lo stesso tempo medio per raggiungere la stazione.'
-        : `Due gruppi di ${subject} hanno lo stesso tempo medio.`)
-        + ' Hanno la stessa dispersione? In quale unità esprimi la deviazione standard se i tempi sono in minuti?',
-      referenceAnswer: 'Non necessariamente. Gli scarti possono essere diversi. La deviazione standard si esprime in minuti.',
-      evaluation: { criteria: [item.evaluation.criteria[0]!, { id: 'c2', text: 'Indica l’unità di misura' }] } });
+        : `Due gruppi di ${subject} hanno lo stesso tempo medio.`;
+      if (mode === 'inline' && subject === 'autobus') prompt = `Per gli ${subject} confronta \`SELECT 'A. B'\` e le misure.`;
+      if (mode === 'ambiguous') prompt = `Per gli ${subject} la varianza è 64 min². Quanto vale la deviazione standard? Converti 480 secondi in minuti.`;
+      return { ...item, itemId: `d11-${subject}`, prompt: mode === 'ambiguous' ? prompt
+        : `${prompt} Hanno la stessa dispersione? In quale unità esprimi la deviazione standard se i tempi sono in minuti?`,
+        referenceAnswer: mode === 'ambiguous' ? '√64 = 8 minuti. Anche 480 secondi sono 8 minuti.'
+          : 'Non necessariamente. Gli scarti possono essere diversi. La deviazione standard si esprime in minuti.',
+        evaluation: { criteria: [{ id: 'c1', text: criterion }, { id: 'c2', text: 'Indica l’unità di misura' }] } };
+    }
     const example = { id: 'd11', answer: response, second: units, message: challenge, expected: null,
       misconceptions: [{ text: observation, criterionId: 'c1', quote: claim }] };
+    if (mode === 'ambiguous') {
+      example.answer = `7 minuti. ${units}.`;
+      example.message = 'Controlla la radice.';
+      example.misconceptions = [{ text: 'Square root of 64 is 7', criterionId: 'c1', quote: '7 minuti' }];
+    }
     scenario = { ...example, item: draft('autobus') };
     hold = undefined;
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId: first.refs.sessionId!, expectedActivationVersion: 1 });
@@ -431,8 +458,16 @@ for (const mode of ['after_success', 'repeated', 'different', 'other_step', 'wit
       expect(lastErrors).toEqual([]);
     }
     scenario = { ...example, item: draft('atleti') };
-    if (mode === 'withdrawn') scenario.message = 'Ti ricordi la tua risposta sugli autobus?';
-    if (mode === 'repeated') scenario.check = { kind: 'principle', criterionId: 'c1', basis: 'Stessa media', step: 'stessa dispersione' };
+    if (mode === 'withdrawn' || mode === 'queued') scenario.message = 'Ti ricordi la tua risposta sugli autobus?';
+    if (mode === 'ambiguous') {
+      scenario.answer = `7 minuti. 480 secondi = 7 minuti. ${units}.`;
+      scenario.check = { kind: 'execution', criterionId: 'c1', basis: '480 secondi', step: '7 minuti' };
+      scenario.message = 'Controlla la conversione.';
+    }
+    if (mode === 'repeated' || mode === 'inline') {
+      scenario.check = { kind: 'principle', criterionId: 'c1', basis: 'Stessa media', step: 'stessa dispersione' };
+      if (mode === 'inline') scenario.misconceptions = [{ text: observation, criterionId: 'c1', quote: 'stessa dispersione' }];
+    }
     if (mode === 'other_step') {
       scenario.answer = `${claim}. Gli scarti sono 1 e 2, la somma è 5. ${units}.`;
       scenario.check = { kind: 'execution', criterionId: 'c1', basis: 'Gli scarti sono 1 e 2', step: 'la somma è 5' };
@@ -463,31 +498,52 @@ for (const mode of ['after_success', 'repeated', 'different', 'other_step', 'wit
     await tabTo(page, difficulty);
     hold = Promise.withResolvers<void>();
     returns = 0;
+    rejectComment = mode === 'queued';
     try {
       await page.keyboard.press('Enter');
       await expect.poll(() => returns).toBe(1);
+      if (mode === 'queued') {
+        const session = { sessionId: next.refs.sessionId!, expectedActivationVersion: 2 };
+        await client.sendTutorMessage(projectId, { ...session, commandId: newCommandId(), text: queuedQuestion });
+        expect((await client.getProject(projectId)).conversation?.entries).toContainEqual(expect.objectContaining({ text: queuedQuestion, delivery: 'queued' }));
+        hold.resolve();
+        await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('failed');
+        hold = Promise.withResolvers<void>();
+        await client.retryTutor(projectId, { ...session, commandId: newCommandId() });
+        await expect.poll(() => returns).toBe(2);
+        expect((await client.getProject(projectId)).conversation?.entries).toContainEqual(expect.objectContaining({ text: queuedQuestion, delivery: 'delivered' }));
+      }
       const view = await client.getExercise(projectId, exerciseId);
       if (view.phase !== 'evaluated') throw new Error('No current assessment');
       const point = { targetId: 't1', evidenceId: view.evidence.evidenceId, criterionId: 'c1', misconceptionIndex: 0 };
       expect(lastErrors).toEqual([mode === 'different' ? { ...point, kind: 'observed' }
         : { ...point, previousEvidenceId: prior.evidenceId, ...(met ? { kind: 'after_success', metEvidenceId: met } : { kind: 'repeated' }) }]);
-      if (mode === 'withdrawn') await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: prior.exerciseId });
+      if (mode === 'withdrawn' || mode === 'queued') await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: prior.exerciseId });
     } finally { hold.resolve(); hold = undefined; }
-    const guidanceText = mode === 'repeated' ? 'cerca un controesempio' : mode === 'other_step' ? 'rifai solo questa operazione' : 'completa solo il punto';
-    const reference = mode === 'after_success' ? 'treni' : mode === 'repeated' ? 'autobus' : null;
+    const guidanceText = mode === 'repeated' || mode === 'inline' ? 'cerca un controesempio'
+      : mode === 'other_step' || mode === 'ambiguous' ? 'rifai solo questa operazione' : 'completa solo il punto';
+    const reference = mode === 'after_success' ? 'treni' : mode === 'repeated' || mode === 'inline' ? 'autobus' : null;
     await expect(invitation).toContainText(guidanceText);
     await reloadConversation(page);
     await expect(invitation).toHaveCount(1);
     await expect(invitation).toContainText(guidanceText);
     if (reference) {
-      await expect(invitation).toContainText(`Due gruppi di ${reference}`);
-      if (mode === 'after_success') await expect(invitation).toContainText('tempo medio»');
-      else await expect(invitation).toContainText('…»');
-      await expect(invitation).toContainText('Distingue media e dispersione');
+      await expect(invitation).toContainText(reference);
+      if (mode === 'inline') await expect(invitation.locator('code')).toHaveText(["SELECT 'A. B'", 'AVG', 'STDDEV']);
+      else {
+        await expect(invitation).toContainText(`Due gruppi di ${reference}`);
+        await expect(invitation).toContainText(mode === 'after_success' ? 'tempo medio»' : '…»');
+        await expect(invitation).toContainText(criterion);
+      }
       await expect(invitation).toContainText(mode === 'after_success' ? 'ti era riuscito' : 'era da rivedere');
       await expect(invitation).not.toContainText(claim);
     } else await expect(invitation).not.toContainText(/autobus|treni/);
-    if (mode === 'withdrawn') {
+    if (mode === 'queued') {
+      await expect(page.getByText(unitExplanation, { exact: true })).toHaveCount(1);
+      await expect(page.getByText(queuedQuestion, { exact: true })).toHaveCount(1);
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
+    }
+    if (mode === 'withdrawn' || mode === 'queued') {
       await expect(page.getByText('Ti ricordi la tua risposta sugli autobus?')).toHaveCount(0);
       await expect(page.getByText(/La cronologia è cambiata/)).toBeVisible();
     }

@@ -18,6 +18,8 @@ async function project() {
   const { pool } = database;
   await pool.query('INSERT INTO accounts (id, email, password_hash, created_at) VALUES ($1,$2,$3,$4)', [accountId, `${accountId}@example.test`, 'not-a-hash', at]);
   await pool.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1,$2,'Statistiche','ready',$3,$3)", [projectId, accountId, at]);
+  await pool.query(`INSERT INTO project_roadmaps (project_id, version, status, proposal, performance_version)
+    VALUES ($1,1,'approved',$2,1)`, [projectId, roadmap]);
 
   async function answer(seq: number, kind: 'miss' | 'met' | 'pass' | 'flag' | 'help' | 'pretest' | 'declined' | 'legacy' | 'closed', target = 't1', revision = '2') {
     const exercise = randomUUID();
@@ -120,6 +122,22 @@ describe('D11: Tutor history in the learner’s project', () => {
     const node = await p.node();
     expect(node.recentErrors).toEqual([]);
     expect(node.recentEvidence.map((row) => row.evidenceId)).toEqual([second, first]);
+  });
+
+  it('withdraws a saved comparison when the approved target changes before publication', async () => {
+    const p = await project();
+    const prior = await p.answer(1, 'miss');
+    const met = await p.answer(2, 'met');
+    const latest = await p.answer(3, 'miss');
+    const saved = { kind: 'after_success', targetId: 't1', criterionId: 'point-3', misconceptionIndex: 0,
+      evidenceId: latest, previousEvidenceId: prior, metEvidenceId: met } as const;
+    expect((await p.node()).recentErrors).toEqual([saved]);
+    await database.pool.query(`UPDATE project_roadmaps SET version=version+1,
+      proposal=jsonb_set(proposal,'{targets,1,revision}','"3"') WHERE project_id=$1`, [p.projectId]);
+    expect(await p.confirm(saved)).toEqual({ point: 'Distingue media e dispersione', prompt: 'Esempio riservato 2' });
+    await database.pool.query(`UPDATE project_roadmaps SET version=version+1,
+      proposal=jsonb_set(proposal,'{targets,0,revision}','"3"') WHERE project_id=$1`, [p.projectId]);
+    expect(await p.confirm(saved)).toBe('superseded');
   });
 
   it('discards a saved comparison when a late grade changes the nearest pair or the intermediate success', async () => {

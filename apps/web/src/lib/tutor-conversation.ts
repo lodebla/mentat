@@ -40,20 +40,27 @@ type SavedExplanation = { action: 'explain'; args: Omit<ExplainArgs, 'errorCheck
 type SavedTutorAction = Exclude<TutorAgentAction, { action: 'explain' }> | SavedExplanation;
 
 function matchesStep(
-  comparison: Comparison, evidence: Extract<ExerciseView, { phase: 'evaluated' }>['evidence'], proposal: ExplainArgs['errorCheck'],
+  comparison: Comparison, exercise: Extract<ExerciseView, { phase: 'evaluated' }>, proposal: ExplainArgs['errorCheck'], check: ReturnCheck,
 ): boolean {
   if (!proposal || proposal.kind === 'unknown') return true;
-  if (proposal.criterionId !== comparison.criterionId || proposal.kind === 'comparison') return false;
+  if (proposal.criterionId !== comparison.criterionId || proposal.kind !== check) return false;
+  const { evidence, answer } = exercise;
   const observations = evidence.detail?.misconceptions;
   const quote = Array.isArray(observations) && observations[comparison.misconceptionIndex]?.quote;
-  return typeof quote === 'string' && (quote.normalize('NFC').trim() === proposal.step.normalize('NFC').trim()
-    || resolveErrorCheck(quote, evidence.criteria, proposal) === proposal.kind);
+  if (typeof quote !== 'string') return false;
+  const step = proposal.step.normalize('NFC').trim();
+  if (quote.normalize('NFC').trim() !== step) return resolveErrorCheck(quote, evidence.criteria, proposal) === proposal.kind;
+  if (answer.kind !== 'answer' || answer.response.type !== 'open_short' || typeof answer.response.text !== 'string') return false;
+  const text = answer.response.text.normalize('NFC');
+  const at = text.indexOf(step);
+  return at !== -1 && at === text.lastIndexOf(step);
 }
 
 function comparisonCue(reference: { prompt: string; point: string }, kind: Comparison['kind']): string {
-  const prompt = reference.prompt.trim().replace(/\s+/gu, ' ');
-  const sentence = prompt.match(/^.{1,80}?(?:[.!?](?=\s|$)|$)/u)?.[0];
-  const lead = sentence?.replace(/\.$/u, '') ?? prompt.match(/^.{1,79}(?=\s)/u)?.[0].concat('…');
+  const line = reference.prompt.trim().split(/\r|\n/u, 1)[0]!;
+  const sentence = line.match(/^(?:`[^`]+`|[^`])+?(?:[.!?](?=\s|$)|$)/u)?.[0];
+  const lead = sentence && /^.{1,80}$/u.test(sentence) ? sentence.replace(/\.$/u, '')
+    : line.match(/^[^`]{1,79}(?=\s)/u)?.[0].concat('…');
   const where = lead ? `Nell’esercizio «${lead}»` : 'In una prova precedente';
   const result = kind === 'after_success' ? 'ti era riuscito' : 'era da rivedere';
   return `${where} il punto «${reference.point.trim().replace(/\s+/gu, ' ')}» ${result}.`;
@@ -553,7 +560,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
           confirmedCheck = fallback;
           if (fallback && fallback !== 'digits' && fallback !== 'roles' && exercise.phase === 'evaluated' && currentNode && typeof currentNode !== 'string') {
             const comparison = currentNode.recentErrors.find(({ evidenceId }) => evidenceId === exercise.evidence.evidenceId);
-            if (comparison && comparison.kind !== 'observed' && matchesStep(comparison, exercise.evidence, errorCheck)) {
+            if (comparison && comparison.kind !== 'observed' && matchesStep(comparison, exercise, errorCheck, fallback)) {
               const { revision } = currentNode.targets.find((target) => target.id === comparison.targetId)!;
               confirmedCheck = { fallback, comparison, revision };
             }
@@ -735,21 +742,23 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         let invitation: string | undefined;
         if (action.action === 'explain' && turn.exercise_id && exerciseReturnKind(turn.trigger_key) === 'outcome') {
           const state = await exerciseCommentState(client, turn.exercise_id, turn.session_id, turn.project_id);
+          let withdrawn: { intent: string; message: string } | undefined;
           if (state === 'contested') {
-            action = { action: 'explain', args: { conceptId: turn.node_id, intent: 'Prendere atto della contestazione', presentation: {
-              message: 'Hai contestato la valutazione. Lascio da parte questo risultato.',
-            } } };
+            withdrawn = { intent: 'Prendere atto della contestazione', message: 'Hai contestato la valutazione. Lascio da parte questo risultato.' };
           } else if (state === 'open' && check) {
             if (typeof check === 'string') invitation = CHECK_INVITATION[check];
             else {
               const confirmed = await readConfirmedComparison(client, turn.project_id, turn.account_id, check.revision, check.comparison);
               if (typeof confirmed === 'string') {
-                action = { action: 'explain', args: { conceptId: turn.node_id, intent: 'Ritirare il confronto non più valido', presentation: {
-                  message: 'La cronologia è cambiata. Lascio da parte il confronto tra le prove.',
-                } } };
+                withdrawn = { intent: 'Ritirare il confronto non più valido', message: 'La cronologia è cambiata. Lascio da parte il confronto tra le prove.' };
                 if (confirmed === 'changed') invitation = CHECK_INVITATION[check.fallback];
               } else invitation = `${comparisonCue(confirmed, check.comparison.kind)} ${CHECK_INVITATION[check.fallback]}`;
             }
+          }
+          if (withdrawn) {
+            const pending = await readTakenMessages(client, turn.session_id, turnId);
+            if (pending.length) await client.query("UPDATE tutor_entries SET delivery_status='queued' WHERE id=ANY($1::uuid[])", [pending.map((m) => m.id)]);
+            action = { action: 'explain', args: { conceptId: turn.node_id, intent: withdrawn.intent, presentation: { message: withdrawn.message } } };
           }
         }
         const options = action.action === 'ask' && action.args.response.kind === 'choice' ? action.args.response.options : null;
