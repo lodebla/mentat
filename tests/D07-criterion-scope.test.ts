@@ -67,8 +67,8 @@ async function graded(topic: string, dontKnow = false) {
 
 async function replacement(id: string, itemId: string, attempt: number) {
   const result = await eventually(() => database.pool.query<{
-    work_id: string; status: string; final_item: { prompt: string }; provenance: { evidenceIds: string[]; private: boolean };
-  }>(`SELECT work_id, status, final_item, provenance FROM exercise_preparations WHERE project_id=$1 AND replaces_item_id=$2`, [id, itemId]),
+    work_id: string; status: string; failure: string | null; final_item: { prompt: string }; provenance: { evidenceIds: string[]; private: boolean };
+  }>(`SELECT work_id, status, failure, final_item, provenance FROM exercise_preparations WHERE project_id=$1 AND replaces_item_id=$2`, [id, itemId]),
   ({ rows }) => rows.length >= attempt && rows.every(({ status }) => status !== 'pending'), 'Replacement did not settle.');
   expect(result.rows).toHaveLength(attempt);
   return result.rows;
@@ -265,6 +265,39 @@ describe('D07: report what the question never asked for', () => {
     expect(next).toHaveLength(1);
     expect(JSON.parse(next[0]!.input).replaces).toEqual({ reason: 'contested' });
     expect(next[0]!.input).not.toContain('documento riservato');
+  }, 120_000);
+
+  it('refuses admission when the source is archived after a valid replacement decision', async () => {
+    const { id, attachmentId, item, exerciseId } = await gradedWithSource('Archivio prima di ammettere la nuova prova');
+    const barrier = await database.pool.connect();
+    const pause = pauseSolver('retired');
+    solving = pause;
+    revision = 'correct';
+    try {
+      await client.contestEvaluation(id, { commandId: newCommandId(), exerciseId, unrequestedCriterionIds: ['c2'] });
+      await pause.entered.promise;
+      // Archive holds the project lock, but cannot change the attachment until the decision is saved.
+      await barrier.query('BEGIN');
+      const lock = await barrier.query<{ pid: number }>('SELECT pg_backend_pid() AS pid FROM project_attachments WHERE id=$1 FOR UPDATE', [attachmentId]);
+      const archive = client.archiveAttachment(id, { commandId: newCommandId(), attachmentId });
+      try {
+        await eventually(() => database.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))', [lock.rows[0]!.pid]),
+          (r) => !!r.rowCount, 'Archive did not reach the attachment lock.', 10_000);
+        pause.resume.resolve();
+        await eventually(() => database.pool.query(`SELECT work_id FROM exercise_preparations WHERE project_id=$1 AND replaces_item_id=$2
+          AND status='pending' AND final_checks->>'repairVerified'='true' AND final_checks->>'valid'='true'`, [id, item.itemId]),
+          (r) => r.rowCount === 1, 'No valid decision before admission.', 10_000);
+      } finally {
+        await barrier.query('ROLLBACK');
+        await archive;
+      }
+    } finally {
+      solving = undefined;
+      pause.resume.resolve();
+      barrier.release(true);
+    }
+    const [blocked] = await replacement(id, item.itemId, 1);
+    expect(blocked).toMatchObject({ status: 'failed', failure: 'source_archived' });
   }, 120_000);
 
   it.each(['dati.txt', 'pubblico.txt'])('blocks only dependent history when %s is archived during solving', async (file) => {

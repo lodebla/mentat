@@ -342,7 +342,7 @@ Puoi continuare senza aspettare. Ritrovi la risposta in «Dubbi sulle prove» su
 
 ### Se la domanda non chiedeva un passaggio (D07)
 
-Apri «Contesta il voto» dopo una risposta aperta. Puoi indicare uno o più criteri non soddisfatti che, secondo te, la domanda non chiedeva. Senza commento non parte una chiamata al Tutor. Se aggiungi il motivo, il Tutor riceve anche la selezione e confronta quei criteri con la domanda. Annulla cancella la bozza. Al primo invio Mentat conserva la selezione con il caso. La ritrovi in «Dubbi sulle prove» anche senza spiegazione.
+Apri «Contesta il voto» dopo una risposta aperta. Accanto ai criteri ritrovi la domanda con le figure e gli estratti di codice già visibili durante la prova. Puoi indicare uno o più criteri non soddisfatti che, secondo te, la domanda non chiedeva. Senza commento non parte una chiamata al Tutor. Se aggiungi il motivo, il Tutor riceve anche la selezione e confronta quei criteri con la domanda. Annulla cancella la bozza. Al primo invio Mentat conserva la selezione con il caso. La ritrovi in «Dubbi sulle prove» anche senza spiegazione.
 
 La segnalazione non dimostra né un errore della rubrica né una tua lacuna. Nello storico il criterio resta leggibile come segnalato. Restano anche la domanda, la risposta e il voto originali. La prova non sostiene più le stime né nuove concessioni. Non diventa una risposta corretta.
 

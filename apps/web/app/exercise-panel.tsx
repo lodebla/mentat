@@ -225,6 +225,23 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const prompt = leadParagraph(item.prompt);
   const questionForReview = (unmet.length > 0 || (showQuestion && (exercise.phase === 'evaluated' || exercise.phase === 'difficulty_pending')))
     && <div className="exercise-question"><TutorMarkdown text={item.prompt} /></div>;
+  const materials = (exercise.phase === 'awaiting_answer' || unmet.length > 0) && <>
+    {item.instruction && <p className="exercise-instruction">{item.instruction}</p>}
+    {item.codeExcerpts && <section className="exercise-material" aria-label="Codice citato" data-testid="exercise-code-excerpts">
+      {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
+        <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
+        <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
+      </figure>)}
+    </section>}
+    {item.artifacts && <section className="exercise-material" aria-label="Materiale dell'esercizio" data-testid="exercise-artifacts">
+      {item.artifacts.map((artifact, index) => artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg)
+        ? <figure key={index} className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }}>
+          <div role="img" aria-label={artifact.semanticSummary ?? artifact.goal} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: artifact.svg }} />
+          <figcaption>{artifact.semanticSummary ?? artifact.goal}</figcaption>
+        </figure>
+        : <p key={index}>{artifact.semanticSummary ?? artifact.goal}</p>)}
+    </section>}
+  </>;
   const marker = focusId && <> · <strong>Da rivedere</strong></>;
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId} data-phase={exercise.phase} data-outcome={outcome}>
     {unmet.length === 0 && questionForReview}
@@ -235,21 +252,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.phase === 'awaiting_answer' && <>
       <p className="exercise-meta"><span className="badge"><Icon name="clock" />Circa {item.estimatedDurationSeconds} secondi</span> <span>Durante la prova il Tutor non fornisce aiuti.</span></p>
-      {item.instruction && <p className="exercise-instruction">{item.instruction}</p>}
-      {item.codeExcerpts && <section className="exercise-material" aria-label="Codice citato" data-testid="exercise-code-excerpts">
-        {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
-          <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
-          <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
-        </figure>)}
-      </section>}
-      {item.artifacts && <section className="exercise-material" aria-label="Materiale dell'esercizio" data-testid="exercise-artifacts">
-        {item.artifacts.map((artifact, index) => artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg)
-          ? <figure key={index} className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }}>
-            <div role="img" aria-label={artifact.semanticSummary ?? artifact.goal} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: artifact.svg }} />
-            <figcaption>{artifact.semanticSummary ?? artifact.goal}</figcaption>
-          </figure>
-          : <p key={index}>{artifact.semanticSummary ?? artifact.goal}</p>)}
-      </section>}
+      {materials}
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
           <p className="exercise-clarification-question">La tua domanda: {round.question}</p>
@@ -343,6 +346,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
               {unmet.length > 0 && <fieldset disabled={busy} aria-describedby={`${headingId}-scope`}>
                 <legend>Che cosa non chiedeva la domanda? (facoltativo)</legend>
                 {questionForReview}
+                {materials}
                 {unmet.map((criterion) => <label key={criterion.id} className="exercise-option">
                   <input type="checkbox" name="unrequestedCriterionIds" value={criterion.id} onChange={() => { contestCommand.current = null; }} />
                   <span><InlineMarkdown text={criterion.text} /></span>

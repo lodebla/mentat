@@ -16,6 +16,11 @@ let performanceId = '';
 let contestationCalls = 0;
 
 let mixedLevels = false;
+const diagram = {
+  type: 'diagram', goal: 'Mostra il verso della LEFT JOIN', source: 'flowchart LR\n  Clienti --> Ordini',
+  semanticSummary: 'Clienti a sinistra, ordini a destra.',
+};
+let withDiagram = false;
 
 test.beforeAll(async ({ baseURL }) => {
   provider = createServer((request, response) => {
@@ -39,7 +44,8 @@ test.beforeAll(async ({ baseURL }) => {
       else if (name === 'submit_exercise_draft') {
         generated += 1;
         // A pretest probe (it comes with its concept) is a short open question; any other request a completion.
-        output = { item: preparation.concept ? probeDraft(preparation, generated)
+        output = { item: preparation.concept ? { ...probeDraft(preparation, generated),
+          ...(withDiagram ? { prompt: 'Nella LEFT JOIN in figura, quali clienti restano anche senza ordini?', artifacts: [diagram] } : {}) }
           : { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
               estimatedDurationSeconds: 45, version: 1, status: 'draft', memoryMeasurement: 'recall',
               prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
@@ -96,6 +102,7 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async ({ page, baseURL }) => {
+  withDiagram = false;
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
 });
@@ -220,15 +227,18 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
 });
 
 test('D07: report just one missing request without a comment, then reopen it', async ({ page }) => {
+  withDiagram = true;
   const id = await approvedProject('SQL D07 criterio');
   await page.goto(`/#project-${id}`);
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Inizia' }).click();
+  await expect(pretest.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();
   await answerWrong(pretest);
   const panel = pretest.getByTestId('exercise-panel');
   await panel.getByTestId('exercise-contest').click();
   const form = panel.getByTestId('exercise-contest-form');
-  await expect(form.getByText(/Che cosa succede alle righe senza corrispondenza/)).toBeVisible();
+  await expect(form.getByText('Nella LEFT JOIN in figura, quali clienti restano anche senza ordini?')).toBeVisible();
+  await expect(form.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();
   const request = form.getByRole('checkbox', { name: 'Nomina i NULL' });
   await request.check();
   await panel.getByTestId('exercise-contest-reason').fill('Da scartare');
