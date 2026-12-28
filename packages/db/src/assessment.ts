@@ -298,9 +298,9 @@ function selectionRecordView(decision: Record<string, unknown>): ExerciseSelecti
 }
 
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
-  const found = await client.query<AdministrationRow & { administered_seq: string | number | null }>(
-    `SELECT a.*, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text) AS administered_seq
-     FROM exercise_administrations a WHERE a.id = $1`, [exerciseId]);
+  const found = await client.query<AdministrationRow & { score_predictions: boolean; administered_seq: string | number | null }>(
+    `SELECT a.*, p.score_predictions, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text) AS administered_seq
+     FROM exercise_administrations a JOIN projects p ON p.id = a.project_id WHERE a.id = $1`, [exerciseId]);
   const row = found.rows[0];
   if (!row) return null;
   const clarifications = await clarificationViews(client, row.id);
@@ -316,16 +316,16 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
     ...(row.selection_decision ? { selection: selectionRecordView(row.selection_decision) } : {}),
+    ...(row.score_predictions && row.selection_decision?.selfAssessment ? { selfAssessment: row.selection_decision.selfAssessment } : {}),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString(),
-      selfAssessment: row.selection_decision?.selfAssessment ?? 'difficulty',
       ...(clarifications.some(({ status }) => status === 'pending') ? { subphase: 'clarification' } : {}),
       ...(row.answer_draft === null ? {} : { draft: row.answer_draft }) };
   }
   const run = await latestRun(client, row.id);
   if (!run) throw new Error('An answered exercise has no evaluation run.');
-  const confidence = row.confidence ?? row.confidence_missing;
+  const confidence = row.score_predictions ? row.confidence ?? row.confidence_missing : reportedConfidence(row) ?? null;
   const submitted = {
     ...common,
     answer: row.answer,

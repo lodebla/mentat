@@ -1,4 +1,4 @@
-ALTER TABLE projects ADD COLUMN score_predictions boolean NOT NULL DEFAULT true;
+ALTER TABLE projects ADD COLUMN score_predictions boolean NOT NULL DEFAULT false;
 
 ALTER TABLE exercise_administrations
   ADD COLUMN confidence_missing text CHECK (

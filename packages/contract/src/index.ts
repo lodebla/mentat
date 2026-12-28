@@ -524,6 +524,7 @@ export const LearnMentatStatusSchema = Type.Object(
 export const CreateLearnMentatProjectRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
+    scorePredictions: Type.Optional(Type.Literal(true)),
     /** Only for a build without commit: the repository to study. */
     url: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
     /** Only for a build without commit: the branch, tag or commit to study. */

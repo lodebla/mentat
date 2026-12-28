@@ -134,6 +134,7 @@ async function createReadyProject(topic: string): Promise<string> {
   const receipt = await client.createProject({
     commandId: newCommandId(),
     topic,
+    scorePredictions: true,
     goal: { expectedKnowledge: 'Understand replication', expectedCapabilities: 'Explain replication lag' },
   });
   await eventually(() => client.getProject(receipt.projectId), (project) => project.status === 'ready', 'The project did not become ready.');

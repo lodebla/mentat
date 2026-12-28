@@ -267,8 +267,10 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'evidences', producer: 'esercizi (E05, E09, E11)',
-    description: 'Gli esercizi che ti sono stati somministrati, ciascuno come lo vedi nell\'app: consegna, tua risposta, stima del punteggio o difficoltà percepita, chiarimenti chiesti, valutazione con criteri e, dopo la valutazione, la soluzione. Gli esercizi preparati e mai somministrati non ci sono.',
-    fields: [['exerciseId', 'identificativo'], ['projectId', 'progetto'], ['item', 'consegna'], ['answer', 'tua risposta'], ['selfAssessment', 'domanda proposta prima della correzione'], ['confidence', 'stima del punteggio o motivo della sua assenza'], ['difficulty', 'difficoltà percepita o motivo della sua assenza'], ['phase', 'stato'], ['evidence', 'esito e criteri'], ['solution', 'soluzione, dopo la valutazione'], ['clarifications', 'chiarimenti']],
+    description: 'Gli esercizi che ti sono stati somministrati, ciascuno come lo vedi nell\'app: consegna, tua risposta, autovalutazione, chiarimenti chiesti, valutazione con criteri e, dopo la valutazione, la soluzione. Gli esercizi preparati e mai somministrati non ci sono.',
+    fields: [['exerciseId', 'identificativo'], ['projectId', 'progetto'], ['item', 'consegna'], ['answer', 'tua risposta'], ['selfAssessment', 'domanda assegnata nei progetti con stime del punteggio'],
+      ['confidence', 'Con selfAssessment = confidence il numero è il punteggio previsto in percentuale. Senza selfAssessment è la probabilità di rispondere correttamente. skip indica una stima saltata, cannot_say una stima incerta, not_asked una stima non chiesta. Un campo assente non vale zero.'],
+      ['difficulty', 'Difficoltà percepita o motivo della sua assenza. Con superseded la migrazione ha chiuso la domanda perché era già presente una previsione. reportedAt indica quando il sistema ha chiuso la domanda, non una scelta della persona.'], ['phase', 'stato'], ['evidence', 'esito e criteri'], ['solution', 'soluzione, dopo la valutazione'], ['clarifications', 'chiarimenti']],
     async *records(context) {
       for await (const row of rows<{ id: string }>(context.client,
         'SELECT e.id FROM exercise_administrations e JOIN projects p ON p.id = e.project_id WHERE p.account_id = $1 AND e.account_id = $1 ORDER BY e.shown_at, e.id', [context.accountId])) {

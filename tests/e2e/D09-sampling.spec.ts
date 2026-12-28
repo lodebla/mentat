@@ -83,5 +83,24 @@ test('una sola domanda prima del voto, anche con due schede e una ricarica', asy
     await expect(dialog.getByText(/Stima media prima della correzione/)).toContainText('0%. Risultato medio 100%. Stime confrontate: 1.');
     await expect(dialog.getByText(/in tutto/).first()).toBeVisible();
     expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(chat.getByRole('button', { name: 'Metodo di studio' })).toBeFocused();
+
+    const fifth = await present('a1', 'binary');
+    await fifth.panel.getByLabel('Falso', { exact: true }).check();
+    await fifth.panel.getByTestId('exercise-submit').click();
+    await fifth.panel.getByRole('button', { name: 'Salta', exact: true }).click();
+    await expect(fifth.panel.getByRole('heading', { name: 'Errata' })).toBeVisible();
+
+    const sixth = await present('a1', 'choice');
+    await sixth.panel.getByLabel('Nove', { exact: true }).check();
+    await sixth.panel.getByRole('combobox', { name: /punteggio/ }).selectOption('100');
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: sixth.exerciseId,
+      answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['one'] } } });
+    await expect(sixth.panel.getByRole('heading', { name: 'Corretta' })).toBeVisible();
+    await expect(sixth.panel.getByRole('alert')).toContainText('La tua bozza è stata scartata');
+    await expect(sixth.panel.getByTestId('exercise-estimate')).toHaveCount(0);
+    expect(await client.getExercise(projectId, sixth.exerciseId)).toMatchObject({ selfAssessment: 'confidence', confidence: 'not_asked' });
   } finally { await pool.end(); await provider.close(); }
 });

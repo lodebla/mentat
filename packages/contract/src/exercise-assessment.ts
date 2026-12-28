@@ -162,6 +162,7 @@ const exerciseCommon = {
   targetId: Type.String({ minLength: 1 }),
   targetRevision: Type.String({ minLength: 1 }),
   item: Type.Optional(LearnerExerciseItemSchema),
+  selfAssessment: Type.Optional(Type.Union([Type.Literal('difficulty'), Type.Literal('confidence')])),
   difficultyNotice: Type.Optional(Type.Literal('band_unavailable')),
   selection: Type.Optional(ExerciseSelectionRecordSchema),
   version: Type.Integer({ minimum: 1 }),
@@ -173,7 +174,7 @@ const exerciseCommon = {
 
 const submitted = {
   answer: ExerciseAnswerSchema,
-  /** Absent on old events that did not distinguish an unasked question from an omitted estimate. */
+  /** A number predicts the score only on a confidence turn. Unassigned A04 numbers are probabilities of a correct answer. */
   confidence: Type.Optional(Type.Union([ConfidenceReport, Type.Literal('not_asked')])),
   answeredAt: IsoDateTime,
   workId: Uuid,
@@ -207,7 +208,6 @@ export const ExerciseViewSchema = Type.Union([
     {
       ...exerciseCommon,
       phase: Type.Literal('awaiting_answer'),
-      selfAssessment: Type.Optional(Type.Union([Type.Literal('difficulty'), Type.Literal('confidence')])),
       shownAt: IsoDateTime,
       /** Present while a clarification round waits for its explanation: answer commands are paused. */
       subphase: Type.Optional(Type.Literal('clarification')),

@@ -228,7 +228,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   }
   const discarded = exercise.phase !== 'awaiting_answer' && !submittedHere.current && hasAnswer
     && (stable(exercise.answer) !== stable({ kind: 'answer', response })
-      || (exercise.confidence !== undefined && exercise.confidence !== 'not_asked' && exercise.confidence !== confidence));
+      || (exercise.selfAssessment === 'confidence'
+        && (exercise.confidence === 'not_asked' ? confidence !== 'skip' : exercise.confidence !== confidence)));
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
@@ -301,7 +302,9 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     {exercise.phase === 'evaluated' && <div className="exercise-result" data-testid="exercise-result">
       <svg className="exercise-result-icon" aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
       <div className="exercise-result-body">
-        {typeof exercise.confidence === 'number' && <p data-testid="exercise-estimate">La tua stima prima della correzione era {exercise.confidence}%.</p>}
+        {typeof exercise.confidence === 'number' && <p data-testid="exercise-estimate">{exercise.selfAssessment === 'confidence'
+          ? `La tua stima prima della correzione era ${exercise.confidence}%.`
+          : `Avevi indicato una probabilità del ${exercise.confidence}% di rispondere correttamente.`}</p>}
         {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
         {requiredLevel && !exercise.contestation && (exercise.evidence.afterClarification
           ? <p>Per verificare questo obiettivo, prova un altro esercizio senza aiuti.</p>

@@ -93,7 +93,7 @@ describe('G10: «Impara Mentat» from the installed build', () => {
 
     const overridden = await useBuild({ repositoryUrl: 'local:does-not-exist', commit: commits.mentat, version: '2.0.0' }, 'local:mentat');
     await expect(overridden.getLearnMentatStatus()).resolves.toMatchObject({ repositoryUrl: 'local:mentat', commit: commits.mentat });
-    const { projectId } = await overridden.createLearnMentatProject({ commandId: newCommandId() });
+    const { projectId } = await overridden.createLearnMentatProject({ commandId: newCommandId(), scorePredictions: true });
     await expect.poll(async () => (await overridden.getProject(projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
     const project = await overridden.getProject(projectId);
     // The installed commit, not the branch that moved on after the release.
@@ -166,6 +166,7 @@ describe('G10: «Impara Mentat» from the installed build', () => {
       expect(await client.listProjects()).toHaveLength(before + 1);
     }
     await expect(client.createLearnMentatProject({ commandId, url: 'local:fork', ref: 'main' })).rejects.toMatchObject({ status: 409, code: 'command_id_reused' });
+    await expect(client.createLearnMentatProject({ commandId, scorePredictions: true })).rejects.toMatchObject({ status: 409, code: 'command_id_reused' });
     expect(await client.listProjects()).toHaveLength(before + 1);
   }, 300_000);
 });

@@ -122,7 +122,8 @@ function StudyDialog({ projectId, client, close }: Props & { close(): void }) {
       setProblem(error instanceof MentatApiError && error.status === 409 ? 'Il progetto è cambiato in un’altra scheda. Ricarica prima di modificare.' : 'Non posso confermare il salvataggio. Ricarica per verificare.');
     } finally { setBusy(false); }
   }
-  return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}>
+  return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}
+    onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Metodo di studio</h2><button className="ghost small" type="button" onClick={close}>Chiudi</button>
       <div role="status">{busy ? 'Salvataggio…' : !data && !problem ? 'Caricamento…' : message}</div>
     </header>

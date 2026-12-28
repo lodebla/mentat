@@ -16,15 +16,15 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
   `submit_exercise_answer` salva risposta e fatto di invio una sola volta (trigger SQL sulle colonne).
   Una ripetizione con altro `commandId` salva solo la propria ricevuta e restituisce lo stesso `workId`/`evaluationRunId`; una risposta o stima diversa, anche rimossa, è `409 conflict` (`exercise_answer_already_submitted`, `factId` = fatto di invio).
 - **Barriera dei metadati.**
-  Alla creazione di un progetto la web app invia `scorePredictions: true`. Anche un client SDK che distingue i due tipi di domanda può farlo. Un nuovo progetto senza questa capacità continua a chiedere solo la difficoltà. La migrazione abilita il ciclo nei progetti già presenti. Un secondo invio dello stesso comando di creazione non può cambiare questa scelta.
+  La web app invia `scorePredictions: true` alla creazione, anche per «Impara Mentat». Un client SDK può fare la stessa scelta. Senza questa opzione le nuove prove chiedono solo la difficoltà. Vale anche per i progetti già presenti all’aggiornamento. Ripetere il comando di creazione non cambia la scelta.
 
-  La prova in `awaiting_answer` espone `selfAssessment`. È la scelta fissata alla presentazione, anche se la risposta arriva da un altro client.
+  Nei progetti con stime, `selfAssessment` identifica la domanda assegnata dalla presentazione fino al risultato e nell’archivio scaricato. Senza l’opzione, il normale percorso risposta e difficoltà omette `selfAssessment` e la stima non richiesta dalla vista. Un client A04 può leggere quel percorso. Per i progetti con stime, i nuovi motivi di chiusura e il riepilogo personale serve un client aggiornato.
 
   - `confidence` accetta un intero da 0 a 100, `cannot_say` se la stima è incerta o `skip` se la persona la salta. Se il client non ha chiesto la stima omette il campo. Mentat registra `not_asked`, senza inventare un salto. In tutti questi casi il lavoro nasce `accepted` e la difficoltà è `skipped/not_asked`.
   - `difficulty` rifiuta una stima con `400`, senza consumare la risposta. Dopo la consegna il lavoro è `blocked`. `close_exercise_difficulty` lo porta ad `accepted` insieme alla scelta. «Non so dirlo» e «Salta» hanno motivi distinti. La stessa scelta restituisce la ricevuta, una diversa dà `409`.
   - «Non lo so» non ammette alcuna stima. Chiude la difficoltà come `skipped/dont_know` e abilita subito il lavoro.
 
-  Una prova A04 ancora aperta e senza asse accetta il vecchio comando. Se contiene la stima non si chiede la difficoltà. Le probabilità A04 restano leggibili ma non entrano nella media dei punteggi previsti. Le prove storiche senza numero non dichiarano un motivo retroattivo. Una stima già consegnata prima di D09 libera l’eventuale lavoro ancora bloccato (`superseded`). Se entrambi i giudizi erano già chiusi, restano quelli originali.
+  Una prova A04 ancora aperta e senza asse accetta il vecchio comando. Se contiene la stima non si chiede la difficoltà. Le probabilità A04 restano leggibili ma non entrano nella media dei punteggi previsti. Le prove storiche senza numero non dichiarano un motivo retroattivo. Se era presente una stima e la difficoltà era ancora in attesa, la migrazione chiude la difficoltà come `skipped/superseded` e libera lo stesso lavoro. `reportedAt` indica quando lo ha fatto il sistema, non un gesto della persona. Se entrambi i giudizi erano già chiusi, restano quelli originali.
 - **Possesso.**
   Ogni acquisizione (`acquireEvaluationLease`) rinnova `work_items.lease_token`.
   `commitEvaluation` blocca progetto → lavoro → somministrazione → ciclo e ricontrolla account attivo, lavoro `running`, token, ciclo attivo e `version` della somministrazione: altrimenti scarta il risultato.

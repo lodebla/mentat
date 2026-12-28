@@ -54,6 +54,7 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     reviewer.resolve();
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 20_000 }).toBe('evaluated');
     expect(requests.length).toBe(1);
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ selfAssessment: 'confidence', confidence: 83 });
     expect(requests[0]).not.toMatch(/"confidence"|83%|"probability"|"verified"/);
     const view = await client.getStudyCoach(projectId);
     expect(view.active!.guidance.calibration).toEqual({ count: 1, expected: 83, observed: 100, signedGap: -17 });
@@ -102,7 +103,9 @@ it('un client senza controllo non apre una seconda domanda. Una probabilità A04
       return client.getExercise(projectId, id);
     }
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: historical, answer, confidence: 97 });
-    expect(await evaluated(historical)).toMatchObject({ confidence: 97, evidence: { outcome: 'fail' } });
+    const probability = await evaluated(historical);
+    expect(probability).toMatchObject({ confidence: 97, evidence: { outcome: 'fail' } });
+    expect(probability).not.toHaveProperty('selfAssessment');
     expect((await readMemoryObservations(db, projectId)).map((row) => row.administrationId)).toContain(historical);
     expect((await client.getStudyCoach(projectId)).active!.guidance.calibration.count).toBe(0);
 
@@ -110,7 +113,7 @@ it('un client senza controllo non apre una seconda domanda. Una probabilità A04
     const first = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a2' });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: first, answer });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: first, choice: 'easy' });
-    expect(await evaluated(first)).toMatchObject({ difficulty: { value: 'easy' } });
+    expect(await evaluated(first)).toMatchObject({ selfAssessment: 'difficulty', confidence: 'not_asked', difficulty: { value: 'easy' } });
     await admit(db, projectId, 'a1', 'binary');
     const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' });
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer', selfAssessment: 'confidence' });
