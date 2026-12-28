@@ -19,8 +19,8 @@ function Signals({ data }: { data: StudyCoachView }) {
   const { experiment } = data;
   return <>
     {guidance && <details><summary>Risultati e sicurezza</summary>
-      <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} previsioni. Una risposta parziale vale metà.</>
-        : 'Indica la sicurezza prima di consegnare un esercizio per confrontarla con i risultati.'}</p>
+      <p>{guidance.calibration.count ? <>Stima media prima della correzione {percent(guidance.calibration.expected)}. Risultato medio {percent(guidance.calibration.observed)}. Stime confrontate: {guidance.calibration.count}. Una risposta parziale vale il 50% in questo confronto.</>
+        : 'Quando una prova ti chiede di stimare il punteggio, puoi farlo prima di inviare la risposta. Qui vedrai il confronto con i risultati. Le vecchie stime di probabilità restano nella cronologia.'}</p>
       <p>{guidance.transfer.count ? <>Applicazioni riuscite al primo incontro: {guidance.transfer.successes} su {guidance.transfer.count}.</> : 'Nessuna prova di applicazione nuova su questo argomento.'}</p>
       {guidance.outcomes.length > 0 && <><p>Risultati dopo una strategia suggerita al Tutor. Non dimostrano che sia stata la causa del risultato.</p>
         <dl>{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>

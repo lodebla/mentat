@@ -113,7 +113,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     const empty = (await read(cookie, projectId)).view!;
     expect(empty).toMatchObject({
       realSample: true,
-      experience: { perceivedDifficulty: { easy: 0, effortful: 0, very_hard: 0, skipped: 0, sampleSize: 0 }, interruptions: 0, continueRequests: 0, feedback: { rephrase: 0, reports: 0 } },
+      experience: { perceivedDifficulty: { easy: 0, effortful: 0, very_hard: 0, skipped: 0, uncertain: 0, sampleSize: 0 }, interruptions: 0, continueRequests: 0, feedback: { rephrase: 0, reports: 0 } },
       reviewer: { outcomes: { pass: 0, partial: 0, fail: 0 }, contested: 0, reviewerErrors: 0, technicalFailures: 0 },
       reliability: { unresolvedErrors: [], suspendedContents: [], artifacts: [], codeReferences: [] },
       performance: { costs: { calls: 0, callsWithoutKnownCost: 0, knownTotalUsd: null } },
@@ -248,7 +248,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
 
     const view = (await read(cookie, projectId)).view!;
     expect(view.experience).toEqual({
-      perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 1 },
+      perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 0, uncertain: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 1 },
     });
     expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 3 });
     // Each case names its node in words and by id, so the page can open it.

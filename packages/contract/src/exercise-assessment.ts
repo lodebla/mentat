@@ -29,10 +29,13 @@ export const PerceivedDifficultyChoiceSchema = Type.Union([
   Type.Literal('effortful'),
   Type.Literal('very_hard'),
   Type.Literal('cannot_say'),
+  Type.Literal('skip'),
 ]);
 
+const ConfidenceReport = Type.Union([Type.Integer({ minimum: 0, maximum: 100 }), Type.Literal('skip'), Type.Literal('cannot_say')]);
+
 export const SubmitExerciseAnswerRequestSchema = Type.Object(
-  { commandId: UuidV7, exerciseId: Uuid, answer: ExerciseAnswerSchema, confidence: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })) },
+  { commandId: UuidV7, exerciseId: Uuid, answer: ExerciseAnswerSchema, confidence: Type.Optional(ConfidenceReport) },
   { additionalProperties: false },
 );
 
@@ -97,7 +100,7 @@ const DifficultyRecordedSchema = Type.Object(
 const DifficultySkippedSchema = Type.Object(
   {
     status: Type.Literal('skipped'),
-    reason: Type.Union([Type.Literal('cannot_say'), Type.Literal('dont_know')]),
+    reason: Type.Union([Type.Literal('skip'), Type.Literal('cannot_say'), Type.Literal('dont_know'), Type.Literal('not_asked'), Type.Literal('superseded')]),
     reportedAt: IsoDateTime,
   },
   { additionalProperties: false },
@@ -170,6 +173,8 @@ const exerciseCommon = {
 
 const submitted = {
   answer: ExerciseAnswerSchema,
+  /** Absent on old events that did not distinguish an unasked question from an omitted estimate. */
+  confidence: Type.Optional(Type.Union([ConfidenceReport, Type.Literal('not_asked')])),
   answeredAt: IsoDateTime,
   workId: Uuid,
   evaluationRunId: Uuid,
@@ -202,6 +207,7 @@ export const ExerciseViewSchema = Type.Union([
     {
       ...exerciseCommon,
       phase: Type.Literal('awaiting_answer'),
+      selfAssessment: Type.Optional(Type.Union([Type.Literal('difficulty'), Type.Literal('confidence')])),
       shownAt: IsoDateTime,
       /** Present while a clarification round waits for its explanation: answer commands are paused. */
       subphase: Type.Optional(Type.Literal('clarification')),

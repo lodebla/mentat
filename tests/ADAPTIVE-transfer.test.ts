@@ -8,14 +8,24 @@ import { admit, teach } from './fixtures/adaptive';
 
 it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione toglie anche i risultati secondari', async () => {
   const requests: string[] = [];
+  const reviewer = Promise.withResolvers<void>();
   const { project, client, environment, close } = await studyEnvironment((input) => {
     requests.push(input);
-    return { name: 'submit_verdict', args: { criteria: [{ id: 'area', met: true, quote: 'lato per lato' }, { id: 'tile', met: true, quote: 'nove pezzi' }], misconceptions: [], flags: [] } };
+    return { hold: reviewer.promise, name: 'submit_verdict', args: { criteria: [{ id: 'area', met: true, quote: 'lato per lato' }, { id: 'tile', met: true, quote: 'nove pezzi' }], misconceptions: [], flags: [] } };
   });
   const db = createDatabase(environment.databaseUrl).pool;
   try {
-    const { projectId, send } = await project('Geometria');
-    await send('Partiamo.', teach('Conta i quadratini.'));
+    const { projectId, send } = await project('Geometria', true);
+    await send('Partiamo.', teach('Conta i quadratini.'), teach('Ricontrolla i lati.'), teach('Confronta le figure.'));
+    await admit(db, projectId, 'a2');
+    const first = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a2' });
+    const answer = { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['two'] } } as const;
+    await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: first, answer, confidence: 0 })).rejects.toMatchObject({ status: 400 });
+    expect(await client.getExercise(projectId, first)).toMatchObject({ phase: 'awaiting_answer', selfAssessment: 'difficulty' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: first, answer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: first, choice: 'skip' });
+    await expect.poll(async () => (await client.getExercise(projectId, first)).phase, { timeout: 15_000 }).toBe('evaluated');
+    await tutorTurnDone(client, projectId, 15_000);
     const accountId = (await db.query('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0].account_id;
     const ctx = { projectId, accountId, now: environment.clock.now() };
     await db.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal,'{targets,0,requiredLevel}','3'::jsonb) WHERE project_id=$1 AND status='approved'`, [projectId]);
@@ -31,7 +41,7 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     await reviewTargetLinks(db, { ...ctx, check: { ...target, targetId: 'a3', probability: 0.95 } });
     await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'a1', level: 2 });
     const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' }, 12_000);
-    expect((await client.getExercise(projectId, exerciseId)).item?.itemId).toBe(workId);
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer', selfAssessment: 'confidence', item: { itemId: workId } });
     await expect(reviewTargetLinks(db, { ...ctx, check: direct })).rejects.toThrow(/candidati/);
     const command = { commandId: newCommandId(), exerciseId, confidence: 83, answer: { kind: 'answer' as const,
       response: { type: 'open_short', text: 'Area: lato per lato. Due quadrati di lato tre, nove pezzi ciascuno.' } } };
@@ -40,7 +50,8 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect(await client.submitExerciseAnswer(projectId, command)).toEqual(receipt);
     await expect(client.submitExerciseAnswer(projectId, { ...command, commandId: newCommandId(), confidence: 84 })).rejects.toMatchObject({ status: 409 });
     expect((await client.getStudyCoach(projectId)).active!.guidance.calibration.count).toBe(0);
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+    await expect(client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' })).rejects.toMatchObject({ status: 409 });
+    reviewer.resolve();
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 20_000 }).toBe('evaluated');
     expect(requests.length).toBe(1);
     expect(requests[0]).not.toMatch(/"confidence"|83%|"probability"|"verified"/);
@@ -70,5 +81,46 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect(after.links).toEqual([]);
     expect(after.active!.guidance.transfer.count).toBe(0);
     expect(after.active!.guidance.calibration.count).toBe(0);
+  } finally { reviewer.resolve(); await db.end(); await close(); }
+}, 95_000);
+
+it('un client senza controllo non apre una seconda domanda. Una probabilità A04 resta visibile ma fuori dalla media dei punti', async () => {
+  const { project, client, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, send } = await project('Stima del punteggio', true);
+    await send('Partiamo.', teach('Controlla i lati.'), teach('Prova un’altra figura.'), teach('Ripensa al prodotto.'));
+    const workId = await admit(db, projectId, 'a1');
+    const historical = newCommandId();
+    await db.query(`INSERT INTO exercise_administrations (id,account_id,project_id,item,target_id,target_revision,shown_at,target_statement)
+      SELECT $1,p.account_id,p.id,e.final_item,e.target_id,e.target_revision,now(),e.target_statement
+      FROM exercise_preparations e JOIN projects p ON p.id=e.project_id WHERE e.work_id=$2`, [historical, workId]);
+    const answer = { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['two'] } } as const;
+    async function evaluated(id: string) {
+      await expect.poll(async () => (await client.getExercise(projectId, id)).phase, { timeout: 15_000 }).toBe('evaluated');
+      await tutorTurnDone(client, projectId, 15_000);
+      return client.getExercise(projectId, id);
+    }
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: historical, answer, confidence: 97 });
+    expect(await evaluated(historical)).toMatchObject({ confidence: 97, evidence: { outcome: 'fail' } });
+    expect((await readMemoryObservations(db, projectId)).map((row) => row.administrationId)).toContain(historical);
+    expect((await client.getStudyCoach(projectId)).active!.guidance.calibration.count).toBe(0);
+
+    await admit(db, projectId, 'a2');
+    const first = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a2' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: first, answer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: first, choice: 'easy' });
+    expect(await evaluated(first)).toMatchObject({ difficulty: { value: 'easy' } });
+    await admit(db, projectId, 'a1', 'binary');
+    const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' });
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer', selfAssessment: 'confidence' });
+    const command = { commandId: newCommandId(), exerciseId, answer: { kind: 'answer' as const, response: { type: 'true_false', selectedOptionId: 'yes' } } };
+    const receipt = await client.submitExerciseAnswer(projectId, command);
+    expect(await evaluated(exerciseId)).toMatchObject({ confidence: 'not_asked', difficulty: { reason: 'not_asked' }, evidence: { outcome: 'pass' } });
+    expect(await client.submitExerciseAnswer(projectId, command)).toEqual(receipt);
+    await expect(client.submitExerciseAnswer(projectId, { ...command, confidence: 0, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
+    await expect(client.closeExerciseDifficulty(projectId, { exerciseId, choice: 'skip', commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
+    expect((await client.getStudyCoach(projectId)).active!.guidance.calibration.count).toBe(0);
+    expect((await client.getPersonalDashboard({ projectId })).experience.perceivedDifficulty).toMatchObject({ easy: 1, sampleSize: 1, skipped: 0, uncertain: 0 });
   } finally { await db.end(); await close(); }
 }, 95_000);

@@ -37,8 +37,8 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
       }
     }
   } catch (error) { await close(); throw error; }
-  async function project(topic: string) {
-    const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });
+  async function project(topic: string, scorePredictions?: true) {
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic, ...(scorePredictions && { scorePredictions }), goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     provider.performanceId.current = randomUUID();
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: provider.performanceId.current, statement: 'Risultato' }] });

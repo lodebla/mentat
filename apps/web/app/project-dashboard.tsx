@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
+import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type CreateProjectRequest, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -73,12 +73,6 @@ function parseWorkspaceHash(hash: string): { projectId: string; tab: WorkspaceTa
   return null;
 }
 
-interface PendingCommand {
-  readonly commandId: string;
-  readonly topic: string;
-  readonly goal: ProjectGoal;
-}
-
 interface PendingFocusCommand {
   readonly commandId: string;
   readonly expectedActivationVersion: number;
@@ -96,7 +90,7 @@ interface FocusAttempt {
   onConfirmation?: (message: string) => void;
 }
 
-function isPendingCommand(value: unknown): value is PendingCommand {
+function isPendingCommand(value: unknown): value is CreateProjectRequest {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Record<string, unknown>;
   const goal = candidate.goal;
@@ -104,12 +98,13 @@ function isPendingCommand(value: unknown): value is PendingCommand {
   const values = goal as Record<string, unknown>;
   return typeof candidate.commandId === 'string'
     && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
+    && (candidate.scorePredictions === undefined || candidate.scorePredictions === true)
     && typeof candidate.topic === 'string'
     && typeof values.expectedKnowledge === 'string'
     && typeof values.expectedCapabilities === 'string';
 }
 
-function restorePendingCommand(storageKey: string): PendingCommand | null {
+function restorePendingCommand(storageKey: string): CreateProjectRequest | null {
   try {
     // Keep a durable copy per command. A reload prefers this tab's command; a reopened browser can still recover one.
     const own = sessionStorage.getItem(storageKey);
@@ -133,7 +128,7 @@ function restorePendingCommand(storageKey: string): PendingCommand | null {
   return null;
 }
 
-function savePendingCommand(storageKey: string, command: PendingCommand): void {
+function savePendingCommand(storageKey: string, command: CreateProjectRequest): void {
   try {
     localStorage.setItem(`${storageKey}.${command.commandId}`, JSON.stringify(command));
     sessionStorage.setItem(storageKey, command.commandId);
@@ -219,7 +214,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
   const [nodeIds, setNodeIds] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [pending, setPending] = useState<PendingCommand | null>(null);
+  const [pending, setPending] = useState<CreateProjectRequest | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -863,6 +858,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     const command = pending ?? {
       commandId: newCommandId(),
       topic: topic.trim(),
+      scorePredictions: true as const,
       goal: {
         expectedKnowledge: expectedKnowledge.trim(),
         expectedCapabilities: expectedCapabilities.trim(),

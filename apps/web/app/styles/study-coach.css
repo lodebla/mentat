@@ -16,13 +16,15 @@
 .study-coach label.study-toggle, .waiting-practice label.study-toggle { flex-wrap: nowrap; justify-content: flex-start; align-items: flex-start; gap: .55rem; cursor: pointer; }
 .study-toggle input { flex: 0 0 auto; margin: .25rem 0 0; accent-color: var(--accent); width: 1rem; height: 1rem; }
 .study-coach select, .study-confidence select, .waiting-practice select, .waiting-practice input:not([type]) { width: min(15rem, 100%); min-width: 0; border: 1px solid var(--border-strong); color: var(--fg-strong); background: var(--input); padding: .4rem; border-radius: var(--r-inner); font: inherit; }
-.study-confidence { margin-block: .75rem; font-size: .84rem; color: var(--muted); }
-.study-confidence select { width: auto; }
+.study-confidence { margin-block: .75rem; color: var(--fg-strong); }
+.study-confidence select { width: auto; max-width: 100%; min-height: 44px; font-size: 1rem; }
+.study-confidence small { flex-basis: 100%; color: var(--muted); font-size: .9rem; line-height: 1.45; }
 .study-coach small, .waiting-practice small { display: block; font-size: .79rem; color: var(--muted); }
 .study-coach summary { font-weight: 550; padding: .55rem 0; cursor: pointer; }
 .study-coach > details { border-top: 1px solid var(--border); padding-block: .25rem; }
-.study-coach dl > div { display: flex; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--border); padding-block: .35rem; font-size: .8rem; }
-.study-coach dd { text-align: end; margin: 0; font-variant-numeric: tabular-nums; }
+.study-coach dl { display: block; }
+.study-coach dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem .5rem; border-top: 1px solid var(--border); padding-block: .35rem; font-size: .8rem; }
+.study-coach dd { font-variant-numeric: tabular-nums; }
 .waiting-practice { max-width: 38rem; min-width: 0; margin-block: .6rem; padding-inline-start: .9rem; border-inline-start: 2px solid var(--accent-line); overflow-wrap: anywhere; font-size: .9rem; }
 .waiting-practice small { margin-top: .3rem; }
 .waiting-practice p { margin: 0 0 .45rem; }

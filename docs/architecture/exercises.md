@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-28
 knowledge:
   - intent
   - observed
@@ -14,7 +14,11 @@ Apri **Metodo di studio** dalla chat o dalle impostazioni del progetto. Scegli i
 
 «Allenati mentre aspetti» appare se hai inviato un messaggio e c’è una domanda breve chiusa su contenuti già affrontati. Se il Tutor risponde puoi finire o saltare. Se parte una prova valutata la domanda e la correzione restano nascoste fino alla fine della prova. Almeno una domanda per obiettivo rimane riservata alla valutazione. La correzione è locale, senza chiamate a modelli. Non crea voti, progressi, memoria o difficoltà percepita. Una domanda di cui hai visto la correzione non viene riproposta come prova valutata, anche se elimini la sessione. Puoi disattivare l’allenamento anche mentre è aperto.
 
-**Prima di consegnare** puoi stimare la probabilità di aver risposto bene. La stima non arriva al Reviewer e non cambia il voto. «Risultati e sicurezza» confronta stima e risultato medio e distingue le applicazioni al primo incontro da ripetizioni dello stesso testo. Il confronto include anche gli errori, ma non le prove dopo un chiarimento; una correzione contestata esce anche dai criteri secondari.
+**Una sola domanda facoltativa per esercizio (D09).** In alcune prove, dopo aver scritto la risposta, puoi stimare il punteggio prima di inviarla. Se cambi la risposta, la stima torna su «Salta». Nelle altre prove puoi indicare quanto è stata difficile la domanda dopo la consegna, prima del voto. Puoi saltare o dire che non sai stimarlo. Se scegli «Non lo so» come risposta all’esercizio, la valutazione parte senza autovalutazione.
+
+La domanda è già decisa quando compare l’esercizio. Nei progetti creati dal sito, il ciclo delle nuove prove è difficoltà, stima, stima, difficoltà. Un progetto creato via API senza supporto per la stima chiede solo la difficoltà. I pretest chiedono solo la difficoltà e non avanzano nel ciclo. Una ricarica o una seconda scheda ritrova la stessa domanda. Mentat non usa il tempo che impieghi o le parole che scrivi per dedurre il tuo giudizio.
+
+In **Risultati e sicurezza** confronti la media delle tue stime numeriche con i risultati delle stesse prove. Una risposta errata vale 0%, una parziale 50% e una corretta 100%. È un confronto personale, non il calcolo Elo. Lo zero è un dato. Una stima saltata, incerta o mai chiesta resta fuori dalla media. Le vecchie previsioni di risposta corretta non sono stime del punteggio. Restano nella cronologia, fuori dalla media. Il confronto esclude anche i pretest, le prove dopo un chiarimento e le valutazioni contestate. La stima non arriva al Reviewer e non cambia il voto. Il riepilogo distingue inoltre le applicazioni al primo incontro da ripetizioni dello stesso testo. Una contestazione esclude anche i criteri secondari.
 
 Il confronto personale è facoltativo e parte dopo 20 risposte misurate. Assegna per argomento richiamo o spiegazione con parole proprie. Usa richiami reali a 12–16 e 25–35 giorni, abbina livello, tipo di prova e risultato iniziale e non mostra differenze con meno di cinque coppie. Una preferenza fissa lo sospende. Se lo disattivi e lo riattivi, inizia una nuova serie. Le associazioni tra strategia suggerita e risultato non dimostrano un effetto causale.
 
@@ -321,9 +325,9 @@ Associazioni e completamenti sbagliati arrivano al generatore come testo (`error
 ## Ripresa, concorrenza e arresti (E15)
 
 Una somministrazione ha una sola risposta e una sola valutazione, qualunque cosa accada attorno.
-Il comando risposta lavora sotto il lock della somministrazione: una risposta identica (anche con `commandId` diverso, anche da due schede insieme) restituisce la ricevuta di quella già confermata senza un secondo evento; una diversa è `409 exercise_answer_already_submitted`, e la prima confermata resta.
+Il comando risposta lavora sotto il lock della somministrazione: una consegna identica (stima compresa, anche con `commandId` diverso, anche da due schede insieme) restituisce la ricevuta di quella già confermata senza un secondo evento; una diversa è `409 exercise_answer_already_submitted`, e la prima confermata resta.
 La scheda che teneva una bozza diversa la scarta con un avviso (`exercise-panel.tsx`: lo stesso testo per il 409 e per l'aggiornamento che arriva dall'altra scheda).
-La difficoltà percepita si chiude una volta; la stessa scelta è idempotente, una diversa non cambia nulla.
+La difficoltà percepita si chiude una volta. Una scelta diversa o successiva a una stima non modifica la consegna.
 
 Il recupero (`recoverRunningEvaluations`) riporta ad `accepted` le valutazioni `running` il cui proprietario è morto, e mai quelle che un worker vivo sta eseguendo.
 «Vivo» non è una riga di `worker_executions` con `completed_at` nullo (un worker che muore la lascia aperta) ma il backend registrato in `pg_stat_activity` con lo stesso `backend_start`, la prova che usa anche `WorkerSlots.recover`.

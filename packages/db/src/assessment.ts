@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { countCorrectOptions, type ExerciseItem } from '@mentat/engine';
-import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
+import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL,
+  type ExerciseSelectionRecord, type PerceivedDifficultyChoice, type SubmitExerciseAnswerRequest } from '@mentat/contract';
+import { atSubmission, closeDifficulty, reportedConfidence, type SubmissionSelfAssessment } from './self-assessment';
 import { abandonedTrial } from './abandoned-trial';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
@@ -207,6 +209,7 @@ interface AdministrationRow {
   failure_reason: string | null;
   answer: JsonObject | null;
   confidence: number | null;
+  confidence_missing: SubmissionSelfAssessment['confidenceMissing'];
   answered_at: Date | null;
   answer_event_id: string | null;
   difficulty_status: 'pending' | 'recorded' | 'skipped';
@@ -214,7 +217,7 @@ interface AdministrationRow {
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
   answer_draft: string | null;
-  selection_decision?: (Record<string, unknown> & { notes?: string[] }) | null;
+  selection_decision?: (Record<string, unknown> & { notes?: string[]; selfAssessment?: 'difficulty' | 'confidence' }) | null;
 }
 
 interface ClarificationRow {
@@ -316,14 +319,17 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString(),
+      selfAssessment: row.selection_decision?.selfAssessment ?? 'difficulty',
       ...(clarifications.some(({ status }) => status === 'pending') ? { subphase: 'clarification' } : {}),
       ...(row.answer_draft === null ? {} : { draft: row.answer_draft }) };
   }
   const run = await latestRun(client, row.id);
   if (!run) throw new Error('An answered exercise has no evaluation run.');
+  const confidence = row.confidence ?? row.confidence_missing;
   const submitted = {
     ...common,
     answer: row.answer,
+    ...(confidence === null ? {} : { confidence }),
     answeredAt: row.answered_at.toISOString(),
     workId: run.workId,
     evaluationRunId: run.runId,
@@ -396,16 +402,12 @@ async function eventSeq(client: Queryable, eventId: string): Promise<number> {
   return Number(row.seq);
 }
 
-/**
- * Records an answer on a locked administration inside the caller's transaction: the evaluation work and run, the answer fields and
- * the event. An explicit «Non lo so» skips the perceived difficulty and its work is ready at once; any other answer waits for it.
- */
 export async function recordExerciseAnswer(
   client: PoolClient,
-  input: { readonly exercise: AdministrationRow; readonly projectId: string; readonly accountId: string; readonly commandId: string; readonly answer: JsonObject; readonly now: Date; readonly confidence?: number },
+  input: { readonly exercise: AdministrationRow; readonly projectId: string; readonly accountId: string; readonly commandId: string; readonly answer: JsonObject; readonly now: Date; readonly report: SubmissionSelfAssessment },
 ): Promise<{ workId: string; runId: string; seq: number }> {
-  const { exercise } = input;
-  const dontKnow = input.answer.kind === 'dont_know';
+  const { exercise, report } = input;
+  const ready = report.difficultyReason !== null;
   const workId = randomUUID();
   const runId = randomUUID();
   const eventId = randomUUID();
@@ -418,7 +420,7 @@ export async function recordExerciseAnswer(
        (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, exercise_id, cycle_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [workId, input.accountId, input.commandId, input.projectId, evaluateExerciseWorkType,
-      dontKnow ? 'accepted' : 'blocked', seq, input.now, exercise.id, runId],
+      ready ? 'accepted' : 'blocked', seq, input.now, exercise.id, runId],
   );
   await client.query(
     `INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at)
@@ -428,10 +430,10 @@ export async function recordExerciseAnswer(
   await client.query(
     `UPDATE exercise_administrations SET answer = $2::jsonb, answered_at = $3, answer_event_id = $4,
        evaluation_status = 'pending', version = version + 1,
-       difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7, confidence = $8
+       difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7, confidence = $8, confidence_missing = $9
      WHERE id = $1`,
     [exercise.id, JSON.stringify(input.answer), input.now, eventId,
-      dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null, input.confidence ?? null],
+      ready ? 'skipped' : 'pending', report.difficultyReason, ready ? input.now : null, report.confidence, report.confidenceMissing],
   );
   const view = await buildExerciseView(client, exercise.id);
   if (!view) throw new Error('The exercise view could not be built.');
@@ -461,7 +463,7 @@ export async function submitExerciseAnswer(
     readonly commandId: string;
     readonly exerciseId: string;
     readonly answer: JsonObject;
-    readonly confidence?: number;
+    readonly confidence?: SubmitExerciseAnswerRequest['confidence'];
     /** Returns a message when the answer does not fit the administered item. */
     readonly validateAnswer: (item: unknown) => string | null;
     readonly now: Date;
@@ -481,15 +483,13 @@ export async function submitExerciseAnswer(
       const { client } = scope;
       const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
       if (!exercise) return { kind: 'not_found' };
-      if (input.confidence !== undefined && input.answer.kind !== 'answer') return { kind: 'invalid_request', message: 'Indica la sicurezza soltanto con una risposta.' };
-
       if (exercise.answer && exercise.answered_at && exercise.answer_event_id) {
-        if (canonicalJson(exercise.answer) !== canonicalJson(input.answer) || (input.confidence !== undefined && exercise.confidence !== input.confidence)) {
+        if (canonicalJson(exercise.answer) !== canonicalJson(input.answer) || reportedConfidence(exercise) !== input.confidence) {
           return {
             kind: 'conflict',
             conflictType: 'exercise_answer_already_submitted',
             factId: exercise.answer_event_id,
-            message: 'A different answer was already submitted for this exercise; it cannot be changed.',
+            message: 'The submitted answer and its self-assessment cannot be changed.',
           };
         }
         const run = await latestRun(client, exercise.id);
@@ -521,9 +521,10 @@ export async function submitExerciseAnswer(
       }
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
+      const report = atSubmission(input.answer.kind === 'dont_know', input.confidence, exercise.selection_decision?.selfAssessment);
+      if (!report) return { kind: 'invalid_request', message: 'Puoi stimare il punteggio solo se la prova lo chiede e invii una risposta.' };
 
-      const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, confidence: input.confidence, now: input.now });
-      const dontKnow = input.answer.kind === 'dont_know';
+      const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, report, now: input.now });
       const receipt = {
         status: 'accepted',
         commandId: input.commandId,
@@ -535,12 +536,10 @@ export async function submitExerciseAnswer(
         acceptedAt: input.now.toISOString(),
       };
       await storeCommand(scope, receipt, seq, workId);
-      return { kind: 'accepted', receipt, queueWorkId: dontKnow ? workId : null };
+      return { kind: 'accepted', receipt, queueWorkId: report.difficultyReason === null ? null : workId };
     },
   );
 }
-
-export type DifficultyChoice = 'easy' | 'effortful' | 'very_hard' | 'cannot_say';
 
 export async function closeExerciseDifficulty(
   pool: Pool,
@@ -549,7 +548,7 @@ export async function closeExerciseDifficulty(
     readonly projectId: string;
     readonly commandId: string;
     readonly exerciseId: string;
-    readonly choice: DifficultyChoice;
+    readonly choice: PerceivedDifficultyChoice;
     readonly now: Date;
   },
 ): Promise<CommandOutcome> {
@@ -578,12 +577,10 @@ export async function closeExerciseDifficulty(
       const run = await latestRun(client, exercise.id);
       if (!run) throw new Error('A submitted answer has no evaluation run.');
 
-      const requestedStatus = input.choice === 'cannot_say' ? 'skipped' : 'recorded';
+      const report = closeDifficulty(input.choice);
       if (exercise.difficulty_status !== 'pending') {
-        const same = exercise.difficulty_status === requestedStatus
-          && (requestedStatus === 'recorded'
-            ? exercise.perceived_difficulty === input.choice
-            : exercise.difficulty_skip_reason === 'cannot_say');
+        const same = exercise.difficulty_status === report.status && exercise.perceived_difficulty === report.value
+          && exercise.difficulty_skip_reason === report.reason;
         if (!same) {
           const closing = await client.query<{ event_id: string }>(
             `SELECT event_id FROM project_events
@@ -608,8 +605,7 @@ export async function closeExerciseDifficulty(
         `UPDATE exercise_administrations SET difficulty_status = $2, perceived_difficulty = $3,
            difficulty_skip_reason = $4, difficulty_reported_at = $5, version = version + 1
          WHERE id = $1`,
-        [exercise.id, requestedStatus, requestedStatus === 'recorded' ? input.choice : null,
-          requestedStatus === 'skipped' ? 'cannot_say' : null, input.now],
+        [exercise.id, report.status, report.value, report.reason, input.now],
       );
       // Closing the metadata and enabling the work are ONE atomic step.
       await client.query(

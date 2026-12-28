@@ -99,7 +99,7 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
           phases: { tutor_first_token: false, tutor_turn_end: false, evaluation_wait: true, roadmap_generation: false, pool_generation: false, queue_wait: false },
         },
       },
-      experience: { perceivedDifficulty: { easy: 1, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 4 }, interruptions: 1, continueRequests: 2, feedback: { rephrase: 3, reports: 1 } },
+      experience: { perceivedDifficulty: { easy: 1, effortful: 2, very_hard: 1, skipped: 1, uncertain: 2, sampleSize: 4 }, interruptions: 1, continueRequests: 2, feedback: { rephrase: 3, reports: 1 } },
       reviewer: { outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 2 },
       reliability: {
         unresolvedErrors: [{ projectId, exerciseId: 'esercizio-a', kind: 'reviewer_error', node: 'Join', nodeId: 'joins' }, { projectId, exerciseId: 'esercizio-b', kind: 'technical', node: null, nodeId: null }, { projectId, exerciseId: 'esercizio-e', kind: 'invalid_item', node: 'Join', nodeId: 'joins' }],
@@ -119,7 +119,7 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     };
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) }));
     await page.reload();
-    await expect(page.getByTestId('dashboard-experience')).toContainText('Difficoltà percepita su 4 risposte: facile 1, impegnativo 2, molto difficile 1. Non indicata per scelta: 1 (le risposte «Non lo so» non la chiedono).');
+    await expect(page.getByTestId('dashboard-experience')).toContainText('Difficoltà percepita su 4 risposte: facile 1, impegnativo 2, molto difficile 1. Domanda saltata: 1. «Non so dirlo»: 2.');
     await expect(page.getByTestId('dashboard-experience')).toContainText('Richieste di passare al nodo successivo: 2.');
     await expect(page.getByTestId('dashboard-reviewer')).toContainText('Errori del Reviewer (risposta del modello non usabile): 1. Guasti tecnici senza voto: 2. Né gli uni né gli altri contano come risposte errate.');
     await expect(page.getByTestId('dashboard-reviewer')).toContainText('Esiti delle risposte valutate dal Reviewer: corrette 1, in parte 0, errate 1. Le risposte chiuse e i «Non lo so» non sono qui.');

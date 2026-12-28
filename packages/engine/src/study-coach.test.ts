@@ -43,12 +43,25 @@ describe('studyCoach', () => {
   it('measures calibration both ways with a signed gap and its sample size', () => {
     const over = studyCoach(input({ trials: many(4, { verdict: 'fail', confidence: 90 }) }));
     expect(over).toMatchObject({ bottleneck: 'calibration', calibration: { count: 4, expected: 90, observed: 0, signedGap: 90 } });
-    expect(over.tutorInstruction).toContain('sicurezza da 0 a 100');
+    expect(over.tutorInstruction).not.toContain('Chiedi la sicurezza');
+    expect(over.learnerSuggestion).toContain('Confronta il passaggio decisivo');
     const under = studyCoach(input({ trials: many(4, { verdict: 'pass', confidence: 30 }) }));
     expect(under).toMatchObject({ bottleneck: 'calibration', calibration: { count: 4, expected: 30, observed: 100, signedGap: -70 } });
+    expect(under.learnerSuggestion).toContain('Individua il passaggio');
     const few = studyCoach(input({ trials: many(3, { verdict: 'fail', confidence: 90 }) }));
     expect(few.bottleneck).not.toBe('calibration');
     expect(few.calibration.count).toBe(3);
+  });
+
+  it('compares only explicit estimates, including zero, with partial credit rather than a binary pass', () => {
+    const mixed = studyCoach(input({ trials: [trial({ verdict: 'partial', confidence: 0 }), trial(), trial({ verdict: 'empty', confidence: 100 })] }));
+    expect(mixed.calibration).toEqual({ count: 1, expected: 0, observed: 50, signedGap: -50 });
+  });
+
+  it('does not turn a global difficulty prediction into advice based on a single estimate', () => {
+    const few = studyCoach(input({ predictedDifficulty: 3, trials: [...many(2), trial({ confidence: 0 })] }));
+    expect(few.bottleneck).toBe('calibration');
+    expect(few.learnerSuggestion).not.toMatch(/più punti|fidarti di più/);
   });
 
   it('lets passing new applications lead to independent work and more application', () => {

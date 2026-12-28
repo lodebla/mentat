@@ -72,7 +72,7 @@ test.beforeAll(async ({ baseURL }) => {
   const { credentialId } = await credential.json() as { credentialId: string };
   for (const role of ['roadmap_generator', 'exercise_generator', 'solver', 'tutor', 'reviewer'] as const) await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} });
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-  ({ projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL E11', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
+  ({ projectId } = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic: 'SQL E11', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -156,8 +156,8 @@ test('two consecutive clarification rounds bring back the question, the commands
   await expect(reloaded.getByTestId('exercise-open-answer')).toHaveValue(answerDraft);
   await expect(reloaded.getByTestId('exercise-clarification-2')).toContainText('Chiarimento numero 2');
   await reloaded.getByTestId('exercise-open-answer').fill(`${answerDraft}, NULL senza corrispondenza.`);
+  await reloaded.getByTestId('exercise-confidence').selectOption('cannot_say');
   await reloaded.getByTestId('exercise-submit').click();
-  await reloaded.getByRole('button', { name: 'Facile', exact: true }).click();
   await expect(reloaded.getByRole('heading', { name: 'Corretta', exact: true })).toBeVisible();
   await expect(reloaded.getByTestId('exercise-result-note')).toHaveText('Dopo un chiarimento: vale come pratica, non come prova');
 });

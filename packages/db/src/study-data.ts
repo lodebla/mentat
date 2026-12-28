@@ -11,7 +11,8 @@ export async function studyTrials(db: Pool | PoolClient, projectId: string, road
   const rows = await db.query<{
     id: string; technique: StudyTechnique | null; experiment_id: string | null; format: string; confidence: number | null; transfer: boolean;
   }>(`WITH presented AS (
-        SELECT a.id, a.session_id, a.target_id, a.shown_at, a.confidence, a.item->>'type' AS format,
+        SELECT a.id, a.session_id, a.target_id, a.shown_at, a.item->>'type' AS format,
+          CASE WHEN a.selection_decision->>'selfAssessment' = 'confidence' THEN a.confidence END AS confidence,
           row_number() OVER (PARTITION BY lower(regexp_replace(trim(a.item->>'prompt'),'[[:space:]]+',' ','g')) ORDER BY a.shown_at, ev.seq, a.id) AS exposure,
           row_number() OVER (PARTITION BY a.item->>'itemId' ORDER BY a.shown_at, ev.seq, a.id) AS seen,
           a.item->>'level'='3' AND (a.item->'evaluation'->'criteria' @> '[{"measurement":"application"}]'::jsonb

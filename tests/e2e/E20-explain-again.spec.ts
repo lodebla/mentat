@@ -71,7 +71,7 @@ test.beforeAll(async ({ baseURL }) => {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-  const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL E20', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+  const created = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic: 'SQL E20', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
   projectId = created.projectId;
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -85,11 +85,12 @@ test.afterAll(async () => {
   if (provider) { provider.closeAllConnections(); const closed = once(provider, 'close'); provider.close(); await closed; }
 });
 
-async function answerWrong(scope: Locator) {
+async function answerWrong(scope: Locator, question: 'difficulty' | 'confidence') {
   const panel = scope.getByTestId('exercise-panel');
   await panel.getByLabel('Spazio s1').fill('INNER JOIN');
+  if (question === 'confidence') await panel.getByTestId('exercise-confidence').selectOption('cannot_say');
   await panel.getByTestId('exercise-submit').click();
-  await panel.getByTestId('exercise-difficulty-easy').click();
+  if (question === 'difficulty') await panel.getByTestId('exercise-difficulty-easy').click();
 }
 
 test('after two non-pass test-out trials the offer comes before the third, can be chosen without effects, and the planned trial is answered as usual', async ({ page, baseURL }) => {
@@ -104,7 +105,7 @@ test('after two non-pass test-out trials the offer comes before the third, can b
     await testOut.getByRole('button', { name: 'Test-out del nodo' }).click();
     await expect(testOut.getByTestId('exercise-panel')).toBeVisible();
     await expect(offer).toHaveCount(0);
-    await answerWrong(testOut);
+    await answerWrong(testOut, attempt === 0 ? 'difficulty' : 'confidence');
     await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(attempt + 1);
     await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: da riprendere');
   }
@@ -130,7 +131,7 @@ test('after two non-pass test-out trials the offer comes before the third, can b
   await testOut.getByRole('button', { name: 'Prossima prova' }).click();
   await expect(testOut.getByTestId('exercise-panel')).toBeVisible();
   await expect(offer).toHaveCount(0);
-  await answerWrong(testOut);
+  await answerWrong(testOut, 'confidence');
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(3);
   await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: da riprendere');
 });

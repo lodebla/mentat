@@ -226,13 +226,14 @@ export function studyCoach(input: StudyCoachInput): {
       reasons: [`Le ultime ${repeatedFails} risposte con ${label(repeated)} non sono riuscite.`] });
   }
   // Calibration (§15.8.9): declared confidence against measured results; positive gap = more confidence than results.
-  const rated = measured.filter((trial) => trial.confidence !== null);
-  const expected = rated.length === 0 ? null : Math.round(rated.reduce((sum, trial) => sum + Math.min(100, Math.max(0, trial.confidence ?? 0)), 0) / rated.length);
+  const rated = measured.filter((trial): trial is StudyTrial & { confidence: number } => trial.confidence !== null);
+  const expected = rated.length === 0 ? null : Math.round(rated.reduce((sum, trial) => sum + trial.confidence, 0) / rated.length);
   const observed = rated.length === 0 ? null : Math.round(rated.reduce((sum, trial) => sum + (SCORE[trial.verdict] ?? 0), 0) / rated.length);
   const signedGap = expected === null || observed === null ? null : expected - observed;
-  if (signedGap !== null && rated.length >= CALIBRATION_MIN && Math.abs(signedGap) >= CALIBRATION_GAP) {
+  const calibrationGap = signedGap !== null && rated.length >= CALIBRATION_MIN && Math.abs(signedGap) >= CALIBRATION_GAP;
+  if (calibrationGap) {
     signals.push({ bottleneck: 'calibration', certainty: capped(sizeCertainty(rated.length), cap),
-      reasons: [`Sicurezza media ${expected}%, risultato medio ${observed}% su ${rated.length} risposte: ${signedGap > 0 ? 'sicurezza più alta dei risultati' : 'risultati più alti della sicurezza'}.`] });
+      reasons: [`Stima media ${expected}%, risultato medio ${observed}% su ${rated.length} risposte.`] });
   } else if (recent.length >= MIN_SAMPLE && recentRate !== null && ((input.predictedDifficulty === 1 && recentRate <= 40) || (input.predictedDifficulty === 3 && recentRate >= 80))) {
     signals.push({ bottleneck: 'calibration', certainty: 'low',
       reasons: [`Difficoltà prevista ${input.predictedDifficulty === 1 ? 'bassa' : 'alta'}, ma ${share(recent)} recenti.`] });
@@ -333,7 +334,6 @@ export function studyCoach(input: StudyCoachInput): {
   if (persistent) lines.push('Il budget di fatica è esaurito: smetti di aumentare lo sforzo e passa alla soluzione spiegata.');
   else if (input.requestedHelp > 0) lines.push(`Dai solo l'aiuto di livello ${hintLevel} su 5 (${['nessuno', 'richiamo al concetto', 'domanda guida', 'suggerimento esplicito', 'passo intermedio', 'soluzione spiegata'][hintLevel]}).`);
   if (measured[0] && measured[0].verdict !== 'pass') lines.push("Tratta l'ultimo errore come informazione: chiedi in una riga se è mancato il concetto, un passaggio o l'attenzione, senza giudizi.");
-  if (bottleneck === 'calibration') lines.push('Chiedi la sicurezza da 0 a 100 prima del riscontro.');
   lines.push('Una sola azione alla volta. Gli aiuti valgono solo per le domande della chat: negli esercizi valutati non dare indizi né la soluzione.');
 
   // Learner suggestion: a concrete next step, a practical return objective and a one-line reflection.
@@ -351,8 +351,10 @@ export function studyCoach(input: StudyCoachInput): {
   };
   const suggestion = [action[technique]];
   if (alternative) suggestion.push(`In base ai tuoi risultati potresti provare anche: ${STUDY_STRATEGIES[alternative].label.toLowerCase()}.`);
-  if (bottleneck === 'calibration' && signedGap !== null && Math.abs(signedGap) >= CALIBRATION_GAP) {
-    suggestion.push(signedGap > 0 ? 'Prima dell\'esito indica quanto sei sicuro: finora la sicurezza ha superato i risultati.' : 'Finora i risultati hanno superato la sicurezza: puoi fidarti di più delle tue risposte.');
+  if (bottleneck === 'calibration' && calibrationGap) {
+    suggestion.push(signedGap > 0
+      ? 'Hai previsto più punti di quelli ottenuti. Confronta il passaggio decisivo con la correzione.'
+      : 'Hai ottenuto più punti di quelli previsti. Individua il passaggio che giustifica la risposta.');
   }
   if (struggling && !persistent) suggestion.push("Prova prima tu: un errore dice dove intervenire, non conta come fallimento.");
   if (input.interruptions >= 2 || bottleneck === 'retrieval') suggestion.push('Obiettivo di ritorno: domani 5 minuti per un richiamo su questo punto.');
