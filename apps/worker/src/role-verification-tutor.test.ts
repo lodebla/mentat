@@ -29,8 +29,9 @@ const probeEvidence: Evidence = { id: probe.evidenceId, administrationId: questi
   targetId: 'joins-left', targetRevision: '1', snapshotId: null, level: 2, administrationType: 'pretest', response: 'correct', verdict: 'pass',
   answeredAt: question.answeredAt, recordedAt: question.answeredAt, sequence: 1, afterClarification: false, perceivedDifficulty: null,
   reviewerVersion: probe.reviewerVersion, engineVersion: probe.engineVersion, policyVersion: 'scenario-policy' };
-const probeRow: NodeEvidenceRow = { id: probe.evidenceId, target_id: 'joins-left', outcome: 'pass', answered_at: new Date(question.answeredAt), item: question.item,
-  answer: question.answer, criteria: question.criteria, detail: question.detail, reviewer_version: probe.reviewerVersion, engine_version: probe.engineVersion, closed_scorer_version: null };
+const probeRow: NodeEvidenceRow = { id: probe.evidenceId, targetId: 'joins-left', targetRevision: '1', level: 2, review: null,
+  outcome: 'pass', answered_at: new Date(question.answeredAt), recent: { item: question.item, answer: question.answer,
+    criteria: question.criteria, detail: question.detail, reviewerVersion: probe.reviewerVersion, engineVersion: probe.engineVersion, closedScorerVersion: null } };
 
 describe('Tutor scenarios: what the web turn gives the Tutor', () => {
   it('reads the node and the context the web turn builds, byte for byte', () => {

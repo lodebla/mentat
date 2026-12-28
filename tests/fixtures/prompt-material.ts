@@ -17,8 +17,8 @@ import { artifactTool } from '../../apps/worker/src/static-artifacts';
  * into what it reads (`model-read-texts.ts`, `context-summary.ts`).
  */
 export const PROMPT_SOURCES = {
-  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/clarification-agent.ts', 'packages/llm/src/contestation-reply.ts', 'packages/llm/src/contestation-context.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts', 'apps/web/src/lib/exercise-focus.ts',
-    'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
+  tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/clarification-agent.ts', 'packages/llm/src/contestation-reply.ts', 'packages/llm/src/contestation-context.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts', 'apps/web/src/lib/exercise-focus.ts', 'apps/web/src/lib/node-evidence.ts',
+    'packages/engine/src/error-history.ts', 'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
   solver: ['packages/llm/src/solver-tool.ts'],
   exercise_generator: ['apps/worker/src/exercise-preparation.ts', 'packages/llm/src/tutor-tools.ts'],
   roadmap_generator: ['apps/worker/src/roadmap-generation.ts', 'apps/worker/src/repository-roadmap-refresh.ts', 'packages/llm/src/tutor-tools.ts'],
@@ -80,7 +80,7 @@ function promptText(path: string, source: string): string[] {
  * The files that count whole, not by their texts: the rules of the Tutor loop, and the builders of the Tutor's context, whose keys are
  * identifiers and whose filters and order decide what the Tutor reads as much as its texts do.
  */
-const WHOLE_SOURCES: readonly string[] = ['packages/llm/src/contestation-context.ts', 'packages/engine/src/tutor-turn.ts', 'apps/web/src/lib/tutor-context.ts', 'apps/web/src/lib/exercise-focus.ts', 'packages/engine/src/preparation-context.ts'];
+const WHOLE_SOURCES: readonly string[] = ['packages/llm/src/contestation-context.ts', 'packages/engine/src/tutor-turn.ts', 'apps/web/src/lib/tutor-context.ts', 'apps/web/src/lib/exercise-focus.ts', 'apps/web/src/lib/node-evidence.ts', 'packages/engine/src/error-history.ts', 'packages/engine/src/preparation-context.ts'];
 
 /** The hash of what the model of `key` reads: the texts of its files, or the whole of a file of `WHOLE_SOURCES`, and its tools as sent (`tools`, by default its own). */
 export function promptMaterialHash(root: string, key: keyof typeof PROMPT_SOURCES, tools: readonly unknown[] = PROMPT_TOOLS[key]): string {

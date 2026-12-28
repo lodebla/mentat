@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ExerciseView, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
 import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, resolveErrorCheck, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ExplainArgs, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { newCommandId } from '@mentat/sdk';
@@ -12,12 +12,13 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { learnerNow } from './account-clock';
 import { CHECK_INVITATION, checkForReturn, type ReturnCheck } from './exercise-check';
+import { readConfirmedComparison, readNodeEvidence, type Comparison } from './node-evidence';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { accountNow, chatSectionIdle, exerciseCommentState, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
@@ -34,8 +35,29 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
-type SavedExplanation = { action: 'explain'; args: Omit<ExplainArgs, 'errorCheck'> & { errorCheck?: never }; check?: ReturnCheck };
+type ConfirmedCheck = ReturnCheck | { fallback: ReturnCheck; comparison: Comparison; revision: string };
+type SavedExplanation = { action: 'explain'; args: Omit<ExplainArgs, 'errorCheck'> & { errorCheck?: never }; check?: ConfirmedCheck };
 type SavedTutorAction = Exclude<TutorAgentAction, { action: 'explain' }> | SavedExplanation;
+
+function matchesStep(
+  comparison: Comparison, evidence: Extract<ExerciseView, { phase: 'evaluated' }>['evidence'], proposal: ExplainArgs['errorCheck'],
+): boolean {
+  if (!proposal || proposal.kind === 'unknown') return true;
+  if (proposal.criterionId !== comparison.criterionId || proposal.kind === 'comparison') return false;
+  const observations = evidence.detail?.misconceptions;
+  const quote = Array.isArray(observations) && observations[comparison.misconceptionIndex]?.quote;
+  return typeof quote === 'string' && (quote.normalize('NFC').trim() === proposal.step.normalize('NFC').trim()
+    || resolveErrorCheck(quote, evidence.criteria, proposal) === proposal.kind);
+}
+
+function comparisonCue(reference: { prompt: string; point: string }, kind: Comparison['kind']): string {
+  const prompt = reference.prompt.trim().replace(/\s+/gu, ' ');
+  const sentence = prompt.match(/^.{1,80}?(?:[.!?](?=\s|$)|$)/u)?.[0];
+  const lead = sentence?.replace(/\.$/u, '') ?? prompt.match(/^.{1,79}(?=\s)/u)?.[0].concat('…');
+  const where = lead ? `Nell’esercizio «${lead}»` : 'In una prova precedente';
+  const result = kind === 'after_success' ? 'ti era riuscito' : 'era da rivedere';
+  return `${where} il punto «${reference.point.trim().replace(/\s+/gu, ' ')}» ${result}.`;
+}
 
 /**
  * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
@@ -272,20 +294,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const learnerTime = await learnerNow(runtime, turn.account_id);
     const learning = await calculateProjectLearning(pool, turn.project_id, learnerTime);
     // What the Tutor reads of a node is built by `tutorNode`; here only what it is built from is read.
-    const readNode = async (conceptId: string): Promise<unknown> => {
+    const readNode = async (conceptId: string) => {
       const concept = roadmap?.concepts.find((item) => item.id === conceptId);
       if (!roadmap || !concept) return NODE_UNAVAILABLE;
-      const ids = new Set(roadmap.targets.filter((target) => target.conceptId === conceptId).map((target) => target.id));
-      const evidence = await pool.query<NodeEvidenceRow>(
-        `SELECT e.id, e.target_id, e.outcome, e.answered_at, e.criteria, e.detail,
-                e.reviewer_version, e.engine_version, e.closed_scorer_version, a.item, a.answer
-         FROM exercise_evidences e JOIN exercise_administrations a ON a.id=e.exercise_id
-         WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
-           AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
-         ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
-      );
-      const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.rows.map((row) => row.item));
-      return tutorNode({ roadmap, concept, learning, evidence: evidence.rows, inactive });
+      const targets = roadmap.targets.filter((target) => target.conceptId === conceptId);
+      const evidence = await readNodeEvidence(pool, turn.project_id, turn.account_id, targets);
+      const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.flatMap((row) => row.recent ? [row.recent.item] : []));
+      return tutorNode({ roadmap, concept, learning, evidence, inactive });
     };
     // The exercise may have been opened before its source was archived: the fact carries the item, whose excerpts are not handed to the Tutor again.
     const exercise = turn.exercise_id ? await buildExerciseView(pool, turn.exercise_id) as ExerciseView | null : null;
@@ -493,7 +508,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // I21: the prompt goes into the trace of the first invocation of each run of the agent; a QA simulation armed on a test account takes the
     // place of the provider call of the invocation that takes it, which then follows the path of the real outcome.
     let promptPending = true;
-    let confirmedCheck: ReturnCheck | undefined;
+    let confirmedCheck: ConfirmedCheck | undefined;
     let simulated: ProviderSimulationOutcome | null = null;
     const guidedExercise = !rephrase && !explainAgain && (returnFact?.guida || returnFact?.fuoriCriterio)
       ? { outsideCount: returnFact.fuoriCriterio ?? 0 } : undefined;
@@ -534,7 +549,15 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (output?.action === 'explain' && (exercise || 'errorCheck' in output.args)) {
         const { errorCheck, ...args } = output.args as ExplainArgs;
         if (exercise && args.conceptId === turn.node_id && !rephrase && !explainAgain) {
-          confirmedCheck = checkForReturn(exercise, { trigger: returnKind, hasQuestion: !!args.question || !!questions.open }, errorCheck);
+          const fallback = checkForReturn(exercise, { trigger: returnKind, hasQuestion: !!args.question || !!questions.open }, errorCheck);
+          confirmedCheck = fallback;
+          if (fallback && fallback !== 'digits' && fallback !== 'roles' && exercise.phase === 'evaluated' && currentNode && typeof currentNode !== 'string') {
+            const comparison = currentNode.recentErrors.find(({ evidenceId }) => evidenceId === exercise.evidence.evidenceId);
+            if (comparison && comparison.kind !== 'observed' && matchesStep(comparison, exercise.evidence, errorCheck)) {
+              const { revision } = currentNode.targets.find((target) => target.id === comparison.targetId)!;
+              confirmedCheck = { fallback, comparison, revision };
+            }
+          }
         }
         output = { action: 'explain', args, ...(confirmedCheck ? { check: confirmedCheck } : {}) } satisfies SavedExplanation;
       }
@@ -662,7 +685,7 @@ async function causeOfTurn(db: Pool | PoolClient, projectId: string, turnId: str
   return { causedBy: learner ?? started, learnerCause: learner !== null };
 }
 
-async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction, check?: ReturnCheck): Promise<'completed' | 'superseded' | 'held'> {
+async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction, check?: ConfirmedCheck): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
   const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
@@ -709,14 +732,25 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         entryId = randomUUID();
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
         const entrySeq = seq.rows[0]!.seq;
-        let invitation: ReturnCheck | undefined;
+        let invitation: string | undefined;
         if (action.action === 'explain' && turn.exercise_id && exerciseReturnKind(turn.trigger_key) === 'outcome') {
           const state = await exerciseCommentState(client, turn.exercise_id, turn.session_id, turn.project_id);
           if (state === 'contested') {
             action = { action: 'explain', args: { conceptId: turn.node_id, intent: 'Prendere atto della contestazione', presentation: {
               message: 'Hai contestato la valutazione. Lascio da parte questo risultato.',
             } } };
-          } else if (state === 'open') invitation = check;
+          } else if (state === 'open' && check) {
+            if (typeof check === 'string') invitation = CHECK_INVITATION[check];
+            else {
+              const confirmed = await readConfirmedComparison(client, turn.project_id, turn.account_id, check.revision, check.comparison);
+              if (typeof confirmed === 'string') {
+                action = { action: 'explain', args: { conceptId: turn.node_id, intent: 'Ritirare il confronto non più valido', presentation: {
+                  message: 'La cronologia è cambiata. Lascio da parte il confronto tra le prove.',
+                } } };
+                if (confirmed === 'changed') invitation = CHECK_INVITATION[check.fallback];
+              } else invitation = `${comparisonCue(confirmed, check.comparison.kind)} ${CHECK_INVITATION[check.fallback]}`;
+            }
+          }
         }
         const options = action.action === 'ask' && action.args.response.kind === 'choice' ? action.args.response.options : null;
         // Step references are shown inside their step; the message cites only its own references.
@@ -741,7 +775,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const corrections = action.action === 'explain' ? action.args.outsideCorrections : undefined;
         const text = action.args.presentation.message
           + (corrections ? `\n\n**A parte, senza effetto sul voto.** ${corrections.join('\n\n')}` : '')
-          + (invitation ? `\n\n${CHECK_INVITATION[invitation]}` : '');
+          + (invitation ? `\n\n${invitation}` : '');
         await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, text, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });

@@ -1202,7 +1202,7 @@ Anche le sessioni seguono il modello di pi:
 - riferimenti al codice del concetto, nei progetti con un repository (§3);
 - prerequisiti rilevanti;
 - learner state del concetto;
-- errori/evidenze recenti;
+- cronologia recente delle prove e, separatamente, il primo punto mancato nell’ultima risposta per obiettivo, solo se è autonoma e il Reviewer ha documentato l’errore con una citazione. Un confronto richiede lo stesso criterio e lo stesso errore su pari obiettivo, revisione e livello. Una riuscita intermedia vale per quel criterio anche se il voto era parziale. Una risposta successiva senza quel riscontro non ripropone il vecchio errore. Solo dopo la risposta, se i precedenti sono ancora gli stessi, il richiamo indica il criterio e l’inizio del problema pertinente. Non sostituisce il controllo specifico né si applica a un altro passaggio dello stesso criterio;
 - scelte "Riformula" degli ultimi 30 giorni, contate dal codice (§6);
 - storia recente della sessione;
 - interazioni recenti con i blocchi interattivi: passi visti, previsioni scelte, valori provati (§11);
