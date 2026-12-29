@@ -26,14 +26,14 @@ Leggi **ogni risultato TLC** con la skill pstack `/statechart` su `Appunti.tla` 
 
 ## Cosa copre
 
-Ultimo confronto con il codice: `42ae105ece97896ef8fa078d0e6bacff4dd1d243`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
+Ultimo confronto con il codice: `0bcb78eb71851ae2c4b29133b32e49afbe7001f0`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
 
 | Modello | Codice nella revisione confermata |
 | --- | --- |
-| `Init`, `Refresh` | `packages/db/src/notebook.ts` `readNotebook` e `readNotebookDocument` (18–45), `packages/contract/src/notebook.ts` `NotebookChangeSchema` (62–70). Il client indica la versione letta, zero solo per creare un file assente. |
-| `LockProject`, `Rollback`, `Commit` | `packages/db/src/assessment.ts` `runCommand` (71–155), `storeCommand` (157–164); `packages/db/src/notebook.ts` `updateNotebook` (191–210). Il lock `FOR UPDATE` del progetto precede la lettura e dura fino a commit o rollback. |
-| `Save`, `Append`, `Remove` | `packages/db/src/notebook.ts` `applyChange` (117–149, 183–188). Confronto di `expectedVersion`, lettura del testo sotto lock o `DELETE` con id e versione. Un rifiuto non pubblica nulla. |
-| `Commit`, `Absent` | `packages/db/src/notebook.ts` `persistDocument` (71–98) usa `EXCLUDED.version`; `packages/db/migrations/0140_NOTEBOOK_personal_sources.sql` (3–16) dà un nuovo numero anche dopo cancellazione e impone una sola pagina per progetto. |
+| `Init`, `Refresh` | `packages/db/src/notebook.ts` `readNotebook`, `readNotebookDocument`; `packages/contract/src/notebook.ts` `NotebookChangeSchema`. Il client indica la versione letta, zero solo per creare un file assente. |
+| `LockProject`, `Rollback`, `Commit` | `packages/db/src/assessment.ts` `runCommand`, `storeCommand`; `packages/db/src/notebook.ts` `updateNotebook`. Il lock `FOR UPDATE` del progetto precede la lettura di Appunti e dura fino a commit o rollback. Il controllo anticipato di un duplicato riguarda soltanto le importazioni. |
+| `Save`, `Append`, `Remove` | `packages/db/src/notebook.ts` `applyChange`. Confronto di `expectedVersion`, lettura del testo sotto lock o `DELETE` con id e versione. Un rifiuto non pubblica nulla. |
+| `Commit`, `Absent` | `packages/db/src/notebook.ts` `persistDocument` usa `EXCLUDED.version`; `packages/db/migrations/0140_NOTEBOOK_personal_sources.sql` dà un nuovo numero anche dopo cancellazione e impone una sola pagina per progetto. In `0154_N01_notebook_images.sql` il digest non identifica Appunti. Gli intervalli delle figure vengono sostituiti nella stessa transazione: non esiste un commit separato che aggiorni il file. |
 
 Due schede dello stesso titolare, un progetto attivo, file inizialmente presente oppure assente. TLC esplora tutti gli ordini fino a **tre commit riusciti** complessivi, sufficienti anche per rimozione, ricreazione e salvataggio tardivo. Una lettura può vedere la versione precedente durante una transazione. Lo stato iniziale rappresenta entrambe le letture; le schede possono conservare quel dato oppure rileggerlo. Un comando per volta per scheda. `Generation` è l’identità logica dell’ultima scrittura, indipendente dal campo `version` confrontato dal prodotto; zero indica assenza. `pending.basis` registra su quale copia si basa il comando. `stale` ricorda una sostituzione di una generazione diversa.
 
