@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-29
 knowledge:
   - intent
   - observed
@@ -423,6 +423,10 @@ Con **Termina e rivedi**, confronta un punto della regola alla volta con una fon
 - **Non misurato**. Manca un riscontro sul contenuto. Non significa zero.
 - **Provvisorio**. Un controllo può bastare per descrivere una capacità, ma non sempre per dare un numero. Solo se dici di non riconoscere ancora il concetto vedi 0. Se lo riconosci vedi 1, se segui il ragionamento 2, se lo applichi con una traccia 3. Se ricordi la regola ma non sai applicarla, il rapporto mostra entrambi i fatti senza fare una media.
 - **Confermato da te**. Per il 4 devi aver verificato il richiamo e la scelta in un caso nuovo, entrambi senza aiuto. Per il 5 devi anche verificare esempio e limite in un testo distinto. Se ritiri un sì, il risultato cambia subito. Il numero non è un voto, non cambia i livelli degli esercizi e non dice quanto ricorderai tra qualche giorno.
+
+In **I tuoi riscontri** puoi scegliere se esercitarti a riconoscere, ricordare, spiegare, applicare o insegnare il concetto. **Riuscito** e **Da consolidare** indicano il tuo sì e il tuo no in questa prova. **Da controllare** indica una risposta che non hai ancora controllato o per cui hai scelto **Non so**. **Non osservato** significa che per quella capacità non c’è un tentativo valutabile, non che hai sbagliato.
+
+Il suggerimento tiene conto anche dei controlli in **Risposte precedenti**. Per esempio, se confermi l’applicazione ma non la distinzione tra due concetti, ti propone di esercitarti a spiegare ripartendo dal caso. Puoi scegliere un’altra capacità anche se manca una prova. Ogni capacità ha i suoi appunti di pratica. Se cambi un giudizio, il suggerimento si aggiorna, ma conservi la scelta e gli appunti finché la verifica resta aperta. La pratica non cambia il risultato.
 
 Due testi uguali non valgono come due prove. Lo stesso vale se incolli un testo o lo trascini da fuori del campo. Se lo fai soltanto nell’esempio facoltativo, puoi ancora controllare i primi due testi. Puoi riordinare le tue parole nello stesso campo. Se incolli un’immagine senza testo, conservi quello che hai scritto e la possibilità di continuare.
 

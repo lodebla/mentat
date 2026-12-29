@@ -1,5 +1,5 @@
 import { reviewAnswers, substantive, type Criterion, type Extension, type Review, type Verdict } from './verify-evidence';
-import { earlierChecks, type Earlier } from './verify-profile';
+import { earlierChecks, type Earlier, type Skill } from './verify-profile';
 import { singleCriterion } from './verify-report';
 
 export type Start = 'recognize' | 'recall' | 'apply';
@@ -29,6 +29,7 @@ export type Path = Trail & (
     readonly phase: 'compare'; readonly review: Review; readonly self: Verdict;
     readonly earlier: Earlier; readonly guide: Verdict | null;
     readonly extra: (Extra & { readonly marks: Extension | null }) | undefined;
+    readonly practice: Skill | null; readonly notes: Readonly<Partial<Record<Skill, string>>>;
   }
 );
 export type PathEvent =
@@ -42,6 +43,8 @@ export type PathEvent =
   | { type: 'assessGuide'; value: Verdict }
   | { type: 'writeExtra'; answer: string }
   | { type: 'pasteExtra' | 'finishExtra' }
+  | { type: 'practice'; skill: Skill | null }
+  | { type: 'note'; skill: Skill; text: string }
   | { type: 'assessExtra'; criterion: keyof Extension; value: Verdict };
 
 const alternatives: Record<Case, readonly [Case, Case]> = {
@@ -133,7 +136,8 @@ export function canExtend(path: Path): boolean {
 }
 
 function compare(path: Path): Path {
-  return { ...path, phase: 'compare', self: 'unknown', earlier: earlierChecks(path), guide: null, ...reviewAnswers(path) };
+  return { ...path, phase: 'compare', self: 'unknown', earlier: earlierChecks(path), guide: null,
+    practice: null, notes: {}, ...reviewAnswers(path) };
 }
 
 function ask(path: Extract<Path, { phase: 'question' }>, event: PathEvent, firstCase: Case): Path {
@@ -178,6 +182,11 @@ function extend(path: Extract<Path, { phase: 'extend' }>, event: PathEvent): Pat
 function judge(path: Extract<Path, { phase: 'compare' }>, event: PathEvent): Path {
   const { review, extra } = path;
   switch (event.type) {
+    case 'practice':
+      return path.practice === event.skill ? path : { ...path, practice: event.skill };
+    case 'note':
+      if (event.skill !== path.practice || event.text === path.notes[event.skill]) return path;
+      return { ...path, notes: { ...path.notes, [event.skill]: event.text } };
     case 'assess':
       if (!review || typeof review === 'string' || review[event.criterion] === event.value) return path;
       return { ...path, review: { ...review, [event.criterion]: event.value } };

@@ -2,6 +2,7 @@ import { useRef, type Dispatch } from 'react';
 import { EarlierCheck, VerificationComparison } from './verify-comparison';
 import { evidence, isPair, type Evidence } from './verify-evidence';
 import { canExtend, destination, type Attempt, type Case, type Cue, type Path, type PathEvent, type Step } from './verify-path';
+import { skillNames, skills } from './verify-priority';
 
 const tasks: Record<Step, { title: string; question: string; check: string }> = {
   recognize: {
@@ -67,12 +68,18 @@ function answerText(attempt: Attempt) {
 
 export function copyAnswers(path: Path, notes: string) {
   const answers = [...path.previous, path.current].filter((attempt) => attempt.answer.trim());
-  if (!notes && answers.length === 1) return answerText(answers[0]!);
+  const drafts = path.phase === 'compare' ? path.notes : null;
+  if (!notes && answers.length === 1 && !(drafts && skills.some(key => drafts[key]))) return answerText(answers[0]!);
   const parts = answers.map((attempt) => `${tasks[attempt.step].title}\n${answerText(attempt)}`);
   if ((path.phase === 'extend' || path.phase === 'compare') && path.extra?.answer.trim()) {
     parts.push(`Esempio e limite\n${path.extra.answer}`);
   }
   if (notes) parts.push(`Appunti di pratica\n${notes}`);
+  if (drafts) {
+    for (const key of skills) {
+      if (drafts[key]) parts.push(`Appunti di pratica: ${skillNames[key]}\n${drafts[key]}`);
+    }
+  }
   return parts.join('\n\n');
 }
 
@@ -101,7 +108,7 @@ function Previous({ path, inline, id, send }: {
 }
 
 const withheld: Partial<Record<Evidence['kind'], string>> = {
-  recent: 'In questo turno potresti aver già visto una risposta o un indizio. Puoi esercitarti ora e riprovare dopo una nuova domanda del Tutor.',
+  recent: 'In questo turno potresti aver già visto una risposta o un indizio.',
   unavailable: 'Non posso controllare i tentativi in questa scheda. Puoi comunque esercitarti.',
   copied: 'Hai incollato o trascinato del testo. Puoi rivederlo, ma non confermare un tentativo senza aiuti.',
   duplicate: 'I due testi sono uguali o cambiano solo nella forma.',
@@ -211,7 +218,7 @@ export function VerificationTask({ path, firstCase, subject, id, send, practice,
           <p>Hai visto opzioni o una traccia. Per sapere cosa ricordi da solo servirà una prova diversa.</p>}
       </>}
     </>}
-    {phase === 'question' && reason && <p role="status">{reason}</p>}
+    {phase === 'question' && reason && <p role="status">{reason}{path.entry === 'recent' && ' Puoi esercitarti ora e riprovare dopo una nuova domanda del Tutor.'}</p>}
     {phase === 'help' && <>
       <h3>Pratica guidata</h3>
       <p>Puoi consultare gli appunti. La pratica non misura che cosa ricordi da solo.</p>
