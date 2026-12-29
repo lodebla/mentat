@@ -26,7 +26,7 @@ Leggi **ogni risultato TLC** con la skill pstack `/statechart` su `Appunti.tla` 
 
 ## Cosa copre
 
-Ultimo confronto con il codice: `06505c1ab7b795795e78bc71164e05b73d2ec1ca`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
+Ultimo confronto con il codice: `4bb11effa8221fc673d4ae25954242f515addb72`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
 
 | Modello | Codice nella revisione confermata |
 | --- | --- |
@@ -35,6 +35,7 @@ Ultimo confronto con il codice: `06505c1ab7b795795e78bc71164e05b73d2ec1ca`. `cov
 | `Save`, `Append`, `Remove` | `packages/db/src/notebook.ts` `applyChange` (171–204, 237–243). Confronto di `expectedVersion`, lettura del testo sotto lock o `DELETE` con id e versione. Un rifiuto non pubblica nulla. |
 | `Commit`, `Absent` | `packages/db/src/notebook.ts` `persistDocument` (79–115) usa `EXCLUDED.version`; `packages/db/migrations/0140_NOTEBOOK_personal_sources.sql` (3–16) dà un nuovo numero anche dopo cancellazione e impone una sola pagina per progetto. |
 | Stato invariato | `applyChange` (154–170), `bookmark` e `NotebookChangeSchema` (74). Per un segnalibro la query riusa solo `format='link'`; altrimenti `persistDocument` riceve un id fresco e il formato `link`. La sequenza può avanzare, ma né il contenuto né la versione degli Appunti cambiano. Gli altri dati del segnalibro non sono verificati. |
+| Stato invariato | `searchNotebook` (287–335) legge il formato della fonte per distinguere una scheda da un brano. La selezione dei rimandi in `notebook-rank.ts` e la proiezione per il Tutor non scrivono la pagina o la sua versione. Il modello non verifica il recupero dei segnalibri. |
 | Stato invariato o effetto della stessa transazione | `packages/db/migrations/0154_N01_notebook_images.sql` e `persistDocument` (79–115). L’indice di unicità per `content_digest` riguarda solo le copie con impronta, non gli Appunti. Le figure dipendono dalla fonte: si scrivono nella stessa transazione e si eliminano a cascata. Un errore non pubblica una nuova versione. Il controllo non verifica la corrispondenza tra immagine e testo. |
 
 Due schede dello stesso titolare, un progetto attivo, file inizialmente presente oppure assente. TLC esplora tutti gli ordini fino a **tre commit riusciti** complessivi, sufficienti anche per rimozione, ricreazione e salvataggio tardivo. Una lettura può vedere la versione precedente durante una transazione. Lo stato iniziale rappresenta entrambe le letture; le schede possono conservare quel dato oppure rileggerlo. Un comando per volta per scheda. `Generation` è l’identità logica dell’ultima scrittura, indipendente dal campo `version` confrontato dal prodotto; zero indica assenza. `pending.basis` registra su quale copia si basa il comando. `stale` ricorda una sostituzione di una generazione diversa.
