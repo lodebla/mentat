@@ -26,7 +26,7 @@ Leggi **ogni risultato TLC** con la skill pstack `/statechart` su `Appunti.tla` 
 
 ## Cosa copre
 
-Ultimo confronto con il codice: `5553d677cd2219227d517bf25a227d07ad9750f4`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
+Ultimo confronto con il codice: `06d76c0f7f651771a4747de7f092ee364fdb91ff`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
 
 | Modello | Codice nella revisione confermata |
 | --- | --- |
@@ -39,13 +39,15 @@ Due schede dello stesso titolare, un progetto attivo, file inizialmente presente
 
 PostgreSQL in READ COMMITTED, id freschi, sequenza senza riuso: i salti numerici non contano. Le scritture non confermate non sono visibili, quindi restano in `pending` fino al commit. Rifiuti, errori e replay della stessa ricevuta senza mutazione equivalgono a rollback o nessun cambiamento. Non si dimostrano l’idempotenza del trasporto, il contenuto Markdown, il comportamento dell’editor, la conservazione di bozze locali, la cancellazione dell’intero progetto, il progresso o più di tre commit.
 
+La versione elencata dal Notebook può essere più recente della copia visibile. `NoStaleWrite` non basta a dimostrare che la persona abbia visto ciò che sta per eliminare. `notebook-page.tsx` usa identità e versione lette, poi `Remove` le ricontrolla alla scrittura. Il formato delle didascalie cambia la costruzione del Markdown nell’append, non la lettura sotto lock o la versione attesa. Verifica separatamente le due schede e il recupero della bozza in `tests/e2e/N05.spec.ts`, il riordino delle immagini in `tests/NOTEBOOK.test.ts` e il file esportato in `tests/F22-export.test.ts`.
+
 La correttezza della posizione di note e citazioni è una proprietà distinta: `NoStaleWrite` riguarda il file, non la scelta del passaggio. Per i casi di segni ripetuti, aggiunta in coda, ricollegamento e concorrenza esegui le prove N02 in `tests/NOTEBOOK.test.ts` e `tests/T03-tutor-reads.test.ts`.
 
 ## Se cambia il codice
 
 1. Confronta i file indicati dalla verifica con il commit di riferimento, inclusi spostamenti, nuovi chiamanti e nuovi percorsi SQL. Per modifiche accumulate usa `/maintain-formal-verification-skill`.
 2. Aggiorna azioni, confini delle transazioni e copertura **dal codice**. Non ridurre i limiti e non allentare `NoStaleWrite` per ottenere un verde. Prova il modello candidato con `/statechart` prima della riconferma.
-3. Controprova in una copia eliminabile. Togli da `applyChange` il rifiuto di `save` con versione diversa. Il comando deve prima rifiutare `notebook.ts`. Nella sola copia, dopo avere confrontato il cambiamento, togli anche il confronto di versione da `Save`, non da `Remove`. Ripeti la procedura di conferma della copia. TLC deve trovare `NoStaleWrite`: si apre una copia, si aggiunge un ritaglio, arriva la vecchia bozza e ne prende il posto. Sul prodotto di prova esegui anche `pnpm exec vitest run tests/NOTEBOOK.test.ts --project integration --maxWorkers=2 -t 'non crea gli Appunti'`: deve mancare il 409 atteso. Scarta la copia.
+3. Controprova in una copia eliminabile. Togli da `applyChange` il rifiuto di `save` con versione diversa. Il comando deve prima rifiutare `notebook.ts`. Nella sola copia, dopo avere confrontato il cambiamento, togli anche il confronto di versione da `Save`, non da `Remove`. Ripeti la procedura di conferma della copia. TLC deve trovare `NoStaleWrite`: si apre una copia, si aggiunge un ritaglio, arriva la vecchia bozza e ne prende il posto. Sul prodotto di prova esegui anche `pnpm exec vitest run tests/NOTEBOOK.test.ts --project integration --maxWorkers=2 -t 'non crea gli Appunti|il primo ritaglio prevale'`: deve mancare il 409 sia per una versione positiva superata sia per la creazione vuota con versione zero. Scarta la copia.
 4. Solo dopo il confronto di **ogni** modifica con il modello porta il commit di riferimento al codice controllato. Come ultimo atto di riconferma, adegua i percorsi se necessario e rigenera le impronte dalla radice con i comandi sotto. Non farlo solo per sbloccare un controllo. Un file nuovo va aggiunto alla copertura, non ignorato.
 
 ```sh
