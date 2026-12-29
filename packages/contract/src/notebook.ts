@@ -73,6 +73,7 @@ export const NotebookChangeSchema = Type.Union([
   Type.Object({ action: Type.Literal('import'), input: NotebookImportSchema }, strict),
   Type.Object({ action: Type.Literal('remove'), sourceId: id, version }, strict),
   Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: NOTEBOOK_LIMITS.passage })) }, strict),
+  Type.Object({ action: Type.Literal('reattach'), markId: id, expectedVersion: version, passage: NotebookPassageSchema }, strict),
   Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),
   Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.passage, pattern: '\\S' }) }, strict),
   Type.Object({ action: Type.Literal('save'), expectedVersion: Type.Integer({ minimum: 0 }), markdown }, strict),

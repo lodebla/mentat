@@ -20,18 +20,41 @@ type PageProps = {
   away: AwayView | null; onFollow: (stale: boolean) => void; onStudy: (nodeId: string) => Promise<string>;
 };
 
-function MarkList({ marks, notes, onRead }: { marks: NotebookMark[]; notes: boolean; onRead: (passage: NotebookPassage) => void }) {
-  const { titles, change } = useContext(NotebookContext)!;
+function MarkList({ marks, notes, onRead, onReattach }: {
+  marks: NotebookMark[]; notes: boolean; onRead: (mark: NotebookMark) => void; onReattach: (mark: NotebookMark) => void;
+}) {
+  const { titles, change, data } = useContext(NotebookContext)!;
+  const appunti = data?.sources.find((source) => source.format === 'appunti');
   const [error, setError] = useState('');
   if (!marks.length) return <p className="nb-empty">{notes ? 'Per aggiungere una nota, seleziona un passaggio e scegli «Annota».' : 'Qui ritrovi i passaggi che evidenzi o sottolinei nelle fonti.'}</p>;
-  return <>{error && <p role="alert">{error}</p>}<ul className="nb-list">{marks.map((mark) => <li key={mark.markId}>
-    <button className="ghost" data-testid={`notebook-mark-${mark.markId}`} type="button" onClick={() => onRead(mark)}>
-      <span>{titles.get(mark.sourceId)}{mark.kind === 'underline' && ' · Sottolineato'}</span>
-      <q>{mark.quote.replaceAll('\uFFFC', '[immagine]')}</q>{notes && <span className="nb-note">{mark.note}</span>}
-    </button>
-    <button type="button" className="icon-button" aria-label={notes ? 'Elimina nota' : 'Rimuovi segno'} data-testid={`notebook-unmark-${mark.markId}`}
-      onClick={() => { if (!notes || window.confirm('Eliminare questa nota?')) void change({ action: 'unmark', markId: mark.markId }).catch(() => setError('Non è stato possibile rimuovere il segno.')); }}><Icon name="trash" /></button>
-  </li>)}</ul></>;
+  return <>{error && <p role="alert">{error}</p>}<ul className="nb-list">{marks.map((mark) => {
+    const historical = mark.sourceId === appunti?.sourceId && mark.version !== appunti.version;
+    return <li key={mark.markId}>
+      <button className="ghost" data-testid={`notebook-mark-${mark.markId}`} type="button" onClick={() => historical ? onReattach(mark) : onRead(mark)}>
+        <span>{titles.get(mark.sourceId)}{mark.kind === 'underline' && ' · Sottolineato'}{historical && ' · Versione precedente'}</span>
+        <q>{mark.quote.replaceAll('\uFFFC', '[immagine]')}</q>{notes && <span className="nb-note">{mark.note}</span>}
+        {historical && <span className="nb-reconnect">Ricollega</span>}
+      </button>
+      <button type="button" className="icon-button" aria-label={notes ? 'Elimina nota' : 'Rimuovi segno'} data-testid={`notebook-unmark-${mark.markId}`}
+        onClick={() => { if (!notes || window.confirm('Eliminare questa nota?')) void change({ action: 'unmark', markId: mark.markId }).catch(() => setError('Non è stato possibile rimuovere il segno.')); }}><Icon name="trash" /></button>
+    </li>;
+  })}</ul></>;
+}
+
+function PreviousMarks({ page, marks, home }: { page: NotebookDocument; marks: NotebookMark[]; home: string }) {
+  let notes = 0;
+  let signs = 0;
+  for (const mark of marks) {
+    if (mark.sourceId !== page.sourceId || mark.version === page.version) continue;
+    if (mark.kind === 'note') notes++;
+    else signs++;
+  }
+  if (!notes && !signs) return null;
+  return <nav className="nb-previous" aria-label="Versione precedente" data-testid="notebook-previous">
+    Versione precedente:
+    {notes > 0 && <a href={`${home}/note`}>{notes === 1 ? '1 nota' : `${notes} note`}</a>}
+    {signs > 0 && <a href={`${home}/segni`}>{signs === 1 ? '1 segno' : `${signs} segni`}</a>}
+  </nav>;
 }
 
 function HistoryMessage({ link, projectId, client, onReturn }: { link: NotebookLink; projectId: string; client: MentatClient; onReturn: () => void }) {
@@ -62,10 +85,15 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const editing = section === 'appunti';
   const selected = editing ? data?.sources.find((s) => s.format === 'appunti') : data?.sources.find((s) => s.sourceId === (linked?.sourceId ?? section));
   const sourceId = selected?.sourceId;
+  const reattaching = key === 'ricollega';
+  const requested = reattaching || key === 'segno' ? data?.marks.find((mark) => mark.sourceId === sourceId && mark.markId === from) : undefined;
+  const historical = reattaching && requested?.version === Number(to) && requested.version !== selected?.version ? requested : undefined;
+  // A mark follows its own revisions. A chat citation always follows its separate link.
+  const target = key === 'segno' ? requested : linked;
   const [jump, setJump] = useState(0);
-  const version = linked?.version ?? Number(key);
-  const start = linked?.start ?? Number(from);
-  const end = linked?.end ?? Number(to);
+  const version = target?.version ?? Number(key);
+  const start = target?.start ?? Number(from);
+  const end = target?.end ?? Number(to);
   const focus = useMemo(() => sourceId && version && Number.isInteger(start) && end > start ? { sourceId, version, start, end } : null, [sourceId, version, start, end, key]);
   const [view, setView] = useState<View>(section === 'r' ? 'with-source' : 'reading');
   useEffect(() => {
@@ -94,6 +122,8 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const highlights = useMemo(() => data?.marks.filter((mark) => mark.kind !== 'note') ?? [], [data]);
   const go = (to: string) => { window.location.hash = to ? `${home}/${to}` : home; };
   const openPassage = (passage: NotebookPassage) => go(`${passage.sourceId}/${passage.version}/${passage.start}/${passage.end}`);
+  const openMark = (mark: NotebookMark) => go(`${mark.sourceId}/segno/${mark.markId}`);
+  const returnToList = () => go(requested?.kind === 'note' ? 'note' : 'segni');
   const openChat = (link?: NotebookLink) => {
     if (link) {
       if (citationPath(link) === path) setJump((current) => current + 1);
@@ -201,9 +231,15 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const activeSection = section === 'note' || section === 'segni' ? section : 'mappa';
   const questionNodes = snapshot.roadmap?.proposal?.concepts ?? [];
   const obsolete = focus && selected && focus.version !== selected.version;
-  const original = obsolete ? [...(data?.links ?? []), ...(data?.marks ?? [])].find((item) => item.sourceId === focus.sourceId && item.version === focus.version && item.start === focus.start && item.end === focus.end) : null;
+  const matchesFocus = (item: NotebookPassage) => focus && item.sourceId === focus.sourceId && item.version === focus.version && item.start === focus.start && item.end === focus.end;
+  const original = obsolete ? target ?? data?.links.find(matchesFocus) ?? data?.marks.find(matchesFocus) : null;
   const leave = () => { window.location.hash = projectHomeHash(projectId); };
-  return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => { event.preventDefault(); if (selected) go(''); else leave(); }}>
+  return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => {
+    event.preventDefault();
+    if (historical) returnToList();
+    else if (selected) go('');
+    else leave();
+  }}>
     <header className="nb-head">
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
@@ -224,13 +260,26 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
           : selected ? <>
           {!page ? !loadError && <p role="status">Apro la fonte…</p>
-                : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote}</blockquote>}</div>}
-                  <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat} onChange={async (update) => { await change(update); }} /></>}
+            : reattaching && !historical ? <div className="nb-status" role="status">
+              {!requested ? 'Il segno è stato rimosso.' : requested.version === selected.version
+                ? <>Il segno è già stato ricollegato. <button type="button" className="ghost" onClick={() => openMark(requested)}>Vai al passaggio</button></>
+                : <>Il segno è cambiato. <button type="button" className="ghost" onClick={returnToList}>Torna all’elenco</button></>}
+            </div>
+            : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>}</div>}
+              {page.format === 'appunti' && page.version === selected.version && !focus && !historical && <PreviousMarks page={page} marks={data.marks} home={home} />}
+              <NotebookReader key={historical?.markId ?? page.sourceId} document={page} marks={data.marks} links={data.links}
+                focus={obsolete || page.version !== selected.version ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
+                reattach={historical && { mark: historical, cancel: returnToList }}
+                onChange={async (update) => {
+                  await change(update);
+                  if (update.action === 'reattach' && historical && window.location.hash === `${home}/${path}`) openMark(historical);
+                }} /></>}
         </> : <div className="nb-index">
           <Tabs idBase="nb-index" label="Viste del Notebook" items={tabs} value={activeSection} onChange={(id) => go(id === 'mappa' ? '' : id)} />
           {section && activeSection === 'mappa' && <p role="status">Questa fonte non è più disponibile.</p>}
           {activeSection === 'mappa' ? <NotebookMap notebook={data} onRead={openPassage} onChat={openChat} onSource={go} />
-            : <MarkList marks={activeSection === 'note' ? annotations : highlights} notes={activeSection === 'note'} onRead={openPassage} />}
+            : <MarkList marks={activeSection === 'note' ? annotations : highlights} notes={activeSection === 'note'} onRead={openMark}
+                onReattach={(mark) => { setView('reading'); go(`${mark.sourceId}/ricollega/${mark.markId}/${mark.version}`); }} />}
           <p className="nb-privacy"><Icon name="info" />Il Tutor può inviare al provider i brani pertinenti di fonti, note e Appunti. Se il modello legge le immagini, può ricevere anche la figura o la pagina collegata.</p>
         </div>}
       </section>

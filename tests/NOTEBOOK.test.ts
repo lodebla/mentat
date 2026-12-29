@@ -118,6 +118,96 @@ describe('Notebook personale', () => {
     await expect(client.getNotebookDocument(id, doc.sourceId)).rejects.toMatchObject({ status: 404 });
   });
 
+  it('N02: distingue un ritaglio in coda dalla stessa riscrittura manuale e non risveglia i segni storici', async () => {
+    const id = await project('Pompe');
+    const first = 'Chiudi la valvola — A.';
+    const second = 'Chiudi la valvola — B.';
+    const { refs } = await change(id, { action: 'append', markdown: first });
+    const doc = () => client.getNotebookDocument(id, refs.sourceId!);
+    const { sourceId, version } = await doc();
+    const selection = { sourceId, version, start: 0, end: 'Chiudi la valvola'.length };
+    for (const kind of ['note', 'underline', 'highlight'] as const) {
+      await change(id, { action: 'mark', kind, passage: selection, ...(kind === 'note' ? { note: 'Solo A' } : {}) });
+    }
+    await change(id, { action: 'append', markdown: second });
+    const both = await doc();
+    const { marks } = await client.getNotebook(id);
+    expect(marks).toHaveLength(3);
+    for (const mark of marks) expect(mark).toMatchObject({ ...selection, version: both.version });
+    await change(id, { action: 'save', expectedVersion: both.version, markdown: second });
+    expect((await client.getNotebook(id)).marks).toEqual(marks);
+    await change(id, { action: 'save', expectedVersion: (await doc()).version, markdown: first });
+    await change(id, { action: 'save', expectedVersion: (await doc()).version, markdown: both.text });
+    await change(id, { action: 'append', markdown: 'Fine' });
+    expect((await client.getNotebook(id)).marks).toEqual(marks);
+  });
+
+  it('N02: ricollega solo la voce storica della stessa fonte al punto scelto, una volta sola', async () => {
+    const id = await project('Manutenzione');
+    const other = await project('Officina');
+    const { refs } = await change(id, { action: 'append', markdown: 'Valvola' });
+    const page = () => client.getNotebookDocument(id, refs.sourceId!);
+    const marks = async () => (await client.getNotebook(id)).marks;
+    const { sourceId, version } = await page();
+    const old = { sourceId, version, start: 0, end: 7 };
+    const note = 'Prima togli corrente.';
+    const markId = (await change(id, { action: 'mark', kind: 'note', passage: old, note })).refs.markId!;
+    const attach = { action: 'reattach', expectedVersion: version, markId, passage: old } as const;
+    await expect(change(id, attach)).rejects.toMatchObject({ status: 409 });
+    await change(id, { action: 'save', expectedVersion: version, markdown: '𝞴 Arresto B · Arresto A' });
+    const now = await page();
+    const passage = { sourceId, version: now.version, start: now.text.indexOf('Arresto A'), end: now.text.length };
+    const request = { ...attach, passage };
+    const imported = await change(id, { action: 'import', input: { kind: 'text', title: 'Altra', text: now.text } });
+    const foreign = await client.getNotebookDocument(id, imported.refs.sourceId!);
+    await expect(change(id, { ...request, passage: { ...passage, sourceId: foreign.sourceId, version: foreign.version } })).rejects.toMatchObject({ status: 404 });
+    await expect(change(other, request)).rejects.toMatchObject({ status: 404 });
+    await expect(change(id, attach)).rejects.toMatchObject({ status: 409 });
+    await expect(change(id, { ...request, expectedVersion: now.version })).rejects.toMatchObject({ status: 409 });
+    for (const [start, end] of [[0, 1], [1, 2], [2, 3], [3, 3], [3, now.text.length + 1]] as const) {
+      await expect(change(id, { ...request, passage: { ...passage, start, end } })).rejects.toMatchObject({ status: 400 });
+    }
+    expect(await marks()).toEqual([{ ...old, kind: 'note', markId, note, quote: 'Valvola' }]);
+    const commandId = newCommandId();
+    const [one, replay] = await Promise.all([change(id, request, commandId), change(id, request, commandId)]);
+    expect(replay).toEqual(one);
+    expect(one.refs).toEqual({ sourceId, markId });
+    const alternative = { ...request, passage: { ...passage, start: 3, end: 12 } };
+    await expect(change(id, alternative, commandId)).rejects.toMatchObject({ status: 409 });
+    await expect(change(id, alternative)).rejects.toMatchObject({ status: 409 });
+    expect(await marks()).toEqual([{ ...passage, kind: 'note', markId, note, quote: 'Arresto A' }]);
+    await change(id, { action: 'unmark', markId });
+    expect(await change(id, request, commandId)).toEqual(one);
+    await expect(change(id, request)).rejects.toMatchObject({ status: 404 });
+    expect(await marks()).toEqual([]);
+  });
+
+  it('N02: due conferme concorrenti non si sovrascrivono; la scelta vecchia non vale dopo una nuova interruzione', async () => {
+    const id = await project('Due schede');
+    const { refs } = await change(id, { action: 'append', markdown: 'Avvia' });
+    const doc = () => client.getNotebookDocument(id, refs.sourceId!);
+    const { sourceId, version } = await doc();
+    const mark = await change(id, { action: 'mark', passage: { sourceId, version, start: 0, end: 5 }, kind: 'underline' });
+    const select = (target: number, start: number, end: number) => ({
+      action: 'reattach', markId: mark.refs.markId!, expectedVersion: version, passage: { sourceId, version: target, start, end },
+    } as const);
+    const markdown = 'A'.repeat(10_000) + 'B';
+    await change(id, { action: 'save', expectedVersion: version, markdown });
+    const v2 = (await doc()).version;
+    await expect(change(id, select(v2, 0, 10_001))).rejects.toMatchObject({ status: 400 });
+    const options = [select(v2, 0, 10_000), select(v2, 1, 10_001)];
+    const results = await Promise.allSettled(options.map((request) => change(id, request)));
+    expect(results.filter((result) => result.status === 'rejected')).toMatchObject([{ reason: { status: 409 } }]);
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    const chosen = options[winner]!.passage;
+    expect((await client.getNotebook(id)).marks).toMatchObject([{ ...chosen, kind: 'underline', quote: markdown.slice(chosen.start, chosen.end) }]);
+    await change(id, { action: 'save', expectedVersion: v2, markdown: 'Riparti' });
+    const v3 = (await doc()).version;
+    await expect(change(id, select(v3, 0, 7))).rejects.toMatchObject({ status: 409 });
+    await change(id, { ...select(v3, 0, 7), expectedVersion: v2 });
+    expect((await client.getNotebook(id)).marks).toMatchObject([{ version: v3, quote: 'Riparti', kind: 'underline' }]);
+  });
+
   it('N01: non duplica i byte rinominati, neppure con due import concorrenti, e distingue progetto, comando e rimozione', async () => {
     const id = await project('Meccanica');
     const other = await project('Motori');

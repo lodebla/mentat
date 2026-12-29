@@ -51,7 +51,7 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       return receipt;
     } catch (reason) {
       if (!(reason instanceof MentatApiError) || reason.status >= 500) retry.current = request;
-      if (reason instanceof MentatApiError && reason.status === 409) void refresh();
+      if (reason instanceof MentatApiError && (reason.status === 409 || (change.action === 'reattach' && reason.status === 404))) void refresh();
       throw reason;
     }
   }, [client, projectId, refresh]);

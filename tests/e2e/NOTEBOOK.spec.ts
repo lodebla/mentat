@@ -204,6 +204,8 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await expect(chat.locator('[data-notebook-target]')).toContainText('A parità di massa');
     await expect(reader).toContainText('Da ricordare');
     await expect(control('page').locator('[data-kind="focus"]').first()).toBeVisible();
+    await expect(control('back')).toBeInViewport();
+    await expect(control('tutor')).toBeInViewport();
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`/#project-${projectId}-sessioni`);
     await page.getByTestId(`new-chat-${projectId}`).click();

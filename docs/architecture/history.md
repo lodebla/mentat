@@ -50,7 +50,7 @@ Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio port
 Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
 I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.
 Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati; il lettore segnala quando l’importazione si ferma prima della fine.
-I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
+I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine. Il lettore distingue il testo riconosciuto automaticamente dalla figura, così lo studente può confrontarli prima di scegliere che cosa annotare.
 **Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
 I ritagli dal Tutor collegano il punto in Appunti al messaggio originale, anche per formule e grafici; la mappa li distingue dalle ricerche del Tutor.
 Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
@@ -62,8 +62,10 @@ Un riferimento contiene l’identità della fonte, la versione e le due posizion
 Un’immagine vale una posizione.
 Il server verifica la citazione nella copia del progetto prima di registrare il messaggio.
 Il testo citato non vale come risposta a una domanda, richiesta di cambio nodo o dichiarazione di padronanza.
-Se lo studente riorganizza gli Appunti, il collegamento segue il testo invariato o riconoscibile senza ambiguità; altrimenti resta visibile la citazione precedente.
-L’indirizzo della citazione rimane lo stesso quando il brano si sposta, anche se due immagini con la stessa didascalia vengono scambiate.
+Quando lo studente modifica **Appunti.md**, il segno o il collegamento segue il passaggio se è identico e compare una sola volta sia prima sia dopo. Contano anche le immagini, non soltanto le didascalie. Salvare senza modifiche o aggiungere un ritaglio in fondo conserva i riferimenti attuali, anche se il testo si ripete.
+Se il passaggio è scomparso o ambiguo, la citazione rimane nella **Versione precedente**. La nota resta leggibile ma non compare tra i risultati delle nuove ricerche del Tutor. In **Note** o **Evidenziazioni**, **Ricollega** apre gli Appunti: seleziona il nuovo testo o la figura e scegli **Collega qui**. **Annulla** lascia il segno dov’era. Se nel frattempo il file è cambiato, seleziona di nuovo il passaggio.
+Aprendo gli Appunti, il conteggio sotto il titolo porta alle note e ai segni delle versioni precedenti.
+L’indirizzo di una nota o di un segno porta al passaggio attuale anche dopo un ritaglio. Un messaggio conserva invece la propria citazione: ricollegare una nota non sposta le citazioni delle conversazioni precedenti e non vale come ripasso.
 Una bozza resta scaricabile anche se nel frattempo il documento viene eliminato da un’altra scheda o non si può ricaricare.
 L’evento `notebook_changed` contiene solo l’identificativo della fonte.
 

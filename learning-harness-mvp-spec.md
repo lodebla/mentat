@@ -1808,6 +1808,8 @@ Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimen
 
 **Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. Un modello visivo può ricevere anche le immagini collegate alla selezione o ai brani trovati, incluse pagine scansionate (fino a due immagini per richiesta). L’importazione, il riconoscimento e la ricerca non inviano immagini al provider. L’indice vettoriale dello schema seguente resta uno sviluppo futuro.
 
+Dopo una modifica manuale, il segno o il collegamento segue il passaggio esatto solo se è univoco in entrambe le versioni. Un ritaglio aggiunto in fondo o un salvataggio senza modifiche conserva i riferimenti attuali. In caso di dubbio resta la citazione della versione precedente, non un segno sulla prima corrispondenza. Lo studente può ricollegare una nota o un segno selezionando e confermando il nuovo punto negli stessi Appunti. La nota torna così cercabile dal Tutor. Le citazioni dei messaggi già consegnati non cambiano per effetto di questa scelta.
+
 La raccolta può estendersi a due categorie di contenuti.
 
 ### Contenuti prodotti durante l'apprendimento

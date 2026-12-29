@@ -85,16 +85,25 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
     [sourceId, scope.projectId, source.title, source.format, source.url ?? null, source.text, JSON.stringify(source.images), scope.now, digest ?? null]);
   if (!saved) throw new Error('Invalid notebook source identity');
   if (previous) {
-    const anchors = await client.query<{ id: string; start: number; quote: string }>(
-      `SELECT id, from_offset AS start, quote FROM notebook_marks WHERE source_id = $1 AND version = $2
-       UNION ALL SELECT id, from_offset, quote FROM notebook_links WHERE source_id = $1 AND version = $2`, [sourceId, previous.version]);
-    const moved = relocatedAnchors(previous, source, anchors.rows);
-    if (moved.length) {
-      const updates = JSON.stringify(moved);
-      await client.query(`UPDATE notebook_marks m SET version = $1, from_offset = r.start, to_offset = r.start + (m.to_offset - m.from_offset)
-        FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE m.id = r.id AND m.source_id = $3`, [saved.version, updates, sourceId]);
-      await client.query(`UPDATE notebook_links l SET version = $1, from_offset = r.start, to_offset = r.start + (l.to_offset - l.from_offset)
-        FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE l.id = r.id AND l.source_id = $3`, [saved.version, updates, sourceId]);
+    // Only the append command constructs the new page from the locked original.
+    // A manually saved prefix can instead belong to a different occurrence.
+    if (scope.change.action === 'append') {
+      await client.query(`WITH carried AS (
+          UPDATE notebook_marks SET version = $1 WHERE source_id = $2 AND version = $3
+        ) UPDATE notebook_links SET version = $1 WHERE source_id = $2 AND version = $3`,
+      [saved.version, sourceId, previous.version]);
+    } else {
+      const anchors = await client.query<{ id: string; start: number; quote: string }>(
+        `SELECT id, from_offset AS start, quote FROM notebook_marks WHERE source_id = $1 AND version = $2
+         UNION ALL SELECT id, from_offset, quote FROM notebook_links WHERE source_id = $1 AND version = $2`, [sourceId, previous.version]);
+      const moved = relocatedAnchors(previous, source, anchors.rows);
+      if (moved.length) {
+        const updates = JSON.stringify(moved);
+        await client.query(`UPDATE notebook_marks m SET version = $1, from_offset = r.start, to_offset = r.start + (m.to_offset - m.from_offset)
+          FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE m.id = r.id AND m.source_id = $3`, [saved.version, updates, sourceId]);
+        await client.query(`UPDATE notebook_links l SET version = $1, from_offset = r.start, to_offset = r.start + (l.to_offset - l.from_offset)
+          FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE l.id = r.id AND l.source_id = $3`, [saved.version, updates, sourceId]);
+      }
     }
     await client.query('DELETE FROM notebook_chunks WHERE source_id = $1', [sourceId]);
     if (previous.images.length) await client.query('DELETE FROM notebook_figures WHERE source_id = $1', [sourceId]);
@@ -113,8 +122,8 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
 }
 
 const missing = { kind: 'not_found' } as const;
-function changed(factId: string): CommandOutcome {
-  return { kind: 'conflict', conflictType: 'notebook_changed', factId, message: 'Gli Appunti sono cambiati. Conserva la tua bozza e riapri la versione aggiornata.' };
+function changed(factId: string, message = 'Gli Appunti sono cambiati. Conserva la tua bozza e riapri la versione aggiornata.'): CommandOutcome {
+  return { kind: 'conflict', conflictType: 'notebook_changed', factId, message };
 }
 
 async function duplicate(db: Pool | PoolClient, projectId: string, digest: string): Promise<CommandOutcome | undefined> {
@@ -185,18 +194,33 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Import)
       if (!deleted.rowCount) return missing;
       break;
     }
-    case 'mark': {
-      const { passage, kind } = change;
-      const note = change.note?.trim() ?? '';
+    case 'mark':
+    case 'reattach': {
+      const { passage } = change;
       sourceId = passage.sourceId;
-      if ((kind === 'note') !== Boolean(note)) return { kind: 'invalid_request', message: 'Scrivi il testo della nota.' };
       const quote = await notebookQuote(client, projectId, passage);
       if (!quote) {
         const source = await client.query<{ version: number }>('SELECT version FROM notebook_sources WHERE project_id = $1 AND id = $2', [projectId, sourceId]);
         if (!source.rows[0]) return missing;
-        if (source.rows[0].version !== passage.version) return changed(sourceId);
+        if (source.rows[0].version !== passage.version) return changed(sourceId, 'Gli Appunti sono cambiati. Seleziona di nuovo il passaggio.');
         return { kind: 'invalid_request', message: 'Seleziona un passaggio di massimo 10.000 caratteri.' };
       }
+      if (change.action === 'reattach') {
+        markId = change.markId;
+        // The target belongs to this project (notebookQuote). Only the historical
+        // mark can move; citations already delivered retain their own passage.
+        const moved = await client.query(`UPDATE notebook_marks SET version = $3, from_offset = $4, to_offset = $5, quote = $6
+          WHERE id = $1 AND source_id = $2 AND version = $7 AND version <> $3`,
+        [markId, sourceId, passage.version, passage.start, passage.end, quote, change.expectedVersion]);
+        if (!moved.rowCount) {
+          const exists = await client.query('SELECT 1 FROM notebook_marks WHERE id = $1 AND source_id = $2', [markId, sourceId]);
+          return exists.rowCount ? changed(markId, 'Il segno è già cambiato. Controlla la posizione nell’elenco.') : missing;
+        }
+        break;
+      }
+      const { kind } = change;
+      const note = change.note?.trim() ?? '';
+      if ((kind === 'note') !== Boolean(note)) return { kind: 'invalid_request', message: 'Scrivi il testo della nota.' };
       markId = randomUUID();
       await client.query(`INSERT INTO notebook_marks (id, source_id, version, from_offset, to_offset, kind, note, quote, note_terms)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,to_tsvector('simple', $9))`,
