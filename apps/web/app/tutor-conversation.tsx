@@ -43,7 +43,7 @@ function docked(log: HTMLElement): boolean {
 
 /** Shows the end of the log: its own scroll when docked, else the screen's, which keeps room for the composer. */
 function showEnd(log: HTMLElement | null, end: HTMLElement | null): void {
-  if (!log) return;
+  if (!log || log.hasAttribute('data-notebook-anchor')) return;
   if (docked(log)) log.scrollTop = log.scrollHeight;
   else end?.scrollIntoView({ block: 'end' });
 }

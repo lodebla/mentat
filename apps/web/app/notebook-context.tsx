@@ -5,6 +5,7 @@ import type { CompletedReceipt, Notebook, NotebookChange, NotebookLink, ProjectS
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
+import { citationPath } from './notebook-navigation';
 import { quoteMarkdown } from './notebook-reader-text';
 
 interface ProjectNotes {
@@ -68,9 +69,9 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
 
-export function citationPath(link: NotebookLink) {
-  return `r/${link.linkId}`;
-}
+export const CurrentCitation = createContext<{
+  linkId: string; reveal: (anchor: HTMLAnchorElement | null) => (() => void) | undefined;
+} | undefined>(undefined);
 
 function PictureLink({ projectId, linkId, label, title }: { projectId: string; linkId: string; label: string; title: string }) {
   const [failed, setFailed] = useState(false);
@@ -84,6 +85,7 @@ function PictureLink({ projectId, linkId, label, title }: { projectId: string; l
 
 export function NotebookCitations({ entryId }: { entryId: string }) {
   const notes = useContext(NotebookContext);
+  const current = useContext(CurrentCitation);
   const links = notes?.byEntry.get(entryId);
   if (!notes || !links?.length) return null;
   const render = (items: NotebookLink[], label: string) => {
@@ -91,9 +93,11 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
     const citations = items.map((link, index) => {
       const title = notes.titles.get(link.sourceId);
       const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
+      const selected = current?.linkId === link.linkId;
       const source = <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+        aria-current={selected ? 'location' : undefined} ref={selected ? current.reveal : undefined}
         data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
-        <Icon name="link" /><span>{title}{link.markId && ' · nota'}{link.image ? ` · ${link.image.label}` : items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
+        <Icon name="link" /><span>{items.length > 1 && `${index + 1}. `}{title}{link.markId && ' · nota'}{link.image ? ` · ${link.image.label}` : items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
       </a>;
       if (!link.image || link.clipped) return <span key={link.linkId}>{source}</span>;
       return <div key={link.linkId} className="nb-illustration">

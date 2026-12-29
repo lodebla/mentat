@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useState } from 'react';
-import type { Notebook, NotebookLink, NotebookMark, NotebookPassage } from '@mentat/contract';
+import type { Notebook, NotebookLink, NotebookMark } from '@mentat/contract';
 import { Icon } from './icons';
 import { Badge, EmptyState } from './ui';
 
@@ -10,7 +10,6 @@ type View = 'sources' | 'sessions';
 
 const MARK_LABEL: Record<NotebookMark['kind'], string> = { highlight: 'Dalla tua evidenziazione', underline: 'Dalla tua sottolineatura', note: 'Dalla tua nota' };
 
-const passageOf = ({ sourceId, version, start, end }: NotebookPassage): NotebookPassage => ({ sourceId, version, start, end });
 const byPosition = (a: NotebookLink, b: NotebookLink) => a.version - b.version || a.start - b.start || a.end - b.end || a.seq - b.seq;
 const bySeq = (a: NotebookLink, b: NotebookLink) => a.seq - b.seq || a.start - b.start;
 
@@ -52,7 +51,7 @@ function Connections({ id, label, children }: { id: string; label: string; child
 
 export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   notebook: Notebook;
-  onRead: (passage: NotebookPassage) => void;
+  onRead: (link: NotebookLink) => void;
   onSource: (sourceId: string) => void;
   onChat: (link: NotebookLink) => void;
 }) {
@@ -95,7 +94,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
             {link.markId && <Badge>{mark ? MARK_LABEL[mark.kind] : 'Dai tuoi segni'}</Badge>}
           </p>
           <blockquote id={quoteId} className="notebook-link-quote">{link.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>
-          <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(passageOf(link))}>
+          <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(link)}>
             <Icon name="book" />Leggi il brano
           </button>
         </div>

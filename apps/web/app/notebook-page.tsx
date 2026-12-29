@@ -4,7 +4,8 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { NOTEBOOK_LIMITS, notebookQuestion, type Conversation, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage, type ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { Icon } from './icons';
-import { citationPath, NotebookContext, SaveTutorSelection } from './notebook-context';
+import { CurrentCitation, NotebookContext, SaveTutorSelection } from './notebook-context';
+import { citationPath, notebookAddress } from './notebook-navigation';
 import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
 import { NotebookReader } from './notebook-reader';
@@ -58,30 +59,80 @@ function PreviousMarks({ page, marks, home }: { page: NotebookDocument; marks: N
 }
 
 function HistoryMessage({ link, projectId, client, onReturn }: { link: NotebookLink; projectId: string; client: MentatClient; onReturn: () => void }) {
-  const [page, setPage] = useState<Conversation>();
-  const [failed, setFailed] = useState(false);
+  const { entryId, sessionId, seq } = link;
+  const [page, setPage] = useState<Conversation | 'missing' | 'failed'>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    void client.getConversationPage(projectId, { sessionId: link.sessionId, before: link.seq + 2, limit: 12 }).then((conversation) => {
-      if (!current) return;
-      if (conversation.entries.some((entry) => entry.entryId === link.entryId)) setPage(conversation);
-      else setFailed(true);
-    }, () => { if (current) setFailed(true); });
+    void client.getConversationPage(projectId, { sessionId, before: seq + 2, limit: 12 }).then((conversation) => {
+      if (current) setPage(conversation.entries.some((entry) => entry.entryId === entryId) ? conversation : 'missing');
+    }, (error) => {
+      if (current) setPage(error instanceof MentatApiError && error.status === 404 ? 'missing' : 'failed');
+    });
     return () => { current = false; };
-  }, [client, projectId, link]);
+  }, [client, projectId, sessionId, seq, entryId, attempt]);
   return <section className="nb-history" aria-label="Messaggio nella conversazione originale">
     <div className="nb-row"><h3>Conversazione originale</h3><button type="button" className="small" data-testid="notebook-return-chat" onClick={onReturn}>Torna alla chat attiva</button></div>
     <SaveTutorSelection />
-    {failed ? <p role="alert">Il messaggio non è più disponibile.</p> : page ? <PreparationLog conversation={page} projectId={projectId} client={client} /> : <p role="status">Apro la conversazione…</p>}
+    {page === 'missing' ? <p role="alert">Il messaggio non è più disponibile.</p>
+      : page === 'failed' ? <p role="alert">Non posso aprire la conversazione. <button type="button" className="small" onClick={() => { setPage(undefined); setAttempt(attempt + 1); }}>Riprova</button></p>
+        : page ? <PreparationLog conversation={page} projectId={projectId} client={client} /> : <p role="status">Apro la conversazione…</p>}
   </section>;
+}
+
+/** Attach only to the chosen citation, even when its conversation arrives later. A manual scroll ends the jump. */
+function revealCitation(anchor: HTMLAnchorElement) {
+  const entry = anchor.closest<HTMLElement>('[data-entry-id]')!;
+  const pane = entry.closest<HTMLElement>('.nb-chat')!;
+  const log = entry.closest<HTMLElement>('.tutor-scroll');
+  const heading = entry.closest('.nb-history')?.querySelector<HTMLElement>('.nb-row');
+  const group = anchor.closest<HTMLDetailsElement>('details.notebook-citations');
+  if (group) group.open = true;
+  entry.setAttribute('data-notebook-target', '');
+  log?.setAttribute('data-notebook-anchor', '');
+  let first = true;
+  const observer = new ResizeObserver(() => {
+    if (first) entry.focus({ preventScroll: true });
+    first = false;
+    // Keep the whole message when it fits. On a longer answer, show the selected link, not the middle of the text.
+    const space = Math.min(pane.clientHeight, log?.clientHeight ?? pane.clientHeight) - (heading?.offsetHeight ?? 0);
+    const target = entry.offsetHeight <= space ? entry : anchor;
+    target.scrollIntoView({ block: 'center' });
+    if (heading) {
+      const covered = heading.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
+      if (covered > 0) pane.scrollTop -= Math.ceil(covered);
+    }
+    if (target === anchor) {
+      // Near the start or end, show the rest of this message rather than part of its neighbour.
+      const scroller = log && log.scrollHeight > log.clientHeight ? log : pane;
+      const bottom = scroller.getBoundingClientRect().bottom;
+      const box = entry.getBoundingClientRect();
+      if (box.bottom < bottom) scroller.scrollTop -= bottom - box.bottom;
+      else if (box.top > bottom - space) scroller.scrollTop += box.top - (bottom - space);
+    }
+  });
+  observer.observe(entry);
+  observer.observe(pane);
+  if (log) observer.observe(log);
+  if (heading) observer.observe(heading);
+  const input = new AbortController();
+  const release = () => {
+    observer.disconnect();
+    log?.removeAttribute('data-notebook-anchor');
+    input.abort();
+  };
+  for (const event of ['wheel', 'pointerdown', 'keydown']) pane.addEventListener(event, release, { passive: true, signal: input.signal });
+  return () => {
+    release();
+    entry.removeAttribute('data-notebook-target');
+  };
 }
 
 export function NotebookPage({ snapshot, client, provisionals, away, onFollow, onStudy }: PageProps) {
   const { data, projectId, change, error, refresh } = useContext(NotebookContext)!;
   const home = workspaceHash(projectId, 'notebook');
   const path = window.location.hash.slice(home.length + 1);
-  const [section, key, from, to] = path.split('/');
-  const linked = section === 'r' ? data?.links.find((link) => link.linkId === key) : undefined;
+  const { section, key, from, to, passage: linked, message: paired, reading } = notebookAddress(path, data?.links);
   const editing = section === 'appunti';
   const selected = editing ? data?.sources.find((s) => s.format === 'appunti') : data?.sources.find((s) => s.sourceId === (linked?.sourceId ?? section));
   const sourceId = selected?.sourceId;
@@ -95,12 +146,20 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const start = target?.start ?? Number(from);
   const end = target?.end ?? Number(to);
   const focus = useMemo(() => sourceId && version && Number.isInteger(start) && end > start ? { sourceId, version, start, end } : null, [sourceId, version, start, end, key]);
-  const [view, setView] = useState<View>(section === 'r' ? 'with-source' : 'reading');
+  const [view, setView] = useState<View>(section === 'r' && !reading ? 'with-source' : 'reading');
+  useLayoutEffect(() => {
+    if (reading) setView('reading');
+    else if (linked) setView((current) => current === 'reading' ? 'with-source' : current);
+  }, [linked?.linkId, reading]);
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(width < 700px)').matches);
   useEffect(() => {
-    if (linked) setView((current) => current === 'reading' ? 'with-source' : current);
-  }, [linked?.linkId]);
+    const media = window.matchMedia('(width < 700px)');
+    const update = () => setNarrow(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [requestedShare, setShare] = useState<number>();
-  const share = requestedShare ?? (window.innerWidth < 700 && view === 'with-tutor' ? 38 : 62);
+  const share = requestedShare ?? (narrow && view === 'with-tutor' ? 38 : 62);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
   const [creating, setCreating] = useState(false);
@@ -111,24 +170,35 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const panes = useRef<HTMLDivElement>(null);
-  const chat = useRef<HTMLElement>(null);
+  const currentId = view !== 'reading' ? paired?.linkId : undefined;
+  // A new ref repeats a deliberate jump; a resize or an unrelated notebook refresh must not steal focus.
+  const citation = useMemo(() => currentId ? {
+    linkId: currentId, reveal: (anchor: HTMLAnchorElement | null) => anchor ? revealCitation(anchor) : undefined,
+  } : undefined, [currentId, jump]);
   const page = document?.sourceId === sourceId ? document : undefined;
   const editorPage = editing && document?.format === 'appunti' ? document : undefined;
   const preparing = snapshot.roadmap?.status !== 'approved' && !snapshot.focus.sessions.length;
   const visibleChat = preparing ? snapshot.preparation : away?.conversation ?? snapshot.conversation;
-  const history = linked && !visibleChat?.entries.some((entry) => entry.entryId === linked.entryId) ? linked : undefined;
+  const history = paired && !visibleChat?.entries.some((entry) => entry.entryId === paired.entryId) ? paired : undefined;
   const appunti = data?.sources.find((s) => s.format === 'appunti');
   const annotations = useMemo(() => data?.marks.filter((mark) => mark.kind === 'note') ?? [], [data]);
   const highlights = useMemo(() => data?.marks.filter((mark) => mark.kind !== 'note') ?? [], [data]);
   const go = (to: string) => { window.location.hash = to ? `${home}/${to}` : home; };
-  const openPassage = (passage: NotebookPassage) => go(`${passage.sourceId}/${passage.version}/${passage.start}/${passage.end}`);
   const openMark = (mark: NotebookMark) => go(`${mark.sourceId}/segno/${mark.markId}`);
   const returnToList = () => go(requested?.kind === 'note' ? 'note' : 'segni');
-  const openChat = (link?: NotebookLink) => {
-    if (link) {
-      if (citationPath(link) === path) setJump((current) => current + 1);
-      else go(citationPath(link));
-    } else if (history && focus) openPassage(focus);
+  const openChat = (link: NotebookLink) => {
+    if (citationPath(link) === path) setJump((current) => current + 1);
+    else go(citationPath(link));
+    if (view === 'reading') setView('with-tutor');
+  };
+  const toggleTutor = () => {
+    if (paired) go(citationPath(paired, 'leggi'));
+    else if (linked && reading) go(citationPath(linked));
+    setView(view === 'reading' ? 'with-tutor' : 'reading');
+  };
+  const activeChat = () => {
+    if (linked) go(citationPath(linked, 'attiva'));
+    if (away) onFollow(false);
     if (view === 'reading') setView('with-tutor');
   };
   useLayoutEffect(() => {
@@ -146,21 +216,6 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     }, () => { if (current) setLoadError(true); });
     return () => { current = false; };
   }, [client, projectId, sourceId, editing, selected?.version, retry]);
-  useEffect(() => {
-    const root = chat.current;
-    if (!root || !linked || view === 'reading') return;
-    const reveal = () => {
-      const target = root.querySelector<HTMLElement>(`[data-entry-id="${linked.entryId}"]`);
-      if (!target) return false;
-      target.setAttribute('data-notebook-target', '');
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: 'center' });
-      return true;
-    };
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
-    const frame = requestAnimationFrame(() => { if (!reveal()) observer.observe(root, { subtree: true, childList: true }); });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); root.querySelector('[data-notebook-target]')?.removeAttribute('data-notebook-target'); };
-  }, [linked?.entryId, view, history?.entryId, jump]);
 
   async function editNotes() {
     if (!appunti) {
@@ -189,7 +244,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
       else await client.sendPreparationMessage(projectId, command);
       failedQuestion.current = undefined;
       setQuestion(undefined);
-      openChat();
+      activeChat();
     } catch (reason) {
       if (!(reason instanceof MentatApiError) || reason.status >= 500) failedQuestion.current = { key, commandId };
       throw new Error(reason instanceof MentatApiError && reason.status === 409 ? 'La conversazione o la fonte è cambiata. Riapri il passaggio.' : 'Passaggio non inviato. Riprova.');
@@ -201,7 +256,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     if (away) throw new Error('Apri la chat attiva per inviare il passaggio.');
     if (!preparing && !snapshot.focus.activeSessionId) {
       setQuestion({ passage, text });
-      openChat();
+      activeChat();
       return 'Scegli un nodo nella chat per inviare il passaggio.';
     }
     await send(passage, text, snapshot);
@@ -220,7 +275,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   function resize(event: PointerEvent<HTMLDivElement>) {
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const rect = panes.current!.getBoundingClientRect();
-    const fraction = rect.width < 700 ? (event.clientY - rect.top) / rect.height : (event.clientX - rect.left) / rect.width;
+    const fraction = narrow ? (event.clientY - rect.top) / rect.height : (event.clientX - rect.left) / rect.width;
     setShare(Math.max(28, Math.min(72, Math.round(100 * fraction))));
   }
   const tabs = [
@@ -249,7 +304,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
         {view !== 'reading' && <button type="button" className="ghost" data-testid="notebook-swap" onClick={() => setView(view === 'with-tutor' ? 'with-source' : 'with-tutor')}><Icon name="repeat" />Scambia</button>}
-        <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={() => view === 'reading' ? openChat() : setView('reading')}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
+        <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={toggleTutor}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
       </div>
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
@@ -277,27 +332,29 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
         </> : <div className="nb-index">
           <Tabs idBase="nb-index" label="Viste del Notebook" items={tabs} value={activeSection} onChange={(id) => go(id === 'mappa' ? '' : id)} />
           {section && activeSection === 'mappa' && <p role="status">Questa fonte non è più disponibile.</p>}
-          {activeSection === 'mappa' ? <NotebookMap notebook={data} onRead={openPassage} onChat={openChat} onSource={go} />
+          {activeSection === 'mappa' ? <NotebookMap notebook={data} onRead={(link) => go(citationPath(link, 'leggi'))} onChat={openChat} onSource={go} />
             : <MarkList marks={activeSection === 'note' ? annotations : highlights} notes={activeSection === 'note'} onRead={openMark}
                 onReattach={(mark) => { setView('reading'); go(`${mark.sourceId}/ricollega/${mark.markId}/${mark.version}`); }} />}
           <p className="nb-privacy"><Icon name="info" />Il Tutor può inviare al provider i brani pertinenti di fonti, note e Appunti. Se il modello legge le immagini, può ricevere anche la figura o la pagina collegata.</p>
         </div>}
       </section>
-      {view !== 'reading' && <div role="separator" aria-label="Ridimensiona la vista principale" data-testid="notebook-resize" tabIndex={0} aria-valuenow={share} aria-valuemin={28} aria-valuemax={72} aria-orientation={window.innerWidth < 700 ? 'horizontal' : 'vertical'}
+      {view !== 'reading' && <div role="separator" aria-label="Ridimensiona la vista principale" data-testid="notebook-resize" tabIndex={0} aria-valuenow={share} aria-valuemin={28} aria-valuemax={72} aria-orientation={narrow ? 'horizontal' : 'vertical'}
         className="nb-resize" onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={resize}
         onKeyDown={(event) => {
           const increment = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -4 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 4 : 0;
           if (increment) { event.preventDefault(); setShare(Math.max(28, Math.min(72, share + increment))); }
         }} />}
-      <aside ref={chat} aria-label="Tutor" className="nb-chat roadmap-study-main" hidden={view === 'reading'}
+      <aside aria-label="Tutor" className="nb-chat roadmap-study-main" hidden={view === 'reading'}
         onClick={(event) => {
           if ((event.target as Element).closest<HTMLAnchorElement>('.notebook-citation')?.hash === window.location.hash) setJump((current) => current + 1);
         }}>
-        {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={() => openPassage(history)} />
+        <CurrentCitation.Provider value={citation}>
+        {history ? <HistoryMessage key={history.entryId} link={history} projectId={projectId} client={client} onReturn={activeChat} />
           : preparing ? <PreparationConversation snapshot={snapshot} provisionals={provisionals} />
             : <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} holdStart away={away} onFollow={onFollow}
                 start={<div className="nb-choose"><h3>Scegli il nodo della conversazione</h3>{question && <><p>Il Tutor riceverà questo passaggio:</p><blockquote>{question.text}</blockquote><button className="small" data-testid="notebook-cancel-question" type="button" onClick={() => setQuestion(undefined)}>Annulla invio</button></>}
                   {questionNodes.map((node) => <button key={node.id} type="button" data-testid={`notebook-study-${node.id}`} disabled={choosing} onClick={() => void choose(node.id)}>{node.title}{question && ' · Invia'}</button>)}</div>} />}
+        </CurrentCitation.Provider>
       </aside>
     </div>
     {importing && <ImportSources onOpen={go} onClose={() => setImporting(false)} />}

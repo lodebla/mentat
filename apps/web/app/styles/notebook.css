@@ -1,7 +1,8 @@
 html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-page, .notebook-modal { margin: auto; padding: 0; color: var(--fg); background: var(--surface); }
 /* A citation scrolls the chat, never the outer dialog with the title and the back button. */
-.notebook-page[open] { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; display: flex; flex-direction: column; overflow: clip; }
+/* A dialog scale would bake the opening animation into the reader's text coordinates. */
+.notebook-page[open] { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; display: flex; flex-direction: column; overflow: clip; animation: none; }
 .notebook-page button:not(:where(.nr-marker)) { min-height: 36px; }
 .nb-row, .nb-head, .nb-tools { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .nb-row { justify-content: space-between; }
@@ -13,6 +14,8 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .nb-tools { margin-inline-start: auto; gap: .25rem; }
 .nb-tools .primary { margin-right: .4rem; }
 .nb-status { margin: 0; padding: .5rem 1rem; font-size: .86rem; background: var(--warning-soft); overflow-wrap: anywhere; max-height: 20vh; overflow-y: auto; }
+.nb-paper > .nb-status { flex: none; max-height: min(20dvh, 60%); }
+.nb-status blockquote { margin: .25rem 0 0; white-space: pre-wrap; }
 .nb-panes { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .nb-panes:not([data-layout="reading"]) { grid-template-columns: clamp(312px, var(--nb-share), 100% - 328px) 16px minmax(0, 1fr); }
 .nb-panes[data-layout="with-source"] .nb-paper { order: 2; }
@@ -53,6 +56,7 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-citations summary { cursor: pointer; color: var(--accent-text); }
 .notebook-citation { display: inline-flex; gap: .3rem; align-items: baseline; max-width: 100%; text-decoration: none; color: var(--accent-text); overflow-wrap: anywhere; padding-block: .25rem; }
 .notebook-citation:hover { text-decoration: underline; }
+.notebook-citation[aria-current] { text-decoration: underline; text-underline-offset: .2em; font-weight: 650; }
 .notebook-citation .icon { width: .9rem; height: .9rem; flex: none; align-self: center; }
 .notebook-citations[open] .notebook-citation { display: flex; width: fit-content; }
 .nb-illustration { display: grid; grid-template-columns: min(28%, 7.5rem) minmax(0, 1fr); align-items: start; gap: .7rem; margin-block: .4rem; overflow-wrap: anywhere; }

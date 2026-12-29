@@ -271,6 +271,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     const observer = new ResizeObserver(() => onResize(root.clientWidth));
     observer.observe(root);
     observer.observe(content);
+    if (scrollRef.current) observer.observe(scrollRef.current);
     const pointer = window.matchMedia('(pointer: coarse)');
     const coarseChange = () => setCoarse(pointer.matches);
     coarseChange();
@@ -285,7 +286,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     // Saving a clipping into the page we are reading advances its version. Keep the receipt, not any old selection.
     if (panel.mode !== 'done' || panel.action !== 'appunti') show({ mode: 'closed' });
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     revealRef.current = null;
     const changed = previousVersion.current !== source.version;
     previousVersion.current = source.version;
@@ -545,8 +546,12 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         })}
         {items.links.map((link) => (
           <li key={link.linkId} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
-            <p className="nr-item-head"><span className="nr-kind" data-kind="message">{link.clipped ? 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'}</span><span className="nr-message">{excerpt(link.message, 160)}</span></p>
-            <button type="button" className="small" data-testid="notebook-reader-open-message" onClick={() => onChat(link)}>
+            <p className="nr-item-head" id={`${id}-message-${link.linkId}`}>
+              <span className="nr-kind" data-kind="message">{link.clipped ? 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'} · messaggio {link.seq}</span>
+              <span className="nr-message">{excerpt(link.message, 160)}</span>
+            </p>
+            <button type="button" className="small" data-testid="notebook-reader-open-message" aria-describedby={`${id}-message-${link.linkId}`}
+              onClick={() => { close(false); onChat(link); }}>
               <Icon name="chat" />Apri nella conversazione
             </button>
           </li>
