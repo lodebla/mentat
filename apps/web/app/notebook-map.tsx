@@ -113,7 +113,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     );
   };
 
-  const sourceGroup = ({ sourceId, title, format }: Source) => {
+  const sourceGroup = ({ sourceId, title, format, figures, recognized, searchable }: Source) => {
     const own = bySource.get(sourceId);
     const appunti = format === 'appunti';
     const headingId = `${base}-s-${sourceId}`;
@@ -124,7 +124,9 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
             <Icon name={appunti ? 'book' : 'archive'} />
             <span>{title}</span>
           </h3>
-          {!appunti && <span className="notebook-group-count">{format.toUpperCase()}</span>}
+          {!appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
+            : !figures ? 'Testo cercabile' : recognized === figures ? 'Testo delle immagini cercabile'
+              : recognized ? `Testo cercabile in ${recognized} immagini su ${figures}` : 'Solo il testo originale è cercabile'}</span>}
           <button type="button" className="small notebook-group-open" data-testid={`notebook-source-${sourceId}`} aria-describedby={headingId} onClick={() => onSource(sourceId)}>
             <Icon name="arrowRight" />Apri la fonte
           </button>

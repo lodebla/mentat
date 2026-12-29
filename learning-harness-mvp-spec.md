@@ -1794,13 +1794,19 @@ In futuro la correttezza può migliorare con fonti esterne citate (§15.7) e con
 
 Ogni Learning Project ha un **Notebook personale**. Lo studente vi importa PDF, link HTTPS pubblici, Markdown, documenti di testo e di Office, ePub, immagini o testo incollato. La copia non si aggiorna se cambia l’originale.
 
+Nello stesso progetto, un file con lo stesso contenuto byte per byte, anche rinominato, o lo stesso testo incollato dà un errore che indica la copia già presente. Per i link contano insieme indirizzo finale e contenuto. Due edizioni diverse con lo stesso titolo rimangono distinte e hanno nomi riconoscibili. Dopo la rimozione si può importare di nuovo.
+
+Il Notebook prova a riconoscere il testo nelle immagini e nelle scansioni. Lo studente può disattivare il riconoscimento durante l’importazione. Nella mappa vede se il testo è cercabile. Nel lettore può controllare l’esito di ogni immagine e confrontare la trascrizione automatica con la figura. L’OCR può sbagliare, anche su cifre, negazioni e ordine delle colonne. Un risultato vuoto non prova che le parole non siano nella fonte.
+
 L'ispirazione è vicina a NotebookLM e a progetti open source come **Open Notebook**, ma integrata direttamente nel ciclo di apprendimento.
 
 La mappa affianca ogni passaggio al messaggio che lo usa. Si può partire dalla fonte o dalla conversazione, anche quando due brani hanno lo stesso testo. **Chiedi al Tutor** invia la selezione con una richiesta di spiegazione. Una risposta del Tutor indica quali passaggi ha consultato con la ricerca, senza ripetere una sezione «Fonti» sotto ogni turno.
 
+Si può selezionare anche una figura senza testo. Per le citazioni illustrate, la chat mostra l’anteprima apribile e, quando disponibile, il brano riconosciuto. La consultazione di una fonte non è una prova che lo studente sappia spiegarne il contenuto.
+
 Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare, annotare o provare a spiegare un passaggio senza guardarlo e poi confrontarlo con l’originale. I segni e le note hanno elenchi separati.
 
-**Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. La ricerca è testuale e locale; l’indice vettoriale dello schema seguente resta uno sviluppo futuro.
+**Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. Un modello visivo può ricevere anche le immagini collegate alla selezione o ai brani trovati, incluse pagine scansionate (fino a due immagini per richiesta). L’importazione, il riconoscimento e la ricerca non inviano immagini al provider. L’indice vettoriale dello schema seguente resta uno sviluppo futuro.
 
 La raccolta può estendersi a due categorie di contenuti.
 

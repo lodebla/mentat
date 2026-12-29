@@ -56,7 +56,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; imageInput?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
   const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
@@ -70,18 +70,18 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await page.getByTestId('telemetry-choice-submit').click();
   await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
   const roles = ['roadmap_generator', 'tutor', ...(options.generator ? ['artifact_generator'] : [])];
-  const statuses = await page.evaluate(async ({ endpoint, roles: configured }) => {
+  const statuses = await page.evaluate(async ({ endpoint, roles: configured, imageInput }) => {
     const credential = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
     const { credentialId } = await credential.json() as { credentialId: string };
     const results: number[] = [];
-    for (const role of configured) results.push((await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} }) })).status);
+    for (const role of configured) results.push((await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: role === 'tutor' ? { imageInput } : {} }) })).status);
     const disclosures = await (await fetch('/api/account/provider-disclosures')).json() as { role: string; disclosureId: string }[];
     for (const role of configured.filter((entry) => entry !== 'roadmap_generator')) {
       const disclosure = disclosures.find((entry) => entry.role === role)!;
       results.push((await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, disclosureId: disclosure.disclosureId }) })).status);
     }
     return results;
-  }, { endpoint: provider.url, roles });
+  }, { endpoint: provider.url, roles, imageInput: options.imageInput });
   expect(statuses).toEqual([...roles.map(() => 201), ...roles.filter((role) => role !== 'roadmap_generator').map(() => 200)]);
   await page.getByLabel('Argomento').fill(options.topic);
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');

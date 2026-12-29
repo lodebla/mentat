@@ -21,9 +21,16 @@ export type NotebookPassage = Static<typeof NotebookPassageSchema>;
 const source = {
   sourceId: id, version, title, format: Type.String(), url: Type.Optional(Type.String()),
 };
+const recognition = Type.Union([
+  Type.Literal('recognized'), Type.Literal('native'), Type.Literal('off'), Type.Literal('empty'),
+  Type.Literal('failed'), Type.Literal('limit'),
+]);
 export const NotebookDocumentSchema = Type.Object({
   ...source, text: Type.String(),
-  images: Type.Array(Type.Object({ offset: Type.Integer({ minimum: 0 }), alt: Type.String(), dataUrl: Type.String() }, strict)),
+  images: Type.Array(Type.Object({
+    offset: Type.Integer({ minimum: 0 }), alt: Type.String(), dataUrl: Type.String(),
+    ocr: Type.Optional(recognition), ocrEnd: Type.Optional(Type.Integer({ minimum: 1 })),
+  }, strict)),
 }, strict);
 export type NotebookDocument = Static<typeof NotebookDocumentSchema>;
 
@@ -45,17 +52,20 @@ const link = Type.Object({
   ...passage, linkId: id, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }), clipped: Type.Boolean(),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
+  image: Type.Optional(Type.Object({ label: Type.String(), recognized: Type.Boolean() }, strict)),
 }, strict);
 export type NotebookLink = Static<typeof link>;
 export const NotebookSchema = Type.Object({
-  sources: Type.Array(Type.Object(source, strict)), marks: Type.Array(mark), links: Type.Array(link),
+  sources: Type.Array(Type.Object({ ...source, searchable: Type.Boolean(), figures: Type.Integer({ minimum: 0 }), recognized: Type.Integer({ minimum: 0 }) }, strict)),
+  marks: Type.Array(mark), links: Type.Array(link),
 }, strict);
 export type Notebook = Static<typeof NotebookSchema>;
 
+const ocr = Type.Optional(Type.Boolean());
 export const NotebookImportSchema = Type.Union([
-  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 4 * Math.ceil(NOTEBOOK_LIMITS.fileBytes / 3) }) }, strict),
-  Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }) }, strict),
-  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.documentText, pattern: '\\S' }) }, strict),
+  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 4 * Math.ceil(NOTEBOOK_LIMITS.fileBytes / 3) }), ocr }, strict),
+  Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }), ocr }, strict),
+  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.documentText, pattern: '\\S' }), ocr }, strict),
 ]);
 export type NotebookImport = Static<typeof NotebookImportSchema>;
 const markdown = Type.String({ maxLength: PERSONAL_MARKDOWN_LIMIT });

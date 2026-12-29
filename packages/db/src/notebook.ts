@@ -9,6 +9,7 @@ import { indexTerms, matchingParagraphs, rankNotebook, searchTerms, type Noteboo
 
 type Owner = { accountId: string; projectId: string };
 type Source = Omit<NotebookDocument, 'sourceId' | 'version'>;
+type Import = { digest: string; document: Source };
 type Write = Owner & UpdateNotebookRequest & { now: Date };
 const activeProject = `p.id = $1 AND p.account_id = $2 AND NOT EXISTS (
   SELECT 1 FROM (SELECT transition FROM object_lifecycle_events
@@ -18,17 +19,24 @@ const activeProject = `p.id = $1 AND p.account_id = $2 AND NOT EXISTS (
 export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook | null> {
   const result = await pool.query<Notebook>(`SELECT
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'title', s.title, 'format', s.format,
-        'url', s.url, 'version', s.version)) ORDER BY s.created_at, s.id)
-      FROM notebook_sources s WHERE s.project_id = p.id), '[]'::jsonb) AS sources,
+        'url', s.url, 'version', s.version, 'figures', counts.total, 'recognized', counts.readable,
+        'searchable', EXISTS(SELECT 1 FROM notebook_chunks c WHERE c.source_id = s.id))) ORDER BY s.created_at, s.version)
+      FROM notebook_sources s CROSS JOIN LATERAL (SELECT count(*) AS total, count(*) FILTER (WHERE f.to_offset > f.from_offset + 1) AS readable
+        FROM notebook_figures f WHERE f.source_id = s.id) counts WHERE s.project_id = p.id), '[]'::jsonb) AS sources,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('sourceId', s.id, 'version', m.version, 'start', m.from_offset, 'end', m.to_offset,
         'markId', m.id, 'kind', m.kind, 'note', m.note, 'quote', m.quote) ORDER BY s.created_at, m.from_offset, m.id)
       FROM notebook_sources s JOIN notebook_marks m ON m.source_id = s.id WHERE s.project_id = p.id), '[]'::jsonb) AS marks,
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'version', l.version, 'start', l.from_offset,
         'linkId', l.id, 'clipped', l.entry_id IS NOT NULL AND e.author = 'tutor',
         'end', l.to_offset, 'quote', l.quote, 'entryId', e.id, 'sessionId', e.session_id, 'seq', e.seq, 'author', e.author,
-        'message', left(e.text, 220), 'markId', l.mark_id)) ORDER BY e.seq DESC, l.from_offset, l.id)
+        'message', left(e.text, 220), 'markId', l.mark_id,
+        'image', CASE WHEN f.slot IS NOT NULL THEN jsonb_build_object('label', f.label, 'recognized', f.to_offset > f.from_offset + 1) END
+        )) ORDER BY e.seq DESC, l.from_offset, l.id)
       FROM notebook_sources s JOIN notebook_links l ON l.source_id = s.id
       JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)
+      LEFT JOIN LATERAL (SELECT slot, label, from_offset, to_offset FROM notebook_figures
+        WHERE source_id = s.id AND l.version = s.version AND from_offset < l.to_offset AND to_offset > l.from_offset
+        ORDER BY from_offset LIMIT 1) f ON true
       WHERE s.project_id = p.id AND e.project_id = p.id AND e.delivery_status = 'delivered'), '[]'::jsonb) AS links
     FROM projects p WHERE ${activeProject}`, [owner.projectId, owner.accountId]);
   return result.rows[0] ?? null;
@@ -68,13 +76,13 @@ export async function saveNotebookReads(client: PoolClient, projectId: string, t
     ON CONFLICT DO NOTHING`, [projectId, turnId, JSON.stringify(hits)]);
 }
 
-async function persistDocument(client: PoolClient, scope: Write, sourceId: string, source: Source, previous?: NotebookDocument) {
+async function persistDocument(client: PoolClient, scope: Write, sourceId: string, source: Source, previous?: NotebookDocument, digest?: string) {
   const { rows: [saved] } = await client.query<{ version: number }>(
-    `INSERT INTO notebook_sources (id, project_id, title, format, url, body, images, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+    `INSERT INTO notebook_sources (id, project_id, title, format, url, body, images, created_at, content_digest)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
      ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body, images = EXCLUDED.images, version = EXCLUDED.version
      WHERE notebook_sources.project_id = EXCLUDED.project_id AND notebook_sources.format = 'appunti' RETURNING version`,
-    [sourceId, scope.projectId, source.title, source.format, source.url ?? null, source.text, JSON.stringify(source.images), scope.now]);
+    [sourceId, scope.projectId, source.title, source.format, source.url ?? null, source.text, JSON.stringify(source.images), scope.now, digest ?? null]);
   if (!saved) throw new Error('Invalid notebook source identity');
   if (previous) {
     const anchors = await client.query<{ id: string; start: number; quote: string }>(
@@ -89,8 +97,15 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
         FROM jsonb_to_recordset($2::jsonb) r(id uuid, start integer) WHERE l.id = r.id AND l.source_id = $3`, [saved.version, updates, sourceId]);
     }
     await client.query('DELETE FROM notebook_chunks WHERE source_id = $1', [sourceId]);
+    if (previous.images.length) await client.query('DELETE FROM notebook_figures WHERE source_id = $1', [sourceId]);
   }
-  const chunks = notebookChunks(source.text, source.title);
+  if (source.images.length) {
+    const figures = source.images.map(({ offset, alt, ocrEnd }, slot) => ({ slot, start: offset, end: ocrEnd ?? offset + 1, label: alt || `Immagine ${slot + 1}` }));
+    await client.query(`INSERT INTO notebook_figures (source_id, slot, from_offset, to_offset, label)
+      SELECT $1, f.slot, f.start, f."end", f.label FROM jsonb_to_recordset($2::jsonb) f(slot integer, start integer, "end" integer, label text)`,
+    [sourceId, JSON.stringify(figures)]);
+  }
+  const chunks = notebookChunks(source);
   if (chunks.length) await client.query(`INSERT INTO notebook_chunks (source_id, from_offset, to_offset, body, terms)
     SELECT $1, c.start, c."end", c.body, to_tsvector('simple', c.words)
     FROM jsonb_to_recordset($2::jsonb) c(start integer, "end" integer, body text, words text)`, [sourceId, JSON.stringify(chunks)]);
@@ -102,7 +117,25 @@ function changed(factId: string): CommandOutcome {
   return { kind: 'conflict', conflictType: 'notebook_changed', factId, message: 'Gli Appunti sono cambiati. Conserva la tua bozza e riapri la versione aggiornata.' };
 }
 
-async function applyChange(scope: CommandScope, input: Write, imported?: Source): Promise<CommandOutcome> {
+async function duplicate(db: Pool | PoolClient, projectId: string, digest: string): Promise<CommandOutcome | undefined> {
+  const { rows: [copy] } = await db.query<{ id: string; title: string }>(
+    'SELECT id, title FROM notebook_sources WHERE project_id = $1 AND content_digest = $2', [projectId, digest]);
+  if (copy) return { kind: 'conflict', conflictType: 'notebook_duplicate', factId: copy.id,
+    message: `Esiste già una copia identica in questo progetto: «${copy.title}».` };
+}
+
+/** Assign once under the project lock. A removal must never renumber the copies the learner already knows. */
+async function distinctTitle(client: PoolClient, projectId: string, title: string): Promise<string> {
+  const prefix = title.slice(0, 236).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  const { rows } = await client.query<{ title: string }>('SELECT title FROM notebook_sources WHERE project_id = $1 AND starts_with(title, $2)', [projectId, prefix]);
+  const used = new Set(rows.map((row) => row.title));
+  if (!used.has(title) && title !== 'Appunti.md') return title;
+  let n = 2;
+  while (used.has(`${prefix} · ${n}`)) n++;
+  return `${prefix} · ${n}`;
+}
+
+async function applyChange(scope: CommandScope, input: Write, imported?: Import): Promise<CommandOutcome> {
   const { projectId, change, now, commandId } = input;
   const { client } = scope;
   let sourceId: string;
@@ -110,8 +143,12 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
   switch (change.action) {
     case 'import': {
       if (!imported) throw new Error('Missing extracted document');
+      const conflict = await duplicate(client, projectId, imported.digest);
+      if (conflict) return conflict;
+      const source = imported.document;
+      source.title = await distinctTitle(client, projectId, source.title);
       sourceId = randomUUID();
-      await persistDocument(client, input, sourceId, imported);
+      await persistDocument(client, input, sourceId, source, undefined, imported.digest);
       break;
     }
     case 'save':
@@ -188,7 +225,7 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Source)
   return { kind: 'completed', receipt, queueWorkId: null };
 }
 
-export async function updateNotebook(pool: Pool, input: Write, extract: (input: NotebookImport) => Promise<Source>): Promise<CommandOutcome> {
+export async function updateNotebook(pool: Pool, input: Write, prepare: (input: NotebookImport) => Promise<{ digest: string; extract: () => Promise<Source> }>): Promise<CommandOutcome> {
   const { accountId, projectId, commandId, now, change } = input;
   const fields = change.action === 'import' ? change.input : change;
   for (const field of Object.values(fields)) {
@@ -197,20 +234,33 @@ export async function updateNotebook(pool: Pool, input: Write, extract: (input: 
   const serialized = canonicalJson(change);
   const payload = { digest: createHash('sha256').update(serialized).digest('hex') };
   const command = { commandId, accountId, projectId, now, commandType: 'update_notebook', payload };
-  let imported: Source | undefined;
+  let imported: Import | undefined;
   if (change.action === 'import') {
     const { rows: [owner] } = await pool.query<{ replay: boolean }>(`SELECT EXISTS(
         SELECT 1 FROM commands WHERE account_id = $2 AND command_id = $3) AS replay
       FROM projects WHERE id = $1 AND account_id = $2`, [projectId, accountId, commandId]);
     if (!owner) return missing;
     if (await isProjectArchived(pool, projectId)) return projectArchivedConflict(projectId);
-    if (!owner.replay) imported = await extract(change.input);
+    if (!owner.replay) {
+      // Fetch and OCR outside the project lock. Replays take precedence even when another caller just committed.
+      const copy = await prepare(change.input);
+      if (await duplicate(pool, projectId, copy.digest)) {
+        // The copy seen before locking may have been removed or replaced. Never cite a stale id.
+        return runCommand(pool, command, async ({ client }) => await duplicate(client, projectId, copy.digest) ?? {
+          kind: 'conflict', conflictType: 'notebook_changed', factId: projectId,
+          message: 'La copia precedente è stata rimossa durante il caricamento. Riprova a importare la fonte.',
+        });
+      }
+      imported = { digest: copy.digest, document: await copy.extract() };
+    }
   }
   return runCommand(pool, command, (scope) => applyChange(scope, input, imported));
 }
 
 export async function hasNotebook(pool: Pool, projectId: string): Promise<boolean> {
-  const result = await pool.query('SELECT 1 FROM notebook_sources WHERE project_id = $1 AND body <> $2 LIMIT 1', [projectId, '']);
+  const result = await pool.query(`SELECT 1 FROM notebook_sources s WHERE s.project_id = $1 AND (
+    EXISTS(SELECT 1 FROM notebook_chunks c WHERE c.source_id = s.id)
+    OR EXISTS(SELECT 1 FROM notebook_marks m WHERE m.source_id = s.id AND m.version = s.version AND m.kind = 'note')) LIMIT 1`, [projectId]);
   return Boolean(result.rowCount);
 }
 
@@ -265,4 +315,46 @@ export async function searchNotebook(pool: Pool, input: Owner & { turnId: string
   } finally {
     client.release();
   }
+}
+
+/** A thumbnail is addressed by a delivered citation, not by an arbitrary file or a slot supplied by the browser. */
+export async function readNotebookLinkImage(pool: Pool, input: Owner & { linkId: string }): Promise<string | null> {
+  const { rows } = await pool.query<{ pixels: string }>(`SELECT s.images -> f.slot ->> 'dataUrl' AS pixels
+    FROM projects p JOIN notebook_sources s ON s.project_id = p.id
+    JOIN notebook_links l ON l.source_id = s.id AND l.version = s.version
+    JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)
+    JOIN notebook_figures f ON f.source_id = s.id AND f.from_offset < l.to_offset AND f.to_offset > l.from_offset
+    WHERE ${activeProject} AND l.id = $3 AND e.project_id = p.id AND e.delivery_status = 'delivered'
+    ORDER BY f.from_offset LIMIT 1`, [input.projectId, input.accountId, input.linkId]);
+  return rows[0]?.pixels ?? null;
+}
+
+/** Re-resolve the current selections and search hits before each provider request; never persist the pixels with a read. */
+export async function notebookTurnImages(pool: Pool, input: Owner & {
+  turnId: string; selectedEntries: string[]; hits: readonly NotebookHit[]; visual: boolean;
+}) {
+  if (!input.selectedEntries.length && !input.hits.length) return [];
+  const passages = input.hits.map(({ sourceId, version, start, end }, rank) => ({ sourceId, version, start, end, rank }));
+  const { rows } = await pool.query<NotebookPassage & { title: string; label: string; recognized: boolean; selected: string | null; pixels: string | null }>(`
+    WITH wanted AS (
+      SELECT l.source_id, l.version, l.from_offset, l.to_offset, l.quote AS selected, -e.seq AS priority
+        FROM notebook_links l JOIN tutor_entries e ON e.id = l.entry_id
+        JOIN tutor_turns t ON t.id = $3 AND t.session_id = e.session_id
+        WHERE e.id = ANY($4::uuid[]) AND e.project_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered' AND e.from_notebook
+      UNION ALL
+      SELECT h."sourceId", h.version, h.start, h."end", NULL, h.rank
+        FROM jsonb_to_recordset($5::jsonb) h("sourceId" uuid, version integer, start integer, "end" integer, rank integer)
+    ), matching AS (
+      SELECT DISTINCT ON (w.source_id, f.slot) w.*, f.slot, f.label, f.to_offset > f.from_offset + 1 AS recognized
+      FROM wanted w JOIN LATERAL (SELECT * FROM notebook_figures WHERE source_id = w.source_id
+        AND from_offset < w.to_offset AND to_offset > w.from_offset ORDER BY from_offset LIMIT 1) f ON true
+      ORDER BY w.source_id, f.slot, w.priority
+    )
+    SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end", m.label, m.recognized, m.selected,
+      CASE WHEN $6::boolean AND row_number() OVER (ORDER BY m.priority, m.source_id, m.slot) <= 2 THEN s.images -> m.slot ->> 'dataUrl' END AS pixels
+    FROM projects p JOIN tutor_turns t ON t.project_id = p.id AND t.account_id = $2 AND t.id = $3 AND t.status = 'running'
+    JOIN notebook_sources s ON s.project_id = p.id JOIN matching m ON m.source_id = s.id AND m.version = s.version
+    WHERE ${activeProject} ORDER BY m.priority, m.source_id, m.slot`,
+  [input.projectId, input.accountId, input.turnId, input.selectedEntries, JSON.stringify(passages), input.visual]);
+  return rows;
 }

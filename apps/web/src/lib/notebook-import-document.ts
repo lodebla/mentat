@@ -97,6 +97,7 @@ const MIME: Record<ImageType, string> = { png: 'image/png', jpeg: 'image/jpeg', 
 export class DocumentBuilder {
   readonly #parts: string[] = [];
   readonly #images: NotebookImage[] = [];
+  readonly nativeText = new Map<number, string>();
   readonly #notices = new Set<string>();
   #length = 0;
   #pendingBreaks = 0;
@@ -122,7 +123,7 @@ export class DocumentBuilder {
     this.#append(clean);
   }
 
-  image(bytes: Uint8Array, alt: string): void {
+  image(bytes: Uint8Array, alt: string, printed?: string): void {
     if (this.#truncated) return;
     const type = sniffImage(bytes);
     const label = cleanLabel(alt, MAX_ALT_CHARACTERS);
@@ -143,6 +144,7 @@ export class DocumentBuilder {
       return;
     }
     this.#imageCharacters += dataUrlLength;
+    if (printed) this.nativeText.set(this.#images.length, printed);
     this.#images.push({ offset: this.#length, alt: label, dataUrl: `data:${MIME[type]};base64,${Buffer.from(bytes).toString('base64')}` });
     this.#append(IMAGE_PLACEHOLDER);
   }

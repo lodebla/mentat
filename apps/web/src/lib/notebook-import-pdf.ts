@@ -72,7 +72,7 @@ export async function appendPdf(builder: DocumentBuilder, bytes: Uint8Array): Pr
             const target = canvas as unknown as HTMLCanvasElement;
             await page.render({ canvas: target, viewport }).promise;
             builder.break(2);
-            builder.image(await canvas.encode('jpeg', FACSIMILE_QUALITY), `Pagina ${number}`);
+            builder.image(await canvas.encode('jpeg', FACSIMILE_QUALITY), `Pagina ${number}`, text);
             if (builder.imageBudgetExhausted) facsimilesStoppedAt = number;
           }
         }

@@ -15,6 +15,7 @@ import type { CatalogPrice } from '@mentat/engine';
 import type { ModelConfigurationRequest, ProviderApi } from '@mentat/contract';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import * as anthropicMessages from '@earendil-works/pi-ai/api/anthropic-messages';
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions';
 import * as openaiResponses from '@earendil-works/pi-ai/api/openai-responses';
@@ -90,6 +91,12 @@ export function createPiModelSession(input: {
     : configuration.provider === 'openai'
       ? openaiProvider().getModels().find((candidate) => candidate.id === configuration.model)
       : undefined;
+  // An arbitrary compatible endpoint is text-only unless its operator declares vision support.
+  const inputs = configuration.accessMode === 'subscription'
+    ? openaiCodexProvider().getModels().find((candidate) => candidate.id === configuration.model)?.input
+    : catalog?.input;
+  const visual = configuration.role === 'tutor' && configuration.parameters.imageInput !== false
+    && (inputs?.includes('image') ?? configuration.parameters.imageInput === true);
   const model: Model<Api> = {
     ...(catalog ?? {}),
     id: configuration.model,
@@ -98,7 +105,7 @@ export function createPiModelSession(input: {
     provider: configuration.provider,
     baseUrl,
     reasoning: catalog?.reasoning ?? Boolean(configuration.parameters.reasoningEffort),
-    input: ['text'],
+    input: visual ? ['text', 'image'] : ['text'],
     cost: catalog?.cost ?? ZERO_COST,
     contextWindow: catalog?.contextWindow ?? 128_000,
     maxTokens: catalog?.maxTokens ?? 4_096,
