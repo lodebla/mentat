@@ -1804,7 +1804,9 @@ La mappa affianca ogni passaggio al messaggio che lo usa. Si può partire dalla 
 
 Si può selezionare anche una figura senza testo. Per le citazioni illustrate, la chat mostra l’anteprima apribile e, quando disponibile, il brano riconosciuto. La consultazione di una fonte non è una prova che lo studente sappia spiegarne il contenuto.
 
-Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare, annotare o provare a spiegare un passaggio senza guardarlo e poi confrontarlo con l’originale. I segni e le note hanno elenchi separati.
+Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare o annotare un passaggio. I segni e le note hanno elenchi separati.
+
+**A parole tue** è facoltativo e senza voto. Nasconde fonte e chat mentre lo studente prova a spiegare un brano. Si può anche rileggere senza rispondere. Dopo il confronto con l’originale, la prima stesura resta consultabile durante le correzioni. Si può salvare come nota la versione scelta o una domanda su ciò che manca. Nessuna risposta, anche se coincide con il testo, vale come prova di padronanza o cambia il calendario dei ripassi.
 
 **Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. Un modello visivo può ricevere anche le immagini collegate alla selezione o ai brani trovati, incluse pagine scansionate (fino a due immagini per richiesta). L’importazione, il riconoscimento e la ricerca non inviano immagini al provider. L’indice vettoriale dello schema seguente resta uno sviluppo futuro.
 

@@ -48,7 +48,8 @@ Nel testo, il segno della chat mostra i messaggi collegati con il loro numero. N
 
 Una selezione apre **Evidenzia**, **Sottolinea**, **Annota**, **Chiedi al Tutor**, **Salva in Appunti** e **A parole tue**.
 Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio porta alle azioni ed Esc le chiude.
-**A parole tue** copre il brano mentre lo studente lo spiega, poi propone il confronto con l’originale e il salvataggio facoltativo come nota, senza voto.
+**A parole tue** nasconde la fonte e la chat mentre provi a spiegare il testo selezionato. Se non ti viene in mente nulla, scegli **Rileggi il brano** senza scrivere. Nel confronto puoi correggere la spiegazione e riaprire **Primo tentativo**, oppure scegliere **Il brano non basta** e scrivere un dubbio.
+La prova è facoltativa. Anche se ripeti il brano, non ricevi voti e non cambiano i ripassi. Solo se salvi, il Tutor può cercare la nota con il testo scelto: la spiegazione attuale o il dubbio, non entrambi. Se la fonte cambia nel frattempo, copia il testo prima di chiudere. Se manca la conferma, **Riprova** ripete lo stesso salvataggio senza duplicare la nota.
 
 Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
 I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.

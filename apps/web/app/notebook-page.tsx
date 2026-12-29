@@ -9,6 +9,7 @@ import { citationPath, notebookAddress } from './notebook-navigation';
 import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
 import { NotebookReader } from './notebook-reader';
+import { NotebookRecallDialog } from './notebook-recall-dialog';
 import { PreparationConversation, PreparationLog } from './preparation-conversation';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorConversation, type AwayView } from './tutor-conversation';
@@ -166,6 +167,8 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const [document, setDocument] = useState<NotebookDocument>();
   const [loadError, setLoadError] = useState(false);
   const [question, setQuestion] = useState<{ passage: NotebookPassage; text: string }>();
+  // The reader can be replaced while another tab edits Appunti. Keep the original passage with the draft.
+  const [recall, setRecall] = useState<{ passage: NotebookPassage; quote: string }>();
   const [choosing, setChoosing] = useState(false);
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -290,12 +293,13 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const original = obsolete ? target ?? data?.links.find(matchesFocus) ?? data?.marks.find(matchesFocus) : null;
   const leave = () => { window.location.hash = projectHomeHash(projectId); };
   return <dialog ref={dialog} className="notebook-page" data-testid="notebook-page" aria-label="Notebook personale" onCancel={(event) => {
+    if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (historical) returnToList();
     else if (selected) go('');
     else leave();
   }}>
-    <header className="nb-head">
+    <header className="nb-head" aria-hidden={recall && true}>
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
@@ -309,7 +313,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
     {error && <p role="alert" className="nb-status">{error} <button type="button" data-testid="notebook-retry" onClick={() => void refresh()}>Riprova</button></p>}
-    <div className="nb-panes" ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
+    <div className="nb-panes" aria-hidden={recall && true} ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
       <section className="nb-paper" aria-label="Fonti e lettura">
         {loadError && <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>}
         {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
@@ -324,6 +328,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
               {page.format === 'appunti' && page.version === selected.version && !focus && !historical && <PreviousMarks page={page} marks={data.marks} home={home} />}
               <NotebookReader key={historical?.markId ?? page.sourceId} document={page} marks={data.marks} links={data.links}
                 focus={obsolete || page.version !== selected.version ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
+                onExplain={(passage, quote) => { setMessage(''); setRecall({ passage, quote }); }}
                 reattach={historical && { mark: historical, cancel: returnToList }}
                 onChange={async (update) => {
                   await change(update);
@@ -358,5 +363,12 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
       </aside>
     </div>
     {importing && <ImportSources onOpen={go} onClose={() => setImporting(false)} />}
+    {recall && <NotebookRecallDialog passage={recall.passage} quote={recall.quote}
+      stale={selected?.sourceId !== recall.passage.sourceId || selected.version !== recall.passage.version}
+      onClose={() => setRecall(undefined)} onSave={async (note, message) => {
+        await change({ action: 'mark', kind: 'note', passage: recall.passage, note });
+        setRecall(undefined);
+        setMessage(message);
+      }} />}
   </dialog>;
 }
