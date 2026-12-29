@@ -6,6 +6,7 @@ import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
 import { citationPath } from './notebook-navigation';
+import { NoteExcerpt } from './notebook-origin';
 import { quoteMarkdown } from './notebook-reader-text';
 
 interface ProjectNotes {
@@ -94,32 +95,39 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
   const current = useContext(CurrentCitation);
   const links = notes?.byEntry.get(entryId);
   if (!notes || !links?.length) return null;
-  const render = (items: NotebookLink[], label: string) => {
+  const render = (items: NotebookLink[]) => {
     if (!items.length) return null;
     const citations = items.map((link, index) => {
-      const title = notes.titles.get(link.sourceId);
+      const title = notes.titles.get(link.sourceId)!;
       const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
       const selected = current?.linkId === link.linkId;
-      const source = <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
-        aria-current={selected ? 'location' : undefined} ref={selected ? current.reveal : undefined}
-        data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
-        <Icon name="link" /><span>{items.length > 1 && `${index + 1}. `}{title}{link.markId && ' · nota'}{link.image ? ` · ${link.image.label}` : items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
-      </a>;
-      if (!link.image || link.clipped) return <span key={link.linkId}>{source}</span>;
-      return <div key={link.linkId} className="nb-illustration">
-        <PictureLink projectId={notes.projectId} linkId={link.linkId} label={link.image.label} title={title!} />
-        <div>{source}
-          {link.image.recognized && <span>Testo riconosciuto (OCR)</span>}
-          {link.author === 'tutor' && link.quote !== '\uFFFC' && <q>{quote}</q>}
+      const picture = !link.clipped && link.image;
+      const label = link.clipped ? 'Salvato in' : link.author === 'learner' ? 'Brano inviato'
+        : link.via === 'selection' ? 'Immagine indicata da te' : link.via ? 'Ricerca del Tutor' : 'Collegamento precedente';
+      return <div key={link.linkId} className={picture ? 'nb-illustration' : 'notebook-reference'}>
+        {picture && <PictureLink projectId={notes.projectId} linkId={link.linkId} label={picture.label} title={title} />}
+        <div>
+          <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+            aria-current={selected ? 'location' : undefined} ref={selected ? current.reveal : undefined}
+            data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
+            <Icon name="link" /><span>{items.length > 1 && `${index + 1}. `}{label} · {title}{picture && ` · ${picture.label}`}</span>
+          </a>
+          {picture && picture.recognized && <span>Testo riconosciuto (OCR)</span>}
+          {link.author === 'tutor' && !link.clipped && link.quote !== '\uFFFC' && <q>{quote}</q>}
+          <NoteExcerpt link={link} />
         </div>
       </div>;
     });
-    return items.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
-      : <details className="notebook-citations" open={items.some((item) => item.image) || undefined}><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
-        {items.length} {items[0]!.clipped ? 'ritagli negli Appunti' : 'passaggi consultati'}</summary>{citations}</details>;
+    if (items.length === 1) return <div className="notebook-citations">{citations}</div>;
+    const clips = items[0]!.clipped;
+    return <details className="notebook-citations" open={items.some((item) => item.image || item.via === 'note') || undefined}>
+      <summary data-testid={`notebook-citations-${entryId}${clips ? '-clips' : ''}`}>
+        {items.length} {clips ? 'ritagli negli Appunti' : 'passaggi del Notebook'}
+      </summary>
+      {citations}
+    </details>;
   };
-  return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}
-    {render(links.filter((link) => link.clipped), 'Salvato in')}</>;
+  return <>{render(links.filter((link) => !link.clipped))}{render(links.filter((link) => link.clipped))}</>;
 }
 
 function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; entryId?: string; testId: string; children: ReactNode }) {
@@ -155,7 +163,11 @@ export function SaveTutorSelection() {
       const range = selection.getRangeAt(0);
       const node = range.commonAncestorContainer;
       const entry = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.tutor-entry[data-author="tutor"]');
-      if (!entry?.dataset.entryId || !root.contains(entry)) { setClip(undefined); return; }
+      if (!entry?.dataset.entryId || !root.contains(entry)
+          || Array.from(entry.querySelectorAll('.notebook-citations')).some((refs) => range.intersectsNode(refs))) {
+        setClip(undefined);
+        return;
+      }
       const text = selection.toString().trim();
       if (!text) { setClip(undefined); return; }
       const bounds = range.getBoundingClientRect();

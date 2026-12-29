@@ -29,10 +29,12 @@ export async function readNotebook(pool: Pool, owner: Owner): Promise<Notebook |
     COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('sourceId', s.id, 'version', l.version, 'start', l.from_offset,
         'linkId', l.id, 'clipped', l.entry_id IS NOT NULL AND e.author = 'tutor',
         'end', l.to_offset, 'quote', l.quote, 'entryId', e.id, 'sessionId', e.session_id, 'seq', e.seq, 'author', e.author,
-        'message', left(e.text, 220), 'markId', l.mark_id,
+        'message', left(e.text, 220), 'markId', l.mark_id, 'via', l.via,
+        'note', substr(m.note, l.note_position, l.note_length),
         'image', CASE WHEN f.slot IS NOT NULL THEN jsonb_build_object('label', f.label, 'recognized', f.to_offset > f.from_offset + 1) END
         )) ORDER BY e.seq DESC, l.from_offset, l.id)
       FROM notebook_sources s JOIN notebook_links l ON l.source_id = s.id
+      LEFT JOIN notebook_marks m ON m.id = l.mark_id AND m.source_id = s.id
       JOIN tutor_entries e ON e.id = l.entry_id OR (e.turn_id = l.turn_id AND e.author = 'tutor' AND NOT e.interrupted)
       LEFT JOIN LATERAL (SELECT slot, label, from_offset, to_offset FROM notebook_figures
         WHERE source_id = s.id AND l.version = s.version AND from_offset < l.to_offset AND to_offset > l.from_offset
@@ -67,13 +69,47 @@ export async function linkNotebookPassage(client: PoolClient, entryId: string, p
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), passage.sourceId, passage.version, passage.start, passage.end, quote, entryId]);
 }
 
+/** Under the project lock, check the exact bounded copy that supplied each read. A missing note is not a document hit. */
 export async function saveNotebookReads(client: PoolClient, projectId: string, turnId: string, hits: readonly NotebookHit[]) {
-  await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id)
-    SELECT gen_random_uuid(), $2, s.id, r.version, r.start, r."end", r.text, m.id
-    FROM jsonb_to_recordset($3::jsonb) r("sourceId" uuid, version integer, start integer, "end" integer, text text, "markId" uuid)
-    JOIN notebook_sources s ON s.id = r."sourceId" AND s.project_id = $1
-    LEFT JOIN notebook_marks m ON m.id = r."markId" AND m.source_id = s.id
-    ON CONFLICT DO NOTHING`, [projectId, turnId, JSON.stringify(hits)]);
+  // The index is replaced together with the document. Re-read only the covering chunk, not up to the complete file.
+  const { rows } = await client.query<{ idx: number; base: number; body: string; pos: number | null; size: number | null }>(`
+    WITH wanted AS (
+      SELECT r.*, t.session_id FROM jsonb_to_recordset($3::jsonb) r(idx integer, "sourceId" uuid, version integer,
+        start integer, "end" integer, "markId" uuid, note text, "selectedEntryId" uuid)
+      JOIN notebook_sources s ON s.id = r."sourceId" AND s.project_id = $1 AND s.version = r.version
+      JOIN projects p ON p.id = s.project_id
+      JOIN tutor_turns t ON t.id = $2 AND t.project_id = p.id AND t.account_id = p.account_id AND t.status = 'running'
+    )
+    SELECT w.idx, c.from_offset AS base, c.body, NULL::integer AS pos, NULL::integer AS size
+    FROM wanted w CROSS JOIN LATERAL (
+      SELECT from_offset, body FROM notebook_chunks WHERE source_id = w."sourceId"
+        AND from_offset BETWEEN w."end" - $4 AND w.start AND to_offset >= w."end" ORDER BY from_offset DESC LIMIT 1
+    ) c WHERE w."markId" IS NULL AND w.note IS NULL AND w."selectedEntryId" IS NULL
+    UNION ALL
+    SELECT w.idx, m.from_offset, m.quote, strpos(m.note, w.note), char_length(w.note)
+    FROM wanted w JOIN notebook_marks m ON m.id = w."markId" AND m.source_id = w."sourceId" AND m.version = w.version
+    WHERE m.kind = 'note' AND m.from_offset = w.start AND w."selectedEntryId" IS NULL
+    UNION ALL
+    SELECT w.idx, l.from_offset, l.quote, NULL, NULL
+    FROM wanted w JOIN notebook_links l ON l.source_id = w."sourceId" AND l.version = w.version
+      AND l.from_offset = w.start AND l.to_offset = w."end"
+    JOIN tutor_entries e ON e.id = l.entry_id AND e.session_id = w.session_id AND e.project_id = $1
+    WHERE e.id = w."selectedEntryId" AND w."markId" IS NULL AND w.note IS NULL AND e.author = 'learner' AND e.from_notebook AND e.delivery_status = 'delivered'`,
+  [projectId, turnId, JSON.stringify(hits.map(({ sourceId, version, start, end, markId, note, selectedEntryId }, idx) =>
+    ({ idx, sourceId, version, start, end, markId, note, selectedEntryId }))), READ_PASSAGE_CHARS]);
+  const verified = [];
+  for (const { idx, base, body, pos, size } of rows) {
+    const { sourceId, version, start, end, text, markId, selectedEntryId } = hits[idx]!;
+    if (start < base || text.length !== end - start || !text.trim() || !text.isWellFormed() || !body.startsWith(text, start - base)) continue;
+    if (markId && (!pos || !size)) continue;
+    const via = selectedEntryId ? 'selection' : markId ? 'note' : 'search';
+    verified.push({ sourceId, version, start, end, text, markId, via, pos, size });
+  }
+  if (!verified.length) return;
+  await client.query(`INSERT INTO notebook_links (id, turn_id, source_id, version, from_offset, to_offset, quote, mark_id, via, note_position, note_length)
+    SELECT gen_random_uuid(), $1, r."sourceId", r.version, r.start, r."end", r.text, r."markId", r.via, r.pos, r.size
+    FROM jsonb_to_recordset($2::jsonb) r("sourceId" uuid, version integer, start integer, "end" integer, text text, "markId" uuid,
+      via text, pos integer, size integer) ON CONFLICT DO NOTHING`, [turnId, JSON.stringify(verified)]);
 }
 
 async function persistDocument(client: PoolClient, scope: Write, sourceId: string, source: Source, previous?: NotebookDocument, digest?: string) {
@@ -236,7 +272,10 @@ async function applyChange(scope: CommandScope, input: Write, imported?: Import)
       const result = change.action === 'unmark'
         ? await client.query<{ source_id: string }>(`DELETE FROM notebook_marks m USING notebook_sources s
             WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 RETURNING m.source_id`, [markId, projectId])
-        : await client.query<{ source_id: string }>(`UPDATE notebook_marks m SET note = $3, note_terms = to_tsvector('simple', $4) FROM notebook_sources s
+        : await client.query<{ source_id: string }>(`WITH detached AS (
+            UPDATE notebook_links l SET mark_id = NULL FROM notebook_marks m JOIN notebook_sources s ON s.id = m.source_id
+            WHERE l.mark_id = m.id AND m.id = $1 AND s.project_id = $2 AND m.kind = 'note' AND m.note <> $3
+          ) UPDATE notebook_marks m SET note = $3, note_terms = to_tsvector('simple', $4) FROM notebook_sources s
             WHERE m.id = $1 AND m.source_id = s.id AND s.project_id = $2 AND m.kind = 'note' RETURNING m.source_id`,
           [markId, projectId, change.note.trim(), indexTerms(change.note).join(' ')]);
       if (!result.rows[0]) return missing;
@@ -291,9 +330,6 @@ export async function hasNotebook(pool: Pool, projectId: string): Promise<boolea
   return Boolean(result.rowCount);
 }
 
-const READ_NOTE_CHARS = 650;
-const NOTE_LEADING_CONTEXT = 200;
-
 export async function searchNotebook(pool: Pool, input: Owner & { turnId: string; query: string }): Promise<NotebookHit[]> {
   const { projectId, accountId, turnId, query } = input;
   const words = searchTerms(query);
@@ -307,31 +343,22 @@ export async function searchNotebook(pool: Pool, input: Owner & { turnId: string
       await client.query('ROLLBACK');
       return [];
     }
-    const chunks = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, c.from_offset AS start, c.to_offset AS "end", c.body AS text
+    const chunks = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, s.format, c.from_offset AS start, c.to_offset AS "end", c.body AS text
       FROM notebook_chunks c JOIN notebook_sources s ON s.id = c.source_id
       WHERE s.project_id = $1 AND c.terms @@ to_tsquery('simple', $2)
       ORDER BY ts_rank_cd(c.terms, to_tsquery('simple', $2)) DESC, s.id, c.from_offset LIMIT 80`, [projectId, words.join(' | ')]);
-    const notes = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end",
+    const notes = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, s.format, m.from_offset AS start, m.to_offset AS "end",
         m.quote AS text, m.id AS "markId", m.note
       FROM notebook_marks m JOIN notebook_sources s ON s.id = m.source_id
       WHERE s.project_id = $1 AND m.kind = 'note' AND m.version = s.version
         AND m.note_terms @@ to_tsquery('simple', $2)
       ORDER BY ts_rank_cd(m.note_terms, to_tsquery('simple', $2)) DESC, m.id LIMIT 20`, [projectId, words.join(' | ')]);
-    const hits = rankNotebook(notes.rows.concat(chunks.rows.map((row) => matchingParagraphs(row, words))), query, 6);
+    const hits = rankNotebook(notes.rows.concat(chunks.rows.flatMap((row) => matchingParagraphs(row, words))), query, 6);
     for (const hit of hits) {
       if (hit.text.length > READ_PASSAGE_CHARS) {
         const end = /[\uDC00-\uDFFF]/.test(hit.text[READ_PASSAGE_CHARS]!) ? READ_PASSAGE_CHARS - 1 : READ_PASSAGE_CHARS;
         hit.text = hit.text.slice(0, end);
         hit.end = hit.start + end;
-      }
-      if (hit.note && hit.note.length > READ_NOTE_CHARS) {
-        let start = 0;
-        for (const match of hit.note.matchAll(/[\p{L}\p{N}]+/gu)) {
-          if (!words.includes(indexTerms(match[0])[0]!)) continue;
-          start = Math.max(0, match.index - NOTE_LEADING_CONTEXT);
-          break;
-        }
-        hit.note = hit.note.slice(start, start + READ_NOTE_CHARS).toWellFormed();
       }
     }
     await client.query('COMMIT');
@@ -362,14 +389,14 @@ export async function notebookTurnImages(pool: Pool, input: Owner & {
 }) {
   if (!input.selectedEntries.length && !input.hits.length) return [];
   const passages = input.hits.map(({ sourceId, version, start, end }, rank) => ({ sourceId, version, start, end, rank }));
-  const { rows } = await pool.query<NotebookPassage & { title: string; label: string; recognized: boolean; selected: string | null; pixels: string | null }>(`
+  const { rows } = await pool.query<NotebookPassage & { title: string; label: string; recognized: boolean; selected: string | null; selectedEntryId: string | null; pixels: string | null }>(`
     WITH wanted AS (
-      SELECT l.source_id, l.version, l.from_offset, l.to_offset, l.quote AS selected, -e.seq AS priority
+      SELECT l.source_id, l.version, l.from_offset, l.to_offset, l.quote AS selected, e.id AS entry_id, -e.seq AS priority
         FROM notebook_links l JOIN tutor_entries e ON e.id = l.entry_id
         JOIN tutor_turns t ON t.id = $3 AND t.session_id = e.session_id
         WHERE e.id = ANY($4::uuid[]) AND e.project_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered' AND e.from_notebook
       UNION ALL
-      SELECT h."sourceId", h.version, h.start, h."end", NULL, h.rank
+      SELECT h."sourceId", h.version, h.start, h."end", NULL, NULL, h.rank
         FROM jsonb_to_recordset($5::jsonb) h("sourceId" uuid, version integer, start integer, "end" integer, rank integer)
     ), matching AS (
       SELECT DISTINCT ON (w.source_id, f.slot) w.*, f.slot, f.label, f.to_offset > f.from_offset + 1 AS recognized
@@ -377,7 +404,7 @@ export async function notebookTurnImages(pool: Pool, input: Owner & {
         AND from_offset < w.to_offset AND to_offset > w.from_offset ORDER BY from_offset LIMIT 1) f ON true
       ORDER BY w.source_id, f.slot, w.priority
     )
-    SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end", m.label, m.recognized, m.selected,
+    SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end", m.label, m.recognized, m.selected, m.entry_id AS "selectedEntryId",
       CASE WHEN $6::boolean AND row_number() OVER (ORDER BY m.priority, m.source_id, m.slot) <= 2 THEN s.images -> m.slot ->> 'dataUrl' END AS pixels
     FROM projects p JOIN tutor_turns t ON t.project_id = p.id AND t.account_id = $2 AND t.id = $3 AND t.status = 'running'
     JOIN notebook_sources s ON s.project_id = p.id JOIN matching m ON m.source_id = s.id AND m.version = s.version

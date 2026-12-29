@@ -64,6 +64,8 @@ const link = Type.Object({
   ...passage, linkId: id, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }), clipped: Type.Boolean(),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
+  via: Type.Optional(Type.Union([Type.Literal('search'), Type.Literal('note'), Type.Literal('selection')])),
+  note: Type.Optional(Type.String()),
   image: Type.Optional(Type.Object({ label: Type.String(), recognized: Type.Boolean() }, strict)),
 }, strict);
 export type NotebookLink = Static<typeof link>;

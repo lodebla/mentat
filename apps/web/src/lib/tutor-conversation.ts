@@ -417,12 +417,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         hits: notebookReads, visual: session.model.input.includes('image'),
       });
       const result = [];
-      for (const { pixels, selected, ...picture } of pictures) {
+      for (const { pixels, selected, selectedEntryId, ...picture } of pictures) {
         const raster = pixels && await notebookRaster(pixels, 'provider');
         const jpeg = raster && raster.bytes.length <= 1_500_000 ? raster.bytes.toString('base64') : undefined;
         if (selected !== null && (jpeg || selected.replaceAll('\uFFFC', '').trim())) {
           const { sourceId, version, title, start, end } = picture;
-          illustratedSelections.push({ sourceId, version, title, start, end, text: selected });
+          illustratedSelections.push({ sourceId, version, title, start, end, text: selected, selectedEntryId: selectedEntryId! });
         }
         result.push(jpeg ? { ...picture, jpeg } : picture);
       }

@@ -4,6 +4,7 @@ import { Fragment, memo, useEffect, useEffectEvent, useId, useLayoutEffect, useM
 import { NOTEBOOK_LIMITS, type NotebookChange, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage } from '@mentat/contract';
 import { Icon } from './icons';
 import { Field, fieldHintIds } from './ui';
+import { linkOrigin } from './notebook-origin';
 import { firstVisibleOffset, passageRects, rangeFor, segmentElements, selectionSpan, type ReaderRect } from './notebook-reader-dom';
 import {
   adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, trimPassage, validSpan,
@@ -547,8 +548,9 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         {items.links.map((link) => (
           <li key={link.linkId} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
             <p className="nr-item-head" id={`${id}-message-${link.linkId}`}>
-              <span className="nr-kind" data-kind="message">{link.clipped ? 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'} · messaggio {link.seq}</span>
+              <span className="nr-kind" data-kind="message">{linkOrigin(link)} · messaggio {link.seq}</span>
               <span className="nr-message">{excerpt(link.message, 160)}</span>
+              {link.note && <span>Nota personale: {excerpt(link.note, 160)}</span>}
             </p>
             <button type="button" className="small" data-testid="notebook-reader-open-message" aria-describedby={`${id}-message-${link.linkId}`}
               onClick={() => { close(false); onChat(link); }}>

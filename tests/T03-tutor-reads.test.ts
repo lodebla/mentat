@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, saveNotebookReads } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -216,6 +216,77 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect((await client.getNotebook(projectId)).links.map((link) => link.sourceId)).toEqual([notes.sourceId]);
     await environment.runCli(['erase', '--session', sessionId]);
     expect(await client.getNotebook(projectId)).toMatchObject({ links: [], sources: [{ sourceId: notes.sourceId }] });
+  }, 120_000);
+
+  it('N06: due note sullo stesso brano non si coprono e due ricerche non duplicano i rinvii', async () => {
+    const projectId = await createReadyProject('Attribuzione');
+    const first = '𝞴: isola la pompa.';
+    const last = 'Controlla la pompa a freddo.';
+    const text = `${first}\n\nPromemoria privato\n\n${last}`;
+    const saved = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: text } });
+    const { sourceId, version } = await client.getNotebookDocument(projectId, saved.refs.sourceId!);
+    const passage = { sourceId, version, start: 0, end: first.length };
+    const a = 'Pompa: prima misura.';
+    const b = 'Pompa: prima isola.';
+    for (const note of [a, b]) {
+      await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', note, passage } });
+    }
+    const sessionId = await activate(projectId);
+    const search = { name: 'search_notebook', args: { query: 'pompa' } };
+    scripts.push([search], [search], [ask]);
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Controlla le due note.' });
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    const sent = requests.at(-1)!;
+    expect(sent).not.toContain('Promemoria privato');
+    expect(sent).toContain(a);
+    expect(sent).toContain(b);
+    expect(sent).toContain(last);
+    const { links, marks } = await client.getNotebook(projectId);
+    expect(links).toHaveLength(3);
+    for (const { markId, note } of marks) {
+      expect(links).toContainEqual(expect.objectContaining({ ...passage, markId, note, quote: first }));
+      await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'unmark', markId } });
+    }
+    expect(links).toContainEqual(expect.objectContaining({ quote: last, start: text.indexOf(last), end: text.length }));
+    const after = await client.getNotebook(projectId);
+    expect(after.links.filter((link) => link.quote === first)).toMatchObject([{ via: 'note' }, { via: 'note' }]);
+    expect(JSON.stringify(after)).not.toContain(a);
+    expect(JSON.stringify(after)).not.toContain(b);
+  }, 120_000);
+
+  it('N06: non registra un brano diverso nello stesso punto, un turno altrui o una vecchia versione', async () => {
+    const projectId = await createReadyProject('Controllo dei rinvii');
+    const otherId = await createReadyProject('Un altro progetto');
+    const text = '𝞴\n\nRisultato 47';
+    const save = async (id: string) => {
+      const { refs } = await client.updateNotebook(id, { commandId: newCommandId(), change: { action: 'append', markdown: text } });
+      const { sourceId, version, title } = await client.getNotebookDocument(id, refs.sourceId!);
+      return { sourceId, version, title, start: text.indexOf('Risultato'), end: text.length, text: 'Risultato 47' };
+    };
+    const hit = await save(projectId);
+    const other = await save(otherId);
+    const sessionId = await activate(projectId);
+    scripts.push([ask]);
+    const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Un primo caso.' });
+    await waitForEvent(projectId, sent.seq, 'conversation_updated');
+    const database = createDatabase(environment.databaseUrl);
+    const tx = await database.pool.connect();
+    try {
+      // Exercise the same lock as the accepted reply, in a rolled-back transaction. No synthetic link survives the test.
+      await tx.query('BEGIN');
+      await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+      const turnId = sent.refs.turnId!;
+      await tx.query("UPDATE tutor_turns SET status='running' WHERE id=$1", [turnId]);
+      await saveNotebookReads(tx, otherId, turnId, [other]);
+      await saveNotebookReads(tx, projectId, turnId, [other, { ...hit, version: hit.version + 1 }, { ...hit, text: 'Risultato 48' },
+        { ...hit, start: hit.start - 1, end: hit.end - 1 }, { ...hit, markId: newCommandId(), note: 'Inesistente' }, hit]);
+      const links = await tx.query('SELECT source_id, version, from_offset, quote FROM notebook_links WHERE turn_id=$1', [turnId]);
+      expect(links.rows).toEqual([{ source_id: hit.sourceId, version: hit.version, from_offset: hit.start, quote: hit.text }]);
+    } finally {
+      await tx.query('ROLLBACK');
+      tx.release();
+      await database.pool.end();
+    }
   }, 120_000);
 
   it('N02: una nota sospesa è esclusa dalla ricerca; ricollegarla non cambia il messaggio che la citava', async () => {

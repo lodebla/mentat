@@ -74,10 +74,12 @@ Una bozza resta scaricabile anche se nel frattempo il documento viene eliminato 
 L’evento `notebook_changed` contiene solo l’identificativo della fonte.
 
 In studio e in ripasso il Tutor può usare `search_notebook` nel solo progetto corrente.
-La ricerca testuale locale restituisce fino a sei passaggi, comprese note e Appunti, al provider configurato.
-Il collegamento mostra che il Tutor ha consultato il brano, non certifica la correttezza né attribuisce singole parole della risposta a una fonte.
-Il collegamento si vede solo col messaggio consegnato e copre solo il testo inviato al provider; le letture di un tentativo scartato non vengono attribuite alla risposta successiva.
-Le altre letture sono raccolte senza ripetizioni in un solo riepilogo espandibile nella chat.
+La ricerca locale restituisce al provider configurato fino a sei risultati per richiesta. Un titolo da solo non seleziona un testo. Se due paragrafi corrispondono, il paragrafo intermedio senza corrispondenze non viene incluso.
+La chat distingue il brano inviato dallo studente, l’immagine indicata, i risultati della ricerca e i ritagli salvati dopo la risposta. Nella mappa il conteggio per chat li separa.
+La nota personale compare accanto al brano a cui si riferisce. Due note sullo stesso brano restano distinte. Entrambi gli estratti mostrano solo il testo inviato al provider.
+Il rinvio permette di controllare l’origine. Non certifica la correttezza della risposta né prova che il Tutor abbia usato quel brano per una particolare affermazione.
+Il rinvio è visibile col messaggio consegnato, se al momento di registrarlo il passaggio è ancora verificabile nel progetto. Una ricerca scartata non passa al tentativo successivo.
+Se una nota viene modificata o eliminata in seguito, il rinvio mantiene il brano e segnala che l’estratto della nota non è più disponibile. Non mostra la nuova nota come se fosse quella consultata. I collegamenti precedenti privi di questa informazione non ricostruiscono l’estratto.
 La rimozione di una fonte elimina indice, segni, note e collegamenti, non i messaggi o i ritagli già salvati altrove.
 La rimozione di una fonte, di un segno o di una nota fa scadere la precedente esportazione dell’account che potrebbe ancora contenerli.
 La cancellazione di una sessione toglie i suoi collegamenti ma non i documenti del progetto.

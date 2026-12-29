@@ -72,7 +72,16 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .nb-illustration > a { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--border); border-radius: var(--r-inner); padding: .2rem; }
 .nb-illustration img { width: 100%; max-height: 8rem; object-fit: contain; }
 .nb-illustration > div { display: grid; gap: .14rem; min-width: 0; }
-.nb-illustration q { font-size: .9rem; line-height: 1.5; color: var(--fg); white-space: pre-line; max-height: 10rem; overflow-y: auto; }
+.notebook-reference + .notebook-reference { margin-block-start: .55rem; }
+.notebook-citations q, .notebook-note { color: var(--fg); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.notebook-citations q, .notebook-note q { white-space: pre-wrap; }
+.notebook-reference > div > q, .nb-illustration > div > q, .notebook-note { display: block; max-height: 10rem; overflow-y: auto; }
+.notebook-note { margin-block-start: .28rem; color: var(--muted); }
+.notebook-note q { color: var(--fg); }
+@media (pointer: coarse) {
+  .notebook-citation { min-height: 44px; align-items: center; }
+  .notebook-citations summary { min-height: 44px; padding-block: .7rem; }
+}
 .notebook-clip { position: fixed; z-index: 15; width: max-content; max-width: 204px; padding: .15rem; background: var(--surface); border-radius: var(--r-inner); border: 1px solid var(--border); box-shadow: var(--shadow-float); font-size: .85rem; overflow-wrap: anywhere; }
 .notebook-clip a { padding: .4rem; display: block; }
 .notebook-clip button { min-height: 40px; }
