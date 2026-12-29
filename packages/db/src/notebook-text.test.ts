@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { notebookMarkdown } from '@mentat/contract';
 import { personalPage, relocatedAnchors } from './notebook-text';
 
 const a = '![Figura](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)';
 const b = '![Figura](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUQAOw==)';
+
+it('un altro ritaglio non cambia la didascalia Markdown né l’ordine dei byte', () => {
+  const first = b.replace('Figura', String.raw`Distanza \[m\] \\ lato`);
+  const input = `$d_1 < d_2$\n\n${first}\n\n${a}`;
+  const original = personalPage(input);
+  const file = notebookMarkdown({ format: 'appunti', ...original });
+  expect(file).toBe(input);
+  expect(personalPage(file + '\n\n> Misura')).toEqual({ ...original, text: original.text + '\n\n> Misura' });
+});
 
 function destination(before: string, after: string, start: number, length: number) {
   const page = personalPage(before);

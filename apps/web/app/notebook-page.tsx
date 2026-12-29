@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { NOTEBOOK_LIMITS, notebookQuestion, type Conversation, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage, type ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { Icon } from './icons';
-import { CurrentCitation, NotebookContext, SaveTutorSelection } from './notebook-context';
+import { CurrentCitation, notebookChanged, NotebookContext, SaveTutorSelection } from './notebook-context';
 import { citationPath, notebookAddress } from './notebook-navigation';
 import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
@@ -179,6 +179,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     linkId: currentId, reveal: (anchor: HTMLAnchorElement | null) => anchor ? revealCitation(anchor) : undefined,
   } : undefined, [currentId, jump]);
   const page = document?.sourceId === sourceId ? document : undefined;
+  const currentPage = page?.version === selected?.version ? page : undefined;
   const editorPage = editing && document?.format === 'appunti' ? document : undefined;
   const preparing = snapshot.roadmap?.status !== 'approved' && !snapshot.focus.sessions.length;
   const visibleChat = preparing ? snapshot.preparation : away?.conversation ?? snapshot.conversation;
@@ -224,15 +225,21 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     if (!appunti) {
       setCreating(true);
       try { await change({ action: 'save', expectedVersion: 0, markdown: '' }); }
-      catch { setMessage('Non è stato possibile creare Appunti.md. Riprova.'); return; }
+      catch (reason) {
+        // The first clip in another tab may have created Appunti before its notification arrived.
+        if (!notebookChanged(reason)) {
+          setMessage('Non è stato possibile aprire Appunti.md. Riprova.');
+          return;
+        }
+      }
       finally { setCreating(false); }
     }
     go('appunti');
   }
   async function remove() {
-    if (!selected || !window.confirm(`Eliminare «${selected.title}», i suoi segni, le note e i collegamenti? I messaggi già inviati e le copie in altri documenti restano.`)) return;
+    if (!currentPage || !window.confirm(`Eliminare «${currentPage.title}», i suoi segni, le note e i collegamenti? I messaggi già inviati e le copie in altri documenti restano.`)) return;
     try {
-      await change({ action: 'remove', sourceId: selected.sourceId, version: selected.version });
+      await change({ action: 'remove', sourceId: currentPage.sourceId, version: currentPage.version });
       go('');
     } catch { setMessage('Non è stato possibile rimuovere la fonte. Riaprila e riprova.'); }
   }
@@ -303,7 +310,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
-      {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
+      {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" disabled={!currentPage} onClick={() => void remove()}><Icon name="trash" /></button>}
       <div className="nb-tools">
         {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
@@ -315,7 +322,8 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     {error && <p role="alert" className="nb-status">{error} <button type="button" data-testid="notebook-retry" onClick={() => void refresh()}>Riprova</button></p>}
     <div className="nb-panes" aria-hidden={recall && true} ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
       <section className="nb-paper" aria-label="Fonti e lettura">
-        {loadError && <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>}
+        {loadError ? <p role="alert" className="nb-status">{page ? 'Non posso leggere il file aggiornato.' : 'Non posso aprire la fonte.'} <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>
+          : page && !currentPage && !editing && <p role="status" className="nb-status">La versione mostrata non è aggiornata.</p>}
         {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
           : selected ? <>
           {!page ? !loadError && <p role="status">Apro la fonte…</p>
@@ -325,9 +333,9 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
                 : <>Il segno è cambiato. <button type="button" className="ghost" onClick={returnToList}>Torna all’elenco</button></>}
             </div>
             : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>}</div>}
-              {page.format === 'appunti' && page.version === selected.version && !focus && !historical && <PreviousMarks page={page} marks={data.marks} home={home} />}
+              {currentPage?.format === 'appunti' && !focus && !historical && <PreviousMarks page={currentPage} marks={data.marks} home={home} />}
               <NotebookReader key={historical?.markId ?? page.sourceId} document={page} marks={data.marks} links={data.links}
-                focus={obsolete || page.version !== selected.version ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
+                focus={obsolete || !currentPage ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
                 onExplain={(passage, quote) => { setMessage(''); setRecall({ passage, quote }); }}
                 reattach={historical && { mark: historical, cancel: returnToList }}
                 onChange={async (update) => {

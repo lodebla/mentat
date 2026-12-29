@@ -169,7 +169,7 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     const student = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: fetchWith(jar) });
     const { projectId } = await student.createProject({ commandId: newCommandId(), topic: 'Figure', goal: { expectedKnowledge: 'Area', expectedCapabilities: 'Calcolare' } });
     await expect.poll(async () => (await student.getProject(projectId)).status).toBe('ready');
-    const markdown = '# Area\n\n$A = bh$';
+    const markdown = '# Area\n\n$A = bh$\n\n![Base \\[m\\]](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)';
     const { refs } = await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown } });
     const { sourceId, version } = await student.getNotebookDocument(projectId, refs.sourceId!);
     await student.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', passage: { sourceId, version, start: 2, end: 6 }, kind: 'note', note: 'Distinguere dal perimetro' } });

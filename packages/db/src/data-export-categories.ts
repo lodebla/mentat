@@ -489,8 +489,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
     async *files(context) {
       for await (const source of rows<{ project_id: string; id: string; format: string }>(context.client,
         `SELECT project_id, id, format FROM notebook_sources WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY created_at, id`, [context.accountId])) {
-        const { rows: [document] } = await context.client.query<Pick<NotebookDocument, 'text' | 'images'>>(
-          'SELECT body AS text, images FROM notebook_sources WHERE id = $1 AND project_id = $2', [source.id, source.project_id]);
+        const { rows: [document] } = await context.client.query<Pick<NotebookDocument, 'text' | 'images' | 'format'>>(
+          'SELECT body AS text, images, format FROM notebook_sources WHERE id = $1 AND project_id = $2', [source.id, source.project_id]);
         const file = source.format === 'appunti' ? 'Appunti.md' : `${source.id}.md`;
         if (document) yield { path: ['notebook', source.project_id, file], chunks: [notebookMarkdown(document)] };
       }

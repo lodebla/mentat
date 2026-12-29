@@ -1,9 +1,10 @@
 'use client';
 
-import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { NOTEBOOK_LIMITS, notebookMarkdown, type NotebookDocument, type NotebookImport } from '@mentat/contract';
 import { MentatApiError } from '@mentat/sdk';
-import { NotebookContext } from './notebook-context';
+import { notebookChanged, NotebookContext } from './notebook-context';
+import { expandDraftImages } from './notebook-draft';
 import { Icon } from './icons';
 import { Field, Tabs } from './ui';
 
@@ -91,24 +92,31 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
   </dialog>;
 }
 
-function download(markdown: string) {
+function download(markdown: string, filename = 'Appunti.md') {
   const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'Appunti.md';
+  link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function openDraft(original: NotebookDocument) {
+  return { original, initial: notebookMarkdown(original, 'editor') };
+}
+
 export function PersonalNotes({ page, version, onSaved }: { page: NotebookDocument; version: number | undefined; onSaved: () => void }) {
   const { change } = useContext(NotebookContext)!;
-  const [original, setOriginal] = useState(page);
-  const initial = useMemo(() => editable(original), [original]);
+  const [{ original, initial }, setOpened] = useState(() => openDraft(page));
   const [draft, setDraft] = useState(initial);
   const saved = useRef(false);
-  const [saving, setSaving] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [comparison, setComparison] = useState<{ version: number; equal: boolean }>();
+  const [status, setStatus] = useState<'ready' | 'saving' | 'unconfirmed' | 'conflict'>('ready');
+  const saving = status === 'saving';
   const [error, setError] = useState('');
-  const stale = version !== original.version;
+  const stale = status === 'conflict' || version !== original.version || page.version !== original.version;
+  const canReload = page.version === version && page.version !== original.version;
   const dirty = draft !== initial;
   useEffect(() => {
     if (!dirty) return;
@@ -128,34 +136,63 @@ export function PersonalNotes({ page, version, onSaved }: { page: NotebookDocume
       window.removeEventListener('popstate', navigate, true);
     };
   }, [dirty]);
-  function editable(source: NotebookDocument) {
-    return notebookMarkdown({ text: source.text, images: source.images.map((image, index) => ({ ...image, dataUrl: `immagine:${index + 1}` })) });
-  }
   function expanded() {
-    return draft.replace(/(!\[[^\]\n]*\])\(immagine:(\d+)\)/g, (token, alt: string, n: string) => {
-      const image = original.images[Number(n) - 1];
-      return image ? `${alt}(${image.dataUrl})` : token;
-    });
+    const result = expandDraftImages(draft, original.images);
+    if ('error' in result) { setError(result.error); return; }
+    return result.markdown;
   }
   async function save() {
-    setSaving(true);
+    const markdown = expanded();
+    if (markdown === undefined) return;
+    setStatus('saving');
     setError('');
     try {
-      await change({ action: 'save', expectedVersion: original.version, markdown: expanded() });
+      await change({ action: 'save', expectedVersion: original.version, markdown });
       saved.current = true;
       onSaved();
     } catch (reason) {
-      setError(reason instanceof MentatApiError && reason.status === 409 ? reason.message : 'Appunti non salvati. Puoi scaricare la bozza prima di riprovare.');
-    } finally { setSaving(false); }
+      if (!(reason instanceof MentatApiError) || reason.status >= 500) setStatus('unconfirmed');
+      else if (notebookChanged(reason)) setStatus('conflict');
+      else { setStatus('ready'); setError(reason.message); }
+    }
   }
+  function compare() {
+    const markdown = expanded();
+    if (markdown !== undefined) setComparison({ version: page.version, equal: markdown === notebookMarkdown(page) });
+  }
+  function reload() {
+    const opened = openDraft(page);
+    setOpened(opened);
+    setDraft(opened.initial);
+    setStatus('ready');
+    setError('');
+    field.current?.focus();
+  }
+  const warning = version === undefined ? 'Appunti.md è stato eliminato in un’altra scheda. Puoi scaricare la bozza.'
+    : status === 'unconfirmed' ? 'Manca la conferma del salvataggio.' + (stale ? '' : ' Puoi riprovare con lo stesso testo.')
+    : canReload ? 'Il file è cambiato. Confrontalo con la bozza prima di ricaricare.'
+    : stale ? 'Il file è cambiato. La bozza resta qui finché non la scarti.' : '';
   return <section className="nb-editor" aria-label="Modifica Appunti.md">
     <div className="nb-row"><label htmlFor="nb-markdown">Testo Markdown</label>
-      <button type="button" className="small ghost" data-testid="notebook-download" onClick={() => download(expanded())}><Icon name="download" />Scarica .md</button></div>
-    <textarea id="nb-markdown" value={draft} disabled={saving} data-testid="notebook-editor" autoFocus placeholder="Scrivi e organizza qui i tuoi appunti in Markdown." onChange={(event) => setDraft(event.target.value)} />
-    {original.images.length > 0 && <p className="field-hint">Sposta le immagini insieme ai loro richiami, per esempio ![grafico](immagine:1). Il file scaricato contiene le immagini.</p>}
-    {stale && !saving && <div role="alert">{version === undefined ? 'Appunti.md è stato eliminato in un’altra scheda. Puoi scaricare la bozza.' : 'Ci sono nuovi ritagli o modifiche. Scarica la bozza prima di ricaricare il file.'}
-      {version === page.version && <button className="small" data-testid="notebook-reload-notes" type="button" onClick={() => { setOriginal(page); setDraft(editable(page)); setError(''); }}>Ricarica e scarta la bozza</button>}</div>}
+      <button type="button" className="small ghost" data-testid="notebook-download" onClick={() => {
+        const markdown = expanded();
+        if (markdown !== undefined) download(markdown);
+      }}><Icon name="download" />{dirty || stale ? 'Scarica bozza' : 'Scarica .md'}</button></div>
+    <textarea id="nb-markdown" ref={field} value={draft} disabled={saving} data-testid="notebook-editor" autoFocus placeholder="Scrivi e organizza qui i tuoi appunti in Markdown."
+      onChange={(event) => { setDraft(event.target.value); setError(''); setComparison(undefined); }} />
+    {original.images.length > 0 && <p className="field-hint">Sposta ogni immagine con il suo richiamo, per esempio ![grafico](immagine:1). Il file scaricato contiene le immagini.</p>}
     {error && <p role="alert" className="field-error">{error}</p>}
+    {!saving && warning && <div className="nb-recovery">
+      <div role="alert">{warning}</div>
+      {canReload && <div role="status">{comparison?.version === page.version && (comparison.equal
+        ? 'La bozza e il file salvato coincidono, immagini incluse.'
+        : 'I file sono diversi. Scarica la bozza se vuoi conservarla.')}</div>}
+      {canReload && <div className="nb-row">
+        <button type="button" className="small" data-testid="notebook-compare-files" onClick={compare}>Confronta copie</button>
+        <button type="button" className="small" data-testid="notebook-download-current" onClick={() => download(notebookMarkdown(page), 'Appunti-salvati.md')}><Icon name="download" />Scarica file salvato</button>
+        <button type="button" className="small" data-testid="notebook-reload-notes" onClick={reload}>{dirty ? 'Ricarica e scarta la bozza' : 'Ricarica file'}</button>
+      </div>}
+    </div>}
     <div className="nb-row"><button type="button" className="ghost" disabled={saving} data-testid="notebook-cancel-edit" onClick={onSaved}>Annulla</button>
       <button type="button" className="primary" disabled={saving || stale} data-testid="notebook-save" onClick={() => void save()}>{saving ? 'Salvo…' : 'Salva'}</button></div>
   </section>;

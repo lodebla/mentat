@@ -34,15 +34,27 @@ export const NotebookDocumentSchema = Type.Object({
 }, strict);
 export type NotebookDocument = Static<typeof NotebookDocumentSchema>;
 
-export function notebookMarkdown({ text, images }: Pick<NotebookDocument, 'text' | 'images'>): string {
+export function notebookImageLabel(alt: string) {
+  return alt.replace(/[\r\n]/g, ' ').replace(/[\\[\]<>]/g, '\\$&');
+}
+
+// Imported labels are plain text. Appunti stores the original Markdown between ![ and ].
+export function personalImageAlt(label: string) {
+  return label.replace(/\\([\\[\]<>])/g, '$1');
+}
+
+export function notebookMarkdown({ text, images, format }: Pick<NotebookDocument, 'text' | 'images' | 'format'>, mode: 'file' | 'editor' = 'file'): string {
   if (!images.length) return text;
   const parts: string[] = [];
   let start = 0;
-  for (const { offset, alt, dataUrl } of images) {
-    parts.push(text.slice(start, offset), `![${alt.replace(/[[\]\\\r\n]/g, ' ')}](${dataUrl})`);
+  for (const [index, { offset, alt, dataUrl }] of images.entries()) {
+    const label = format === 'appunti' ? alt : notebookImageLabel(alt);
+    const url = mode === 'editor' ? `immagine:${index + 1}` : dataUrl;
+    parts.push(text.slice(start, offset), `![${label}](${url})`);
     start = offset + 1;
   }
-  return parts.join('') + text.slice(start);
+  parts.push(text.slice(start));
+  return parts.join('');
 }
 
 const decoration = Type.Union([Type.Literal('highlight'), Type.Literal('underline'), Type.Literal('note')]);

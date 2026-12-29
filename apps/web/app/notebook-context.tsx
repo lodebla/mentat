@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { CompletedReceipt, Notebook, NotebookChange, NotebookLink, ProjectSnapshot } from '@mentat/contract';
+import { notebookImageLabel, type CompletedReceipt, type Notebook, type NotebookChange, type NotebookLink, type ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
@@ -19,6 +19,10 @@ interface ProjectNotes {
 }
 
 export const NotebookContext = createContext<ProjectNotes | null>(null);
+
+export function notebookChanged(reason: unknown) {
+  return reason instanceof MentatApiError && reason.details && 'conflictType' in reason.details && reason.details.conflictType === 'notebook_changed';
+}
 
 export function ProjectNotebook({ snapshot, client, revision, children }: {
   snapshot: ProjectSnapshot; client: MentatClient; revision?: number; children: ReactNode;
@@ -51,8 +55,10 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       await refresh();
       return receipt;
     } catch (reason) {
-      if (!(reason instanceof MentatApiError) || reason.status >= 500) retry.current = request;
-      if (reason instanceof MentatApiError && (reason.status === 409 || (reason.status === 404 && (change.action === 'mark' || change.action === 'reattach')))) void refresh();
+      if (!(reason instanceof MentatApiError) || reason.status >= 500) {
+        retry.current = request;
+        if (change.action === 'save') void refresh();
+      } else if (reason.status === 409 || (reason.status === 404 && (change.action === 'mark' || change.action === 'reattach'))) void refresh();
       throw reason;
     }
   }, [client, projectId, refresh]);
@@ -132,7 +138,7 @@ function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTM
         await notes.change({ action: 'append', markdown, ...(tutorEntryId ? { tutorEntryId } : {}) });
         setStatus('done');
       } catch (reason) {
-        setError(reason instanceof MentatApiError ? reason.message : 'Non salvato. Riprova.');
+        setError(reason instanceof MentatApiError && reason.status < 500 ? reason.message : 'Manca la conferma. Controlla Appunti.md prima di riprovare.');
         setStatus('idle');
       }
     }}><Icon name="book" />{children}</button>{error && <span role="alert">{error}</span>}</>;
@@ -186,8 +192,8 @@ async function captureDrawing(button: HTMLButtonElement): Promise<string> {
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   await image.decode();
   canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const alt = svg.parentElement?.getAttribute('aria-label')?.replace(/[\[\]\r\n]/g, ' ') || 'Diagramma del Tutor';
-  return `![${alt}](${canvas.toDataURL('image/png')})\n\n— Tutor`;
+  const alt = svg.parentElement?.getAttribute('aria-label') || 'Diagramma del Tutor';
+  return `![${notebookImageLabel(alt)}](${canvas.toDataURL('image/png')})\n\n— Tutor`;
 }
 
 export function SaveTutorDrawing() {

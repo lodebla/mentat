@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
+import { NOTEBOOK_LIMITS, PERSONAL_MARKDOWN_LIMIT, notebookMarkdown, personalImageAlt, type Notebook, type NotebookDocument, type NotebookImport, type NotebookPassage, type UpdateNotebookRequest } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { withdrawAccountDataExports } from './data-exports';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
@@ -109,7 +109,10 @@ async function persistDocument(client: PoolClient, scope: Write, sourceId: strin
     if (previous.images.length) await client.query('DELETE FROM notebook_figures WHERE source_id = $1', [sourceId]);
   }
   if (source.images.length) {
-    const figures = source.images.map(({ offset, alt, ocrEnd }, slot) => ({ slot, start: offset, end: ocrEnd ?? offset + 1, label: alt || `Immagine ${slot + 1}` }));
+    const figures = source.images.map(({ offset, alt, ocrEnd }, slot) => ({
+      slot, start: offset, end: ocrEnd ?? offset + 1,
+      label: (source.format === 'appunti' ? personalImageAlt(alt) : alt) || `Immagine ${slot + 1}`,
+    }));
     await client.query(`INSERT INTO notebook_figures (source_id, slot, from_offset, to_offset, label)
       SELECT $1, f.slot, f.start, f."end", f.label FROM jsonb_to_recordset($2::jsonb) f(slot integer, start integer, "end" integer, label text)`,
     [sourceId, JSON.stringify(figures)]);

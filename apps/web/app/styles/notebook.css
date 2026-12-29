@@ -40,6 +40,15 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .nb-previous a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-text); text-underline-offset: .2em; }
 .nb-editor { display: flex; flex-direction: column; flex: 1; gap: .7rem; max-width: 58rem; }
 .nb-editor textarea { flex: 1; min-height: 9rem; font: .94rem/1.65 var(--mono); resize: none; padding: 1rem; }
+.nb-recovery { display: grid; gap: .55rem; padding: .8rem; background: var(--warning-soft); border-radius: var(--r-control); }
+.nb-recovery [role] { color: var(--fg); font-size: .9rem; line-height: 1.45; }
+.nb-recovery [role="status"] { font-weight: 600; }
+.nb-recovery .nb-row { justify-content: flex-start; }
+.nb-editor .field-error { overflow-wrap: anywhere; }
+@media (width < 700px), (pointer: coarse) {
+  .notebook-page .nb-editor button, .notebook-page .nb-head button, .notebook-page .nb-status button { min-height: 44px; }
+  .nb-editor textarea { font-size: 1rem; }
+}
 .notebook-modal { width: min(32rem, calc(100vw - 2rem)); max-height: 90dvh; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: var(--r-card); padding: 1.25rem; box-shadow: var(--shadow-float); }
 .notebook-modal::backdrop { background: rgb(0 0 0 / .34); }
 .notebook-modal .tabs { margin-block: .8rem 1.25rem; }

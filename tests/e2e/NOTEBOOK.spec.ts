@@ -194,6 +194,9 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('appunti').click();
     await expect(editor).toHaveValue(/immagine:2[\s\S]*\$mv\^2\/r\$/);
     await shot('phone-notes');
+    const clipDraft = await editor.inputValue();
+    const renamed = clipDraft.replace('](immagine:1)', String.raw` \[1\]](immagine:1)`);
+    await editor.fill(renamed);
     const download = page.waitForEvent('download');
     await control('download').click();
     const file = await download;
@@ -201,8 +204,10 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     const saved = await readFile(await file.path(), 'utf8');
     expect(saved).toContain('# Da ricordare');
     expect(saved).toContain('data:image/png;base64,');
+    expect(saved).toContain(String.raw`\[1\]](data:image/`);
     expect(saved).toContain('data:image/jpeg;base64,');
     expect(saved).not.toContain('immagine:');
+    await editor.fill(clipDraft);
     await page.reload();
     await expect(editor).toHaveValue(/^# Da ricordare/);
     await control('cancel-edit').click();
@@ -253,5 +258,15 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await editor.fill('## Le mie formule');
     await control('save').click();
     await expect(reader).toContainText('Le mie formule');
+    await page.route(broken, (route) => route.abort('failed'));
+    expect((await changeElsewhere({ action: 'append', markdown: 'Una nuova formula' })).ok()).toBe(true);
+    await expect(control('retry-source')).toBeVisible();
+    await expect(reader).toContainText('Le mie formule');
+    await expect(reader).not.toContainText('Una nuova formula');
+    await expect(control('remove')).toBeDisabled();
+    await page.unroute(broken);
+    await control('retry-source').click();
+    await expect(reader).toContainText('Una nuova formula');
+    await expect(control('remove')).toBeEnabled();
   } finally { await provider.close(); }
 });
