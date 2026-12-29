@@ -26,15 +26,16 @@ Leggi **ogni risultato TLC** con la skill pstack `/statechart` su `Appunti.tla` 
 
 ## Cosa copre
 
-Ultimo confronto con il codice: `54458fdc1463191e1946a5e632f83080b1615f4f`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
+Ultimo confronto con il codice: `06505c1ab7b795795e78bc71164e05b73d2ec1ca`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
 
 | Modello | Codice nella revisione confermata |
 | --- | --- |
-| `Init`, `Refresh` | `packages/db/src/notebook.ts` `readNotebook` e `readNotebookDocument` (18–45), `packages/contract/src/notebook.ts` `NotebookChangeSchema` (62–71). Il client indica la versione letta, zero solo per creare un file assente. |
-| `LockProject`, `Rollback`, `Commit` | `packages/db/src/assessment.ts` `runCommand` (71–155), `storeCommand` (157–164); `packages/db/src/notebook.ts` `updateNotebook` (208–227). Il lock `FOR UPDATE` del progetto precede la lettura e dura fino a commit o rollback. |
-| `Save`, `Append`, `Remove` | `packages/db/src/notebook.ts` `applyChange` (134–166, 200–205). Confronto di `expectedVersion`, lettura del testo sotto lock o `DELETE` con id e versione. Un rifiuto non pubblica nulla. |
-| `Commit`, `Absent` | `packages/db/src/notebook.ts` `persistDocument` (71–98) usa `EXCLUDED.version`; `packages/db/migrations/0140_NOTEBOOK_personal_sources.sql` (3–16) dà un nuovo numero anche dopo cancellazione e impone una sola pagina per progetto. |
-| Stato invariato | `applyChange` (117–133), `bookmark` e `NotebookChangeSchema` (64). Per un segnalibro la query riusa solo `format='link'`; altrimenti `persistDocument` riceve un id fresco e il formato `link`. La sequenza può avanzare, ma né il contenuto né la versione degli Appunti cambiano. Gli altri dati del segnalibro non sono verificati. |
+| `Init`, `Refresh` | `packages/db/src/notebook.ts` `readNotebook` e `readNotebookDocument` (19–54), `packages/contract/src/notebook.ts` `NotebookChangeSchema` (72–82). Il client indica la versione letta, zero solo per creare un file assente. |
+| `LockProject`, `Rollback`, `Commit` | `packages/db/src/assessment.ts` `runCommand` (71–155), `storeCommand` (157–164); `packages/db/src/notebook.ts` `updateNotebook` (245–275). Il lock `FOR UPDATE` del progetto precede la lettura e dura fino a commit o rollback. |
+| `Save`, `Append`, `Remove` | `packages/db/src/notebook.ts` `applyChange` (171–204, 237–243). Confronto di `expectedVersion`, lettura del testo sotto lock o `DELETE` con id e versione. Un rifiuto non pubblica nulla. |
+| `Commit`, `Absent` | `packages/db/src/notebook.ts` `persistDocument` (79–115) usa `EXCLUDED.version`; `packages/db/migrations/0140_NOTEBOOK_personal_sources.sql` (3–16) dà un nuovo numero anche dopo cancellazione e impone una sola pagina per progetto. |
+| Stato invariato | `applyChange` (154–170), `bookmark` e `NotebookChangeSchema` (74). Per un segnalibro la query riusa solo `format='link'`; altrimenti `persistDocument` riceve un id fresco e il formato `link`. La sequenza può avanzare, ma né il contenuto né la versione degli Appunti cambiano. Gli altri dati del segnalibro non sono verificati. |
+| Stato invariato o effetto della stessa transazione | `packages/db/migrations/0154_N01_notebook_images.sql` e `persistDocument` (79–115). L’indice di unicità per `content_digest` riguarda solo le copie con impronta, non gli Appunti. Le figure dipendono dalla fonte: si scrivono nella stessa transazione e si eliminano a cascata. Un errore non pubblica una nuova versione. Il controllo non verifica la corrispondenza tra immagine e testo. |
 
 Due schede dello stesso titolare, un progetto attivo, file inizialmente presente oppure assente. TLC esplora tutti gli ordini fino a **tre commit riusciti** complessivi, sufficienti anche per rimozione, ricreazione e salvataggio tardivo. Una lettura può vedere la versione precedente durante una transazione. Lo stato iniziale rappresenta entrambe le letture; le schede possono conservare quel dato oppure rileggerlo. Un comando per volta per scheda. `Generation` è l’identità logica dell’ultima scrittura, indipendente dal campo `version` confrontato dal prodotto; zero indica assenza. `pending.basis` registra su quale copia si basa il comando. `stale` ricorda una sostituzione di una generazione diversa.
 
