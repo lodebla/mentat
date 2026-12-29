@@ -78,6 +78,7 @@ export async function readTestSpend(pool: Pool, accountId: string): Promise<Test
        SELECT a.cost_usd, a.cost_provenance FROM provider_attempts a
        WHERE a.status <> 'sending' AND (
          a.tutor_turn_id IN (SELECT id FROM tutor_turns WHERE account_id = $1)
+         OR a.notebook_project_id IN (SELECT id FROM projects_of)
          OR a.evaluation_run_id IN (SELECT r.id FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id WHERE x.project_id IN (SELECT id FROM projects_of))
          OR a.exercise_preparation_work_id IN (SELECT work_id FROM exercise_preparations WHERE project_id IN (SELECT id FROM projects_of))
          OR a.artifact_id IN (SELECT id FROM static_artifacts WHERE project_id IN (SELECT id FROM projects_of))

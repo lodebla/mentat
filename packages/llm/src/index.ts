@@ -10,6 +10,7 @@ export * from './reviewer-tool';
 export * from './tutor-agent';
 export * from './teach-back';
 export * from './clarification-agent';
+export * from './notebook-lesson';
 export * from './solver-tool';
 export * from './role-verification';
 export * from './provider-simulation';

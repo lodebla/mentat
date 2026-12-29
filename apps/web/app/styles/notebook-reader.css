@@ -1,7 +1,9 @@
 
-.notebook-reader {
+.notebook-reader, .nr-lesson {
   --nr-highlight: light-dark(#fbeeb8, #3a3115);
   --nr-highlight-2: light-dark(#f6df86, #54461a);
+}
+.notebook-reader {
   --nr-ink: light-dark(rgb(15 18 23 / 0.62), rgb(244 245 247 / 0.6));
   --nr-measure: 68ch;
   position: relative;
@@ -144,6 +146,8 @@
 .nr-actions > button + button { margin-inline-start: 0; }
 .nr-panel[data-docked] .nr-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -0.25rem; padding-inline: 0.25rem; }
 .nr-panel[data-docked] .nr-actions > button { flex: none; flex-direction: column; gap: 0.2rem; min-height: 44px; min-width: 4.5rem; padding: 0.35rem 0.5rem; font-size: 0.78rem; }
+.nr-panel[data-docked] > .nr-actions:has(.nr-add-to-lesson) { width: min(100%, 48rem); flex-wrap: wrap; justify-content: center; overflow: visible; }
+.nr-actions > button.nr-add-to-lesson, .nb-tools > button.nb-lesson-open { min-height: 44px; }
 
 .nr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; }
 .nr-row > button + button { margin-inline-start: 0; }
@@ -175,7 +179,7 @@
 .nr-panel-title .icon { color: var(--accent-text); }
 .notebook-modal.nr-recall { width: min(41rem, calc(100vw - 1.5rem)); overflow-wrap: anywhere; }
 .nr-recall[data-kind="cover"] { width: min(32rem, calc(100vw - 1.5rem)); }
-.nr-recall[data-kind="cover"]::backdrop { background: var(--surface); }
+.nr-recall:is([data-kind="cover"], [data-kind="blocked"], [data-kind="discard"])::backdrop { background: var(--surface); }
 .nr-recall .nr-form { gap: 1rem; }
 .nr-recall .nr-form h3, .nr-recall [role="alert"] { margin: 0; }
 .notebook-modal.nr-recall button, .nr-recall summary { min-height: 44px; white-space: normal; }
@@ -185,6 +189,33 @@
 .nr-compare { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.75rem 1.25rem; align-items: start; }
 .nr-compare h4 { margin: 0 0 0.3rem; font-size: 0.86rem; color: var(--muted); font-weight: 620; }
 .nr-source { margin: 0; max-height: 12rem; overflow: auto; color: var(--fg-strong); white-space: pre-wrap; }
+
+.nr-lesson .nr-form { grid-template-columns: minmax(0, 1fr); line-height: 1.55; }
+.nr-lesson .nr-form > button { justify-self: start; }
+.nr-lesson .nr-form :is(p, h4) { margin: 0; }
+.nr-lesson .nr-lesson-main { font-size: 1.125rem; line-height: 1.6; color: var(--fg-strong); }
+.nr-lesson .nr-lesson-info { color: var(--muted); font-size: .93rem; }
+.nr-lesson .nr-source { padding: .8rem 1rem; background: var(--hover); border-radius: var(--r-control); }
+.nr-lesson .nr-source mark { color: inherit; background: var(--nr-highlight-2); }
+.notebook-modal.nr-lesson .nr-lesson-link { text-align: left; color: var(--accent-text); padding-inline: 0; max-width: 100%; overflow-wrap: anywhere; }
+.nr-lesson-list { margin: 0; padding-inline-start: 1.5rem; }
+.nr-lesson-list li { padding-inline-start: .25rem; }
+.nr-lesson-list li::marker { font-weight: 600; color: var(--muted); }
+.nr-lesson-list li + li { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+.nr-lesson .nr-lesson-list h4 { margin-top: .6rem; font-size: .93rem; }
+.nr-lesson .nb-row strong { min-width: 0; flex: 1; }
+.nr-lesson .nr-lesson-link .icon { flex: none; }
+.nr-lesson { scrollbar-color: var(--border-strong) transparent; overscroll-behavior: contain; }
+@media (width < 700px) {
+  .nb-head:has(.nb-lesson-open) > .icon-button { min-width: 44px; min-height: 44px; }
+  .nb-head:has(.nb-lesson-open) .nb-tools { order: 1; }
+  .nb-head:has(.nb-lesson-open) .nb-tools > button { margin-inline-start: 0; padding-inline: .44rem; }
+}
+@media (width < 420px) {
+  .notebook-modal.nr-lesson { padding: 1rem; max-height: calc(100dvh - 1.5rem); }
+  .nr-lesson .nr-form { gap: .75rem; }
+  .nr-lesson .nr-row > button { width: 100%; }
+}
 
 .nr-dock { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); max-height: 75%; overflow-y: auto; border-top: 1px solid var(--border); background: var(--surface); }
 .nr-dock:not(:has(> .nr-panel, > .nr-banner)) { border-top: 0; }

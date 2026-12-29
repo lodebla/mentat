@@ -257,7 +257,8 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
-  const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
+  // «Verifica questo obiettivo» also holds a project with no active chat, even after the answer.
+  const behindExercise = await exerciseInFlight(client, projectId, sessionId);
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
   const changes = sessionId ? await client.query<{ seq: number; node_id: string; previous_node_id: string; changed_by: 'learner' | 'tutor' }>(
     'SELECT seq, node_id, previous_node_id, changed_by FROM tutor_node_changes WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
@@ -330,7 +331,7 @@ export async function readConversationPage(pool: Pool, input: { accountId: strin
  * sessionless trial (pretest, test-out) holds the Tutor only while its run runs (`concludedRunTrial`): once the run is concluded, neither
  * an unanswered question nor an answer still waiting for its difficulty or its evaluation does.
  */
-export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
+export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string | null): Promise<boolean> {
   const result = await client.query<{ open: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR (session_id IS NULL AND NOT ${concludedRunTrial('exercise_administrations')}))
        AND evaluation_status IN ('awaiting_answer','pending') AND NOT ${exerciseLeftBehind('exercise_administrations')})

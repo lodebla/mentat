@@ -19,6 +19,7 @@ import {
   roadmapGenerationQueue,
   finishExerciseClarification,
   listOpenExerciseClarifications,
+  recoverLessonAttempts,
   repositoryImportQueue,
   repositoryInteractiveImportQueue,
   secretRotationQueue,
@@ -209,6 +210,7 @@ async function startRuntime(): Promise<WebRuntime> {
     diagnostics.start();
     // Nothing of an archived project is resumed: closed first, without facts (R14).
     await closeOpenWorkOfArchivedProjects(database.pool, runtime.clock.now());
+    await recoverLessonAttempts(database.pool, runtime.clock.now());
     // A new revision of a role's prompts or rules: its configuration takes a new identity, to be verified again (T25), before any turn.
     await adoptPromptRevisions(database.pool, {
       revisionOf: (role) => identityPromptVersion(role as ProviderRole),

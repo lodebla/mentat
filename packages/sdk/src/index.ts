@@ -3,6 +3,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   NotebookSchema,
   NotebookDocumentSchema,
+  NotebookLessonRequestSchema, NotebookLessonSchema, type NotebookLessonRequest, type NotebookLesson,
   UpdateNotebookRequestSchema,
   CodeExerciseSchema,
   SaveCodeWorkspaceRequestSchema,
@@ -982,6 +983,11 @@ export class MentatClient {
   async getNotebookDocument(projectId: string, sourceId: string): Promise<NotebookDocument> {
     const query = new URLSearchParams({ sourceId });
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook?${query}`, { method: 'GET' }, NotebookDocumentSchema);
+  }
+  async generateNotebookLesson(projectId: string, input: NotebookLessonRequest, signal?: AbortSignal): Promise<NotebookLesson> {
+    if (!Value.Check(NotebookLessonRequestSchema, input)) throw new TypeError('Controlla i brani selezionati.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/notebook/lesson`,
+      { method: 'POST', body: JSON.stringify(input), signal: signal ?? null }, NotebookLessonSchema);
   }
   async updateNotebook(projectId: string, input: UpdateNotebookRequest): Promise<CompletedReceipt> {
     if (!Value.Check(UpdateNotebookRequestSchema, input)) throw new TypeError('Controlla il formato e la dimensione del contenuto.');

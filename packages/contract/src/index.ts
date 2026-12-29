@@ -6,7 +6,7 @@ import { CostTotalsSchema } from './project-costs';
 import { ExplainAgainOfferSchema, MemoryPolicyMigratedDataSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
-import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
+import { LESSON_PASSAGES, NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
@@ -39,6 +39,12 @@ export const UpdateNotebookRequestSchema = Type.Object({
   commandId: UuidV7Schema, change: NotebookChangeSchema,
 }, { additionalProperties: false });
 export type UpdateNotebookRequest = Static<typeof UpdateNotebookRequestSchema>;
+export const NotebookLessonRequestSchema = Type.Object({
+  requestId: UuidV7Schema, disclosureId: Type.String({ pattern: '^[a-f0-9]{64}$', maxLength: 64 }),
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
+  passages: Type.Array(NotebookPassageSchema, { minItems: 1, maxItems: LESSON_PASSAGES }),
+}, { additionalProperties: false });
+export type NotebookLessonRequest = Static<typeof NotebookLessonRequestSchema>;
 
 export function notebookQuestion(quote: string): string {
   return `Spiegami questo passaggio:\n\n${quote}`;

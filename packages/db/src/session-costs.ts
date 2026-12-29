@@ -31,12 +31,13 @@ function tokensOf(usage: Record<string, unknown> | null): CallTokens | null {
 /**
  * Every call of the project's own sessions and of the project outside them, as recorded. The owner of a call decides its session: the Tutor turn, the artifact,
  * the administration whose answer was evaluated, the session of a continuity or compaction summary. The preparation of the pool, the roadmap and the performance
- * proposals belong to the project only. Model verifications belong to the instance, not to a project, and a summary attempt that never reached a provider
+ * proposals and Notebook lessons belong to the project only. Model verifications belong to the instance, not to a project, and a summary attempt that never reached a provider
  * (`unavailable`) is not a call. Each owner is reached from the project (I11: indexed on every owner table), so a project reads only its own invocations.
  */
 const CALLS = `
   WITH owner AS (
     SELECT a.id, t.session_id FROM tutor_turns t JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.project_id = $1
+    UNION ALL SELECT a.id, NULL::uuid FROM provider_attempts a WHERE a.notebook_project_id = $1
     UNION ALL SELECT a.id, s.session_id FROM static_artifacts s JOIN provider_attempts a ON a.artifact_id = s.id WHERE s.project_id = $1
     UNION ALL SELECT a.id, x.session_id FROM exercise_administrations x JOIN exercise_evaluation_runs r ON r.exercise_id = x.id JOIN provider_attempts a ON a.evaluation_run_id = r.id
       WHERE x.project_id = $1

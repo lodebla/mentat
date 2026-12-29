@@ -24,7 +24,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
     request.on('end', () => {
       const payload = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = payload.tools.map((tool) => tool.function.name);
-      const kind: ProviderKind = names.includes('submit_artifact') ? 'generator' : names.includes('explain') ? 'tutor' : 'roadmap';
+      const kind: ProviderKind = names.includes('submit_artifact') ? 'generator' : names.includes('explain') || names.includes('submit_lesson') ? 'tutor' : 'roadmap';
       const answer: ProviderAnswer | undefined = names.includes('submit_verdict') ? options.reviewer?.(body) : kind === 'roadmap'
         ? { name: 'propose_roadmap', args: { version: '1',
           concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }, ...(options.secondNode ? [{ id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: [] }] : [])],

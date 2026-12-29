@@ -18,6 +18,27 @@ const passage = {
 export const NotebookPassageSchema = Type.Object(passage, strict);
 export type NotebookPassage = Static<typeof NotebookPassageSchema>;
 
+export const LESSON_PASSAGES = 3;
+export function lessonTextProblem(text: string): string | null {
+  if (text.includes('\uFFFC') || !text.isWellFormed()) return 'Seleziona solo testo, senza immagini.';
+  if (text.length > 2000) return 'Seleziona al massimo 2.000 caratteri per brano.';
+  if (text.trim().length < 24 || !/[\p{L}\p{N}]/u.test(text)) return 'Scegli una frase più completa, di almeno 24 caratteri.';
+  return null;
+}
+
+export function samePassage(a: NotebookPassage, b: NotebookPassage): boolean {
+  return a.sourceId.toLowerCase() === b.sourceId.toLowerCase() && a.version === b.version && a.start === b.start && a.end === b.end;
+}
+
+const prose = (minLength: number, maxLength: number) => Type.String({ minLength, maxLength, pattern: '\\S' });
+export const NotebookLessonSchema = Type.Object({
+  steps: Type.Array(Type.Object({
+    passage: Type.Integer({ minimum: 1, maximum: LESSON_PASSAGES }),
+    support: prose(12, 180), explanation: prose(20, 600), question: prose(20, 400), check: prose(12, 360),
+  }, strict), { minItems: 1, maxItems: LESSON_PASSAGES }),
+}, strict);
+export type NotebookLesson = Static<typeof NotebookLessonSchema>;
+
 const source = {
   sourceId: id, version, title, format: Type.String(), url: Type.Optional(Type.String()),
 };

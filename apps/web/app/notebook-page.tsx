@@ -9,6 +9,7 @@ import { ImportSources, PersonalNotes } from './notebook-files';
 import { NotebookMap } from './notebook-map';
 import { NotebookReader } from './notebook-reader';
 import { NotebookRecallDialog } from './notebook-recall-dialog';
+import { useNotebookLesson } from './notebook-lesson-dialog';
 import { PreparationConversation, PreparationLog } from './preparation-conversation';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorConversation, type AwayView } from './tutor-conversation';
@@ -95,7 +96,12 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   const annotations = useMemo(() => data?.marks.filter((mark) => mark.kind === 'note') ?? [], [data]);
   const highlights = useMemo(() => data?.marks.filter((mark) => mark.kind !== 'note') ?? [], [data]);
   const go = (to: string) => { window.location.hash = to ? `${home}/${to}` : home; };
-  const openPassage = (passage: NotebookPassage) => go(`${passage.sourceId}/${passage.version}/${passage.start}/${passage.end}`);
+  const openPassage = (passage: NotebookPassage) => {
+    const target = `${passage.sourceId}/${passage.version}/${passage.start}/${passage.end}`;
+    if (path === target) setJump(current => current + 1);
+    else go(target);
+  };
+  const lesson = useNotebookLesson(snapshot, client, openPassage);
   const openChat = (link?: NotebookLink) => {
     if (link) {
       if (citationPath(link) === path) setJump((current) => current + 1);
@@ -212,21 +218,22 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     event.preventDefault();
     if (selected) go(''); else leave();
   }}>
-    <header className="nb-head" aria-hidden={recall && true}>
+    <header className="nb-head" aria-hidden={!!recall || lesson.visible}>
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
       <div className="nb-tools">
         {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
+        {!editing && lesson.trigger}
         {view !== 'reading' && <button type="button" className="ghost" data-testid="notebook-swap" onClick={() => setView(view === 'with-tutor' ? 'with-source' : 'with-tutor')}><Icon name="repeat" />Scambia</button>}
         <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={() => view === 'reading' ? openChat() : setView('reading')}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
-        {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
       </div>
+      {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
     {error && <p role="alert" className="nb-status">{error} <button type="button" data-testid="notebook-retry" onClick={() => void refresh()}>Riprova</button></p>}
-    <div className="nb-panes" aria-hidden={recall && true} ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
+    <div className="nb-panes" aria-hidden={!!recall || lesson.visible} ref={panes} data-layout={view} style={{ '--nb-share': `${share}%` } as CSSProperties}>
       <section className="nb-paper" aria-label="Fonti e lettura">
         {loadError && <p role="alert">Non posso aprire la fonte. <button data-testid="notebook-retry-source" type="button" onClick={() => setRetry(retry + 1)}>Riprova</button></p>}
         {!data ? <p role="status">Apro il Notebook…</p> : editorPage ? <PersonalNotes page={editorPage} version={appunti?.version} onSaved={() => go(appunti?.sourceId ?? '')} />
@@ -235,6 +242,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
                 : <>{obsolete && <div className="nb-status" role="status">Questo brano appartiene a una versione precedente.{original && <blockquote>{original.quote}</blockquote>}</div>}
                   <NotebookReader key={page.sourceId} document={page} marks={data.marks} links={data.links} focus={obsolete ? null : focus} focusRequest={jump} onAsk={ask} onChat={openChat}
                     onExplain={(passage, quote) => setRecall({ passage, quote, turnId: launch.current ? snapshot.conversation?.turnId : undefined })}
+                    onLesson={lesson.add}
                     onChange={async (update) => { await change(update); }} /></>}
         </> : <div className="nb-index">
           <Tabs idBase="nb-index" label="Viste del Notebook" items={tabs} value={activeSection} onChange={(id) => go(id === 'mappa' ? '' : id)} />
@@ -263,6 +271,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
       </aside>
     </div>
     {importing && <ImportSources onOpen={go} onClose={() => setImporting(false)} />}
+    {lesson.dialog}
     {recall && <NotebookRecallDialog passage={recall.passage} quote={recall.quote}
       stale={selected?.sourceId !== recall.passage.sourceId || selected.version !== recall.passage.version}
       onClose={() => setRecall(undefined)} onTeach={canTeach ? (text) => {

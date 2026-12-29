@@ -67,6 +67,7 @@ export * from './tutor-conversation';
 export * from './attachments';
 export type { NotebookHit } from './notebook-rank';
 export { readNotebook, readNotebookDocument, updateNotebook, hasNotebook, searchNotebook, saveNotebookReads } from './notebook';
+export * from './notebook-lesson';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
 export * from './artifact-data';
