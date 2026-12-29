@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { explainAnswer, startProvider, type ProviderAnswer, type StudyProvider } from './e2e/support/fixtb-study';
@@ -147,7 +148,36 @@ describe('Risorse esterne del Tutor', () => {
     expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(Array(4).fill('particelle alfa'));
   }, 150_000);
 
-  it('una revoca dopo l’offerta dello strumento ma prima della ricerca impedisce l’uscita', async () => {
+  it('non ripete la POST su un altro indirizzo dopo la ricezione, neanche se il modello riprova', async () => {
+    const { id, send } = await project('Due indirizzi');
+    await client.setWebSearch(id, preference(true, 0, 'interruzione particelle alfa'));
+    const before = search.requests.length;
+    const { entry } = await send({ ...query, args: { ...query.args, query: 'interruzione' } }, query);
+    expect(entry.webSearchIssue).toBe('unavailable');
+    expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(['interruzione']);
+    expect((await send(query)).entry.webResources?.[0]?.url).toBe(webUrl);
+  }, 120_000);
+
+  it('non attende lo sblocco di una preferenza in modifica per eseguire una ricerca tardiva', async () => {
+    const { id, send } = await project('Preferenza in modifica');
+    await client.setWebSearch(id, preference(true, 0));
+    const { pool } = createDatabase(environment.databaseUrl);
+    const lock = await pool.connect();
+    const before = search.requests.length;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM project_web_search WHERE project_id=$1 FOR UPDATE', [id]);
+      expect((await send(query)).entry.webSearchIssue).toBe('refused');
+      expect(search.requests).toHaveLength(before);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+      await pool.end();
+    }
+    expect((await send(query)).entry.webResources?.[0]?.url).toBe(webUrl);
+  }, 120_000);
+
+  it.each([false, true])('una revoca dopo l’offerta dello strumento impedisce l’uscita anche se il consenso viene poi rinnovato: %s', async (renew) => {
     const { id, send } = await project('Revoca');
     await client.setWebSearch(id, preference(true, 0));
     const before = search.requests.length;
@@ -158,8 +188,20 @@ describe('Risorse esterne del Tutor', () => {
       await expect.poll(() => requests.length, { timeout: 30_000 }).toBeGreaterThan(offset);
       expect(offered(offset)).toContain('web_search');
       await client.setWebSearch(id, preference(false, 1));
+      if (renew) await client.setWebSearch(id, preference(true, 2));
     } finally { gate.resolve(); }
     expect((await pending).entry.webResources).toBeUndefined();
     expect(search.requests.length).toBe(before);
+  }, 120_000);
+
+  it('non invia al modello gli URL delle risorse salvate nella conversazione, nemmeno nei turni successivi', async () => {
+    const { id, send } = await project('Le particelle');
+    await client.setWebSearch(id, preference(true, 0));
+    const { entry } = await send(query);
+    expect(entry.webResources?.[0]?.url).toBe(webUrl);
+    await client.setWebSearch(id, preference(false, 1));
+    const { offset } = await send();
+    expect(requests[offset]).toContain(entry.webResources![0]!.title);
+    expect(requests[offset]).not.toContain(webUrl);
   }, 120_000);
 });

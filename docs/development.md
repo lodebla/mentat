@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-29
 knowledge:
   - intent
   - observed
@@ -92,6 +92,10 @@ Requisiti: Node.js 24+, pnpm 10, Docker Compose. Avviare l’intero stack (Postg
 ```sh
 docker compose up --build
 ```
+
+Per leggere le immagini del Notebook fuori da Docker servono Tesseract 5 e i dati per italiano e inglese (`tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng fonts-dejavu-core` su Debian/Ubuntu). Verificare con `tesseract --list-langs`. Se il riconoscimento non è disponibile, l’immagine rimane nel lettore con l’esito dell’operazione.
+
+In **Amministrazione → Modelli → Tutor → Immagini del Notebook**, «Da catalogo» usa le capacità dichiarate dal modello. Per un endpoint compatibile fuori catalogo scegliere «Invia immagini» solo se supporta input visivi. «Solo testo» esclude le immagini anche per un modello visivo. L’impostazione riguarda le richieste del Tutor, non l’OCR locale.
 
 Aprire `http://localhost:3000/bootstrap`. In modalità self-hosted (default), il primo account richiede un codice monouso creato dall’operatore:
 
@@ -337,9 +341,11 @@ I controlli delle prestazioni restano disabilitati finché il progetto non è `r
 
 **Ricerca web del Tutor.** Per offrire l’opzione, imposta `MENTAT_WEB_SEARCH_ORIGIN` sull’origine HTTPS pubblica di un’istanza [SearXNG](https://docs.searxng.org/dev/search_api.html) con `json` tra i formati di ricerca abilitati. Non aggiungere `/search`, porte non standard o credenziali. Il Tutor non cerca nulla per impostazione iniziale. Il learner autorizza il motore indicato nella roadmap del singolo progetto. La preferenza non vale per un’altra origine; il ripristino di un backup richiede un nuovo consenso.
 
-Prima di attivare la ricerca, controlla il campo **Parole pubbliche**. Il titolo del progetto è solo una proposta: puoi sostituirlo con gli argomenti da cercare. Il Tutor sceglie fino a 12 parole dall’elenco, senza conferme a ogni invio. Per cambiare l’elenco, disattiva la ricerca e riattivala dopo la modifica. Se nessuna parola è adatta, la chat continua senza inviarne altre.
+Nel campo **Parole pubbliche** scrivi solo gli argomenti che vuoi rendere pubblici per questo progetto. Il titolo non viene inserito automaticamente. Separa le parole con spazi, per esempio `HTTP RFC 9110`. Puoi indicarne fino a 96. Attiva **Ricerca web del Tutor**: il Tutor può scegliere fino a 12 di queste parole per ricerca, nell’ordine indicato, senza chiedertelo a ogni invio. Disattiva la ricerca per modificare l’elenco. Se la revoca non è confermata, controlla lo stato prima di proseguire.
 
 Quando il Tutor cerca, invia parole chiave, lingua ed eventuali filtri al motore e ai servizi che questo interroga. Anche una frase breve può rivelare informazioni personali. Mentat seleziona fino a due link HTTPS sulla base dei metadati, senza aprire le pagine. La chat mostra il motivo della scelta e l’obiettivo. «Salva link nel Notebook» conserva il collegamento e il rimando al messaggio, non copia il sito. Disattivare la ricerca interrompe gli invii futuri ma non cancella la chat né i link salvati.
+
+«Ricerca non inviata» significa che Mentat non ha trasmesso la domanda al motore. «Ricerca web non disponibile» non esclude che il motore l’abbia ricevuta. Se manca la risposta, Mentat non reinvia la domanda a un altro indirizzo dello stesso motore dopo la connessione. Se non seleziona link, non significa che sul web manchino risorse. Trovare un link non equivale a leggerlo o a verificare la spiegazione.
 
 La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio legge tutti i prerequisiti e le proiezioni pedagogiche dallo snapshot, non dagli archi visibili.
 

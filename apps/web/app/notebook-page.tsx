@@ -71,7 +71,8 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
   useEffect(() => {
     if (linked) setView((current) => current === 'reading' ? 'with-source' : current);
   }, [linked?.linkId]);
-  const [share, setShare] = useState(62);
+  const [requestedShare, setShare] = useState<number>();
+  const share = requestedShare ?? (window.innerWidth < 700 && view === 'with-tutor' ? 38 : 62);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
   const [creating, setCreating] = useState(false);
@@ -207,12 +208,12 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
       {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
+      {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
       <div className="nb-tools">
         {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}
         {!editing && <button className="ghost" type="button" data-testid="notebook-appunti" disabled={creating || !data} onClick={() => void editNotes()}><Icon name="book" />{appunti ? (appunti === selected ? 'Modifica' : 'Appunti') : 'Crea Appunti'}</button>}
         {view !== 'reading' && <button type="button" className="ghost" data-testid="notebook-swap" onClick={() => setView(view === 'with-tutor' ? 'with-source' : 'with-tutor')}><Icon name="repeat" />Scambia</button>}
         <button type="button" className="ghost" data-testid="notebook-tutor" aria-pressed={view !== 'reading'} onClick={() => view === 'reading' ? openChat() : setView('reading')}><Icon name={view === 'reading' ? 'chat' : 'book'} />{view === 'reading' ? 'Tutor' : 'Solo lettura'}</button>
-        {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
       </div>
     </header>
     {message && <p role="status" className="nb-status">{message}</p>}
@@ -230,7 +231,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
           {section && activeSection === 'mappa' && <p role="status">Questa fonte non è più disponibile.</p>}
           {activeSection === 'mappa' ? <NotebookMap notebook={data} onRead={openPassage} onChat={openChat} onSource={go} />
             : <MarkList marks={activeSection === 'note' ? annotations : highlights} notes={activeSection === 'note'} onRead={openPassage} />}
-          <p className="nb-privacy"><Icon name="info" />Il Tutor può inviare al suo provider i passaggi pertinenti di fonti, note e Appunti del progetto.</p>
+          <p className="nb-privacy"><Icon name="info" />Il Tutor può inviare al provider i brani pertinenti di fonti, note e Appunti. Se il modello legge le immagini, può ricevere anche la figura o la pagina collegata.</p>
         </div>}
       </section>
       {view !== 'reading' && <div role="separator" aria-label="Ridimensiona la vista principale" data-testid="notebook-resize" tabIndex={0} aria-valuenow={share} aria-valuemin={28} aria-valuemax={72} aria-orientation={window.innerWidth < 700 ? 'horizontal' : 'vertical'}

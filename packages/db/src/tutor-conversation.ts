@@ -483,10 +483,12 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       // ↻ is no path of help during a trial, nor while the Tutor prepares one: it is refused, never held like a message.
       if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };
     }
+    let selected: (NotebookPassage & { quote: string }) | undefined;
     if (passage) {
       const quote = await notebookQuote(scope.client, projectId, passage);
       if (quote === null) return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: passage.sourceId, message: 'Il passaggio non è più disponibile.' };
       if (text !== notebookQuestion(quote)) return { kind: 'invalid_request', message: 'Il testo deve corrispondere al passaggio selezionato.' };
+      selected = { ...passage, quote };
     }
     let accepted: readonly AcceptedAttachment[] = [];
     if (attachments.length) {
@@ -503,7 +505,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, passage, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, passage: selected, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -548,7 +550,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, passage, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, passage: selected, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
@@ -570,7 +572,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
  * composer's exercise request. LEARNQA: a reply sent with an answer control («Rispondi», an option) is the answer at once
  * (`reply_confirmed`); a free message is only a candidate until the Tutor's turn that takes it gives a verdict on the question.
  */
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: (NotebookPassage & { quote: string }) | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
   const command = input.explicitlyMoving || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE || input.passage !== undefined;
   await client.query(
@@ -585,7 +587,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10,$11::uuid IS NOT NULL,$13)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
       input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command, !!input.passage]);
-  if (input.passage) await linkNotebookPassage(client, entryId, input.passage, input.text.slice(notebookQuestion('').length));
+  if (input.passage) await linkNotebookPassage(client, entryId, input.passage, input.passage.quote);
   return entryId;
 }
 

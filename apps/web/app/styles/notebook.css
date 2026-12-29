@@ -38,6 +38,7 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-modal .tabs { margin-block: .8rem 1.25rem; }
 .notebook-modal form, .notebook-modal fieldset { display: grid; gap: 1rem; min-width: 0; padding: 0; margin: 0; border: 0; }
 .notebook-modal .field-error, .notebook-modal input { overflow-wrap: anywhere; max-width: 100%; }
+.nb-ocr { display: flex; gap: .75rem; align-items: center; min-height: 44px; cursor: pointer; }
 .nb-chat[hidden], .notebook-clip[hidden] { display: none; }
 .nb-chat { min-height: 0; min-width: 0; padding-inline: clamp(.55rem, 1.5vw, 1.5rem); overflow: auto; overscroll-behavior: contain; container: nb-chat / inline-size; }
 .nb-chat .tutor-entry[data-notebook-target] { outline: 2px solid var(--accent); outline-offset: -2px; padding: .7rem; border-radius: var(--r-inner); scroll-margin: 1rem; }
@@ -50,6 +51,11 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-citation:hover { text-decoration: underline; }
 .notebook-citation .icon { width: .9rem; height: .9rem; flex: none; align-self: center; }
 .notebook-citations[open] .notebook-citation { display: flex; width: fit-content; }
+.nb-illustration { display: grid; grid-template-columns: min(28%, 7.5rem) minmax(0, 1fr); align-items: start; gap: .7rem; margin-block: .4rem; overflow-wrap: anywhere; }
+.nb-illustration > a { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--border); border-radius: var(--r-inner); padding: .2rem; }
+.nb-illustration img { width: 100%; max-height: 8rem; object-fit: contain; }
+.nb-illustration > div { display: grid; gap: .14rem; min-width: 0; }
+.nb-illustration q { font-size: .9rem; line-height: 1.5; color: var(--fg); white-space: pre-line; max-height: 10rem; overflow-y: auto; }
 .notebook-clip { position: fixed; z-index: 15; width: max-content; max-width: 204px; padding: .15rem; background: var(--surface); border-radius: var(--r-inner); border: 1px solid var(--border); box-shadow: var(--shadow-float); font-size: .85rem; overflow-wrap: anywhere; }
 .notebook-clip a { padding: .4rem; display: block; }
 .notebook-clip button { min-height: 40px; }

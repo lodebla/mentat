@@ -34,7 +34,6 @@ function readSourceLabel(source: string): string {
 /** The same, while the Tutor is still reading it. */
 function sourceBeingRead(source: string): string {
   if (source.startsWith('quaderno:')) return source.slice('quaderno:'.length);
-  if (source.startsWith('web:')) return 'risorse sul web';
   return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
@@ -555,7 +554,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <ul>{sources.map((source) => <li key={source}>{readSourceLabel(source)}</li>)}</ul>
         </details>}
         {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} className="tutor-reading" role="status">
-          {[...new Set(provisional.sources)].map((source) => <p key={source}>Sto leggendo {sourceBeingRead(source)}…</p>)}
+          {[...new Set(provisional.sources)].map((source) => <p key={source}>
+            {source.startsWith('web:') ? 'Sto cercando link sul web…' : `Sto leggendo ${sourceBeingRead(source)}…`}
+          </p>)}
         </div>)}
         {provisionals.filter((provisional) => provisional.turnId !== null).map((provisional) => provisional.state === 'provider_busy'
           ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>

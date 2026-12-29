@@ -59,7 +59,7 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
     await page.setViewportSize({ width: 1360, height: 900 });
     await chat.getByLabel('Messaggio al Tutor').fill('Hai una seconda dimostrazione?');
     await chat.getByTestId('tutor-send').click();
-    await expect(chat.getByText('Ricerca web non disponibile per questa risposta.')).toBeVisible({ timeout: 30_000 });
+    await expect(chat.getByText(/richiesta potrebbe .*arrivata al motore/i)).toBeVisible({ timeout: 30_000 });
     await expect(link).toHaveCount(1);
     await shot('motore-non-disponibile');
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();

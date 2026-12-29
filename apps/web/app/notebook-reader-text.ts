@@ -18,7 +18,12 @@ export interface ReaderSegment extends ReaderSpan {
 }
 export interface ReaderBlockPlan { readonly segments: readonly ReaderSegment[]; readonly signature: string }
 
-export interface ReaderImage { readonly alt: string; readonly src: string | null }
+export interface ReaderImage {
+  readonly alt: string;
+  readonly src: string | null;
+  readonly ocr: NotebookDocument['images'][number]['ocr'];
+  readonly ocrEnd: number | undefined;
+}
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}(#{1,6})[ \t]+\S/;
@@ -114,7 +119,7 @@ export function readerImages(document: Pick<NotebookDocument, 'text' | 'images'>
   const images = new Map<number, ReaderImage>();
   for (const image of document.images) {
     if (document.text[image.offset] !== IMAGE_PLACEHOLDER) continue;
-    images.set(image.offset, { alt: image.alt.trim(), src: SAFE_IMAGE.test(image.dataUrl) ? image.dataUrl : null });
+    images.set(image.offset, { alt: image.alt.trim(), src: SAFE_IMAGE.test(image.dataUrl) ? image.dataUrl : null, ocr: image.ocr, ocrEnd: image.ocrEnd });
   }
   return images;
 }

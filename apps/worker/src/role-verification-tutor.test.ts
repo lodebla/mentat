@@ -58,7 +58,8 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         rephraseDays: 30, rephraseCounts: {}, artifactOutcomes: [], review: null, reviewPrerequisites: undefined,
         conversation: tutorConversationContext({ conversation, entries: tutorContextEntries(conversation, null), attachments: new Map(), inactive: new Map(), compaction: null, chat: null, continuity: null, nodeId: concept.id }),
       });
-      expect(JSON.stringify(scenario.context), scenario.id).toBe(JSON.stringify(expected));
+      const offered = scenario.webSearch ? { ...expected, paroleWeb: 'left join sql video' } : expected;
+      expect(JSON.stringify(scenario.context), scenario.id).toBe(JSON.stringify(offered));
     }
   });
 
@@ -94,7 +95,10 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
         ? [{ exerciseId: question.exerciseId, conceptId: 'joins', outcome: 'pass' }] : []);
       expect(recorded).toEqual(['read_node', 'read_node', 'read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest']);
       if (scenario.notebook) expect(await internalTools.search_notebook!({ query: 'join esterne' }), scenario.id).toEqual(scenario.notebook);
-      if (scenario.webSearch) expect(await internalTools.web_search!({ query: 'left join', knowledgeTarget: 'joins-left' })).toMatchObject([{ contentType: 'video', title: 'Righe senza ordini: la LEFT JOIN' }]);
+      if (scenario.webSearch) {
+        expect(await internalTools.web_search!({ query: 'left join riservato', knowledgeTarget: 'joins-left' })).toMatchObject({ error: 'refused' });
+        expect(await internalTools.web_search!({ query: 'left join', knowledgeTarget: 'joins-left' })).toMatchObject([{ contentType: 'video', title: 'Righe senza ordini: la LEFT JOIN' }]);
+      }
     }
     // D13: the map of every scenario gives «aggregazioni» blocked by its prerequisites; the web turn refuses to open it, as the node in study.
     const { openNode } = tutorScenarioTools(TUTOR_SCENARIOS[0]!, () => undefined);

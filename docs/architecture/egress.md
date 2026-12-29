@@ -1,6 +1,6 @@
 ---
 title: Uscita di rete controllata
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-29
 knowledge:
   - decision
   - observed
@@ -36,6 +36,8 @@ Non contiene policy di prodotto.
 Il learner autorizza per progetto l’origine HTTPS configurata con `MENTAT_WEB_SEARCH_ORIGIN`. Il server web può inviare a `/search` una POST SearXNG con una breve ricerca e i filtri. Non segue redirect, accetta solo JSON non compresso fino a 512 KiB e interrompe la ricerca entro 5 s, compresi DNS e verifica degli indirizzi dei risultati. Le pagine non vengono scaricate: il browser le apre solo se il learner segue un link. Il controllo DNS non garantisce il contenuto o gli indirizzi futuri della pagina. Un segnalibro non autorizza nuove richieste.
 
 Per il testo della query il server usa solo le parole pubbliche del consenso attivo, nell’ordine autorizzato. Il Tutor ne seleziona un sottoinsieme; non può aggiungere parole da un messaggio, un file o lo storico. Se ne propone altre, non parte alcuna richiesta. I filtri riguardano lingua, formato e attualità. L’autorizzazione riguarda l’istanza SearXNG e i suoi inoltri, non identifica singolarmente i motori a valle. Revoca e ripristino eliminano l’elenco attivo.
+
+Una revoca già confermata invalida anche gli strumenti offerti prima di un nuovo consenso. Se la preferenza è in modifica, la ricerca non resta in coda. Se la ricerca è già in corso, la revoca attende la fine della lettura e ferma gli invii successivi. La POST può passare a un secondo indirizzo verificato solo se non è stata stabilita una connessione TLS con il primo. La perdita della risposta non autorizza una ripetizione. La chat conserva i link per la persona; nelle schede passate al Tutor, anche ai turni successivi, restano solo i metadati senza URL.
 
 ## Dati dei grafici (T22)
 

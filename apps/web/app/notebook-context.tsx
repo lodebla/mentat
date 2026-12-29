@@ -72,6 +72,16 @@ export function citationPath(link: NotebookLink) {
   return `r/${link.linkId}`;
 }
 
+function PictureLink({ projectId, linkId, label, title }: { projectId: string; linkId: string; label: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span>Anteprima non disponibile</span>;
+  const image = `/api/projects/${projectId}/notebook?image=${linkId}`;
+  return <a href={image} target="_blank" rel="noopener noreferrer" data-testid={`notebook-picture-${linkId}`}
+    aria-label={`Apri ${label} di ${title} in una nuova scheda`}>
+    <img src={`${image}&thumbnail`} loading="lazy" alt={label} onError={() => setFailed(true)} />
+  </a>;
+}
+
 export function NotebookCitations({ entryId }: { entryId: string }) {
   const notes = useContext(NotebookContext);
   const links = notes?.byEntry.get(entryId);
@@ -81,13 +91,21 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
     const citations = items.map((link, index) => {
       const title = notes.titles.get(link.sourceId);
       const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
-      return <a key={link.linkId} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+      const source = <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
         data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
-        <Icon name="link" /><span>{title}{link.markId && ' · nota'}{items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
+        <Icon name="link" /><span>{title}{link.markId && ' · nota'}{link.image ? ` · ${link.image.label}` : items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
       </a>;
+      if (!link.image || link.clipped) return <span key={link.linkId}>{source}</span>;
+      return <div key={link.linkId} className="nb-illustration">
+        <PictureLink projectId={notes.projectId} linkId={link.linkId} label={link.image.label} title={title!} />
+        <div>{source}
+          {link.image.recognized && <span>Testo riconosciuto (OCR)</span>}
+          {link.author === 'tutor' && link.quote !== '\uFFFC' && <q>{quote}</q>}
+        </div>
+      </div>;
     });
     return items.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
-      : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
+      : <details className="notebook-citations" open={items.some((item) => item.image) || undefined}><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
         {items.length} {items[0]!.clipped ? 'salvataggi nel Notebook' : 'passaggi consultati'}</summary>{citations}</details>;
   };
   return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}

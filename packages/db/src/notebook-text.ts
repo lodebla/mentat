@@ -17,22 +17,33 @@ export const READ_PASSAGE_CHARS = 1_100;
 const MIN_CHUNK_CHARS = 650;
 const CHUNK_OVERLAP_CHARS = 120;
 
-export function notebookChunks(text: string, title: string) {
+/** No chunk crosses a picture boundary. A match in a caption must not send an unrelated picture to the Tutor. */
+export function notebookChunks({ text, title, images }: Pick<NotebookDocument, 'text' | 'title' | 'images'>) {
   const chunks: { start: number; end: number; body: string; words: string }[] = [];
   const heading = indexTerms(title).join(' ');
-  for (let start = 0; start < text.length;) {
-    let end = Math.min(start + READ_PASSAGE_CHARS, text.length);
-    if (end < text.length) {
-      const paragraph = text.lastIndexOf('\n', end - 1);
-      if (paragraph > start + MIN_CHUNK_CHARS) end = paragraph + 1;
-      if (/[\uDC00-\uDFFF]/.test(text[end]!)) end--;
+  const range = (first: number, last: number, titleTerms = heading) => {
+    for (let start = first; start < last;) {
+      let end = Math.min(start + READ_PASSAGE_CHARS, last);
+      if (end < last) {
+        const paragraph = text.lastIndexOf('\n', end - 1);
+        if (paragraph > start + MIN_CHUNK_CHARS) end = paragraph + 1;
+        if (/[\uDC00-\uDFFF]/.test(text[end]!)) end--;
+      }
+      const body = text.slice(start, end);
+      if (body.trim()) chunks.push({ start, end, body, words: `${titleTerms} ${indexTerms(body).join(' ')}` });
+      if (end === last) break;
+      start = end - CHUNK_OVERLAP_CHARS;
+      if (/[\uDC00-\uDFFF]/.test(text[start]!)) start--;
     }
-    const body = text.slice(start, end);
-    if (body.trim()) chunks.push({ start, end, body, words: `${heading} ${indexTerms(body).join(' ')}` });
-    if (end === text.length) break;
-    start = end - CHUNK_OVERLAP_CHARS;
-    if (/[\uDC00-\uDFFF]/.test(text[start]!)) start--;
+  };
+  let start = 0;
+  for (const image of images) {
+    range(start, image.offset);
+    // A match on the document title alone does not identify a picture to send.
+    if (image.ocrEnd) range(image.offset + 3, image.ocrEnd, '');
+    start = image.ocrEnd ?? image.offset + 1;
   }
+  range(start, text.length);
   return chunks;
 }
 

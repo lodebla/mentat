@@ -1,9 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
 import type { NotebookImport } from '@mentat/contract';
 import { pdf } from '../../../../tests/fixtures/notebook-pdf';
-import { importNotebookDocument, NotebookImportError } from './notebook-import';
+import { NotebookImportError, prepareNotebookImport } from './notebook-import';
+
+const importNotebookDocument = async (input: NotebookImport) => (await prepareNotebookImport(input)).extract();
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const pngBytes = Buffer.from(PNG, 'base64');
@@ -80,13 +83,50 @@ function docx(body: string, media: readonly ZipEntry[] = [], extra: readonly Zip
 
 const placeholders = (text: string) => [...text].filter((char) => char === '\uFFFC').length;
 
+function scan(text: string): Buffer {
+  const canvas = createCanvas(960, 160);
+  const context = canvas.getContext('2d');
+  context.fillStyle = 'white';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = 'black';
+  context.font = '44px sans-serif';
+  context.fillText(text, 32, 90);
+  return canvas.toBuffer('image/png');
+}
+
+describe('N01: riconoscimento delle immagini importate', () => {
+  it('riconosce due immagini, senza spostare i riferimenti UTF-16 né confondere il testo adiacente', async () => {
+    const one = scan('La prima valvola misura 24 bar.');
+    const two = scan('Il secondo pistone misura 18 cm.');
+    const embedded = (data: Buffer) => `![Schema](data:image/png;base64,${data.toString('base64')})`;
+    const doc = await importNotebookDocument(file('Schema.md', `Inizio 𝞴\n\n${embedded(one)}\n\nAltro testo.\n\n${embedded(two)}\n\nFine.`));
+    const [left, right] = doc.images;
+    expect(doc.text).toContain('prima valvola');
+    expect(doc.text).toContain('secondo pistone');
+    expect(left).toMatchObject({ ocr: 'recognized', offset: doc.text.indexOf('\uFFFC') });
+    expect(right).toMatchObject({ ocr: 'recognized', offset: doc.text.lastIndexOf('\uFFFC') });
+    expect(doc.text.slice(left!.offset + 1, left!.ocrEnd).trim()).toBe('La prima valvola misura 24 bar.');
+    expect(doc.text.slice(right!.offset + 1, right!.ocrEnd).trim()).toBe('Il secondo pistone misura 18 cm.');
+    expect(doc.text.slice(left!.ocrEnd, right!.offset).trim()).toBe('Altro testo.');
+    expect(doc.text.slice(right!.ocrEnd).trim()).toBe('Fine.');
+  });
+
+  it('distingue il riconoscimento spento da una figura senza parole e da dati indecodificabili', async () => {
+    const input = file('Manometro.png', scan('Pressione 15 bar'));
+    const off = await importNotebookDocument({ ...input, ocr: false });
+    expect(off).toMatchObject({ text: '\uFFFC', images: [{ ocr: 'off' }] });
+    expect((await importNotebookDocument(file('Bianco.png', scan('')))).images[0]!.ocr).toBe('empty');
+    expect((await importNotebookDocument(file('Guasto.png', pngBytes.subarray(0, 9)))).images[0]!.ocr).toBe('failed');
+  });
+});
+
 describe('importNotebookDocument: pasted text', () => {
   it('keeps the text, strips NUL and stray placeholders, and turns embedded Markdown images into images', async () => {
     const document = await importNotebookDocument({ kind: 'text', title: `  ${'T'.repeat(300)}  `, text: `Uno\u0000 due\uFFFC\r\n![Punto](data:image/png;base64,${PNG}) fine` });
     expect(document.title).toHaveLength(256);
     expect(document.title.endsWith('…')).toBe(true);
     expect(document).toMatchObject({ format: 'text', text: 'Uno due\n\uFFFC fine' });
-    expect(document.images).toEqual([{ offset: 8, alt: 'Punto', dataUrl: `data:image/png;base64,${PNG}` }]);
+    expect(document.images).toMatchObject([{ offset: 8, alt: 'Punto', dataUrl: `data:image/png;base64,${PNG}` }]);
   });
 });
 
@@ -112,7 +152,7 @@ describe('importNotebookDocument: uploaded files', () => {
 
   it('imports a raster image as an image-only document', async () => {
     const document = await importNotebookDocument(file('lavagna.png', pngBytes));
-    expect(document).toEqual({ title: 'lavagna', format: 'image', text: '\uFFFC', images: [{ offset: 0, alt: 'lavagna.png', dataUrl: `data:image/png;base64,${PNG}` }] });
+    expect(document).toMatchObject({ title: 'lavagna', format: 'image', text: '\uFFFC', images: [{ offset: 0, alt: 'lavagna.png', dataUrl: `data:image/png;base64,${PNG}` }] });
   });
 
   it('cleans HTML: no scripts or navigation, lists, MathML as TeX, embedded images', async () => {
@@ -152,7 +192,7 @@ describe('importNotebookDocument: uploaded files', () => {
     const document = await importNotebookDocument(file('relazione.docx', bytes));
     expect(document.format).toBe('docx');
     expect(document.text).toBe('Titolo\n\nPrimo paragrafo[1]\n• Voce\n\nA\tB\n\n\uFFFC\n\nNote\n\n[1] Testo della nota');
-    expect(document.images).toEqual([{ offset: document.text.indexOf('\uFFFC'), alt: 'Un grafico', dataUrl: `data:image/png;base64,${PNG}` }]);
+    expect(document.images).toMatchObject([{ offset: document.text.indexOf('\uFFFC'), alt: 'Un grafico', dataUrl: `data:image/png;base64,${PNG}` }]);
   });
 
   it('reads ODT headings, spaces, lists, pictures and notes', async () => {

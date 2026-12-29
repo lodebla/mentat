@@ -6,7 +6,7 @@ import { Icon } from './icons';
 import { Field, fieldHintIds } from './ui';
 import { firstVisibleOffset, passageRects, rangeFor, segmentElements, selectionSpan, type ReaderRect } from './notebook-reader-dom';
 import {
-  adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, validSpan,
+  adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, trimPassage, validSpan,
   type ReaderBlock, type ReaderBlockPlan, type ReaderImage, type ReaderMarker, type ReaderSegment, type ReaderSpan,
 } from './notebook-reader-text';
 
@@ -65,6 +65,24 @@ function markerLabel(marker: ReaderMarker) {
   return `Apri ${parts.filter(Boolean).join(' e ')} su questo passaggio`;
 }
 
+const recognitionLabels = {
+  recognized: 'Testo riconosciuto (OCR) · Confrontalo con l’immagine',
+  native: 'Testo già presente nel PDF',
+  off: 'Riconoscimento disattivato · Testo dell’immagine non cercabile',
+  empty: 'Nessun testo riconosciuto nell’immagine',
+  failed: 'Riconoscimento non riuscito · Testo dell’immagine non cercabile',
+  limit: 'Limite di riconoscimento raggiunto · Testo dell’immagine non cercabile',
+} as const;
+
+function Picture({ src, alt, figure }: { src: string; alt: string; figure: boolean }) {
+  const [unreadable, setUnreadable] = useState(false);
+  if (unreadable) return <span className="nr-image-missing">Immagine non leggibile{alt ? `: ${alt}` : ''}</span>;
+  return <>
+    <img src={src} alt={alt || 'Immagine senza descrizione'} onError={() => setUnreadable(true)} draggable={false} decoding="async" />
+    {figure && alt && <span className="nr-caption" aria-hidden="true">{alt}</span>}
+  </>;
+}
+
 function Segment({ segment, text, image, figure }: { segment: ReaderSegment; text: string; image: ReaderImage | undefined; figure: boolean }) {
   const decorations = {
     'data-o': segment.start, 'data-e': segment.end,
@@ -74,13 +92,14 @@ function Segment({ segment, text, image, figure }: { segment: ReaderSegment; tex
     'data-marked': segment.marked || undefined,
   };
   if (!segment.image) return <span className="nr-seg" {...decorations}>{text.slice(segment.start, segment.end)}</span>;
+  const status = image?.ocr && recognitionLabels[image.ocr];
   return (
     <span className="nr-seg nr-image" data-img="" role="button" tabIndex={0} data-testid={`notebook-reader-image-${segment.start}`}
-      aria-label={`Seleziona immagine: ${image?.alt || 'senza descrizione'}`} {...decorations}>
+      aria-label={`Seleziona immagine: ${image?.alt || 'senza descrizione'}${status ? `. ${status}` : ''}`} {...decorations}>
       {image?.src
-        ? <img src={image.src} alt={image.alt || 'Immagine senza descrizione'} draggable={false} decoding="async" />
+        ? <Picture src={image.src} alt={image.alt} figure={figure} />
         : <span className="nr-image-missing">{image?.alt ? `[Immagine: ${image.alt}]` : '[Immagine]'}</span>}
-      {figure && image?.src && image.alt && <span className="nr-caption" aria-hidden="true">{image.alt}</span>}
+      {status && <span className="nr-caption nr-recognition" aria-hidden="true">{status}</span>}
     </span>
   );
 }
@@ -533,12 +552,14 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
       case 'selection': {
         const span = panel.span;
         const hasText = /\S/.test(text.slice(span.start, span.end).replaceAll('\uFFFC', ''));
+        const image = !hasText && span.end === span.start + 1 ? images.get(span.start) : undefined;
+        const question = image?.ocrEnd ? trimPassage(text, span.end, Math.min(image.ocrEnd, span.end + 1100)) ?? span : span;
         return <>
           <div role="toolbar" aria-label="Azioni sul passaggio selezionato" className="nr-actions">
             <button type="button" {...busyProps('highlight')} onClick={() => void mark(span, 'highlight', 'Passaggio evidenziato.')}><Glyph name="highlight" />Evidenzia</button>
             <button type="button" {...busyProps('underline')} onClick={() => void mark(span, 'underline', 'Passaggio sottolineato.')}><Glyph name="underline" />Sottolinea</button>
             <button type="button" data-testid="notebook-reader-annotate" onClick={() => { focusPanelRef.current = true; show({ mode: 'note', span, draft: '' }); }}><Glyph name="note" />Annota</button>
-            {hasText && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(span), text.slice(span.start, span.end)), 'Passaggio inviato al Tutor.')}>
+            {(hasText || image?.src) && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(question), text.slice(question.start, question.end)), 'Passaggio inviato al Tutor.')}>
               <Icon name="chat" />Chiedi al Tutor
             </button>}
             <button type="button" {...busyProps('appunti')} onClick={() => void run('appunti', span, () => onChange({ action: 'append', markdown: quoteMarkdown(source, images, span) }), 'Passaggio aggiunto agli Appunti.')}>

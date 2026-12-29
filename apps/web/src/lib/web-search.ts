@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { WebResource } from '@mentat/contract';
 import { approveUrl, egressRequest, testEgressBoundary, type EgressResponse, type HostPolicy } from '@mentat/egress';
 import { rankSearchResults, safeResultHost, type WebContentType, type WebSearchLevel } from './web-search-ranking';
+import { hasPrivateNumber, opaqueSearchToken } from './public-search-terms';
 
 /**
  * Outbound web search through the configured SearXNG instance (https://docs.searxng.org/dev/search_api.html). Only the query,
@@ -49,16 +50,14 @@ export function validWebQuery(query: string): boolean {
   if (text.length < 2 || text.length > 96) return false;
   if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text) || !/\p{L}/u.test(text)) return false;
   if (/[@{}<>;`\\|$[\]"*~^=&%_:]/.test(text) || /\.\.|\/\//.test(text)) return false;
-  // Long digit runs, and phone numbers written in groups: nine digits or more joined by short separators.
-  if (/\d{5,}/.test(text) || (text.match(/\+?\d(?:[\s().\/-]{0,2}\d)+/g) ?? []).some((run) => (run.match(/\d/g)?.length ?? 0) >= 9)) return false;
+  if (hasPrivateNumber(text)) return false;
   const words = text.split(/\s+/);
   if (words.length > 12) return false;
   return words.every((word) => {
     if (OPERATOR_WORDS.has(word) || /^[-+!]/.test(word) || !/[\p{L}\p{N}]/u.test(word)) return false;
     if (word.includes('#') && !/^[cf]#$/i.test(word)) return false;
     if (word.length > 24 || (/\.[\p{L}\p{N}-]{2,}/u.test(word) && !/^\d{1,3}\.\d{1,3}$/.test(word))) return false;
-    const digits = word.match(/\p{N}/gu)?.length ?? 0;
-    return !(word.length >= 8 && digits >= 3 && /\p{L}/u.test(word));
+    return !opaqueSearchToken(word);
   });
 }
 
@@ -131,6 +130,7 @@ async function queryProvider(endpoint: URL, input: WebSearchInput, signal: Abort
   try {
     response = await Promise.race([egressRequest(endpoint, {
       method: 'POST',
+      addressFallback: 'before_connection',
       body: new TextEncoder().encode(form.toString()),
       headers: () => ({ 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', 'accept-encoding': 'identity' }),
       hostPolicy,

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 
 const disclosurePolicyVersion = 'provider-disclosure-v1';
+const tutorDisclosureVersion = 'provider-disclosure-v2-notebook-images';
 type Queryable = Pool | PoolClient;
 
 interface CurrentDisclosureRow {
@@ -37,7 +38,7 @@ export interface ProviderDisclosureRecord {
 
 function disclosureId(row: CurrentDisclosureRow): string {
   return createHash('sha256').update(JSON.stringify([
-    disclosurePolicyVersion,
+    row.role === 'tutor' ? tutorDisclosureVersion : disclosurePolicyVersion,
     row.role,
     row.model_config_id,
     row.provider,

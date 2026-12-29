@@ -28,12 +28,16 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
   const { change } = useContext(NotebookContext)!;
   const [method, setMethod] = useState('file');
   const [pending, setPending] = useState('');
+  const [ocr, setOcr] = useState(true);
   const [error, setError] = useState('');
+  const alert = useRef<HTMLParagraphElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current!.showModal(); }, []);
+  useEffect(() => { if (error) alert.current?.focus(); }, [error]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    setError('');
     const element = event.currentTarget;
     const form = new FormData(element);
     const files = form.getAll('file') as File[];
@@ -46,11 +50,13 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
       setPending(inputs.length > 1 ? `Importo ${index + 1} di ${inputs.length}…` : 'Importo…');
       try {
         const input = item instanceof File ? await readFile(item) : item;
-        const { refs } = await change({ action: 'import', input });
+        if (input.kind === 'text' && (!input.title || !/\S/.test(input.text))) throw new Error('Scrivi un titolo e un testo, non solo spazi.');
+        const { refs } = await change({ action: 'import', input: { ...input, ocr } });
         sourceId = refs.sourceId;
       } catch (reason) {
-        const message = reason instanceof MentatApiError && reason.status >= 500 ? 'Servizio non disponibile. Riprova.'
-          : reason instanceof Error ? reason.message : 'Importazione non riuscita.';
+        const message = reason instanceof MentatApiError ? (reason.status >= 500 ? 'Servizio non disponibile. Riprova.' : reason.message)
+          : reason instanceof TypeError ? 'Connessione interrotta. Riprova per controllare se la copia è stata salvata.'
+            : reason instanceof Error ? reason.message : 'Importazione non riuscita.';
         failures.push(item instanceof File ? `${item.name}: ${message}` : message);
       }
     }
@@ -68,7 +74,7 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
     <Tabs idBase="notebook-input" label="Tipo di fonte" items={methods} value={method} onChange={(value) => { if (!pending) { setMethod(value); setError(''); } }} />
     <form onSubmit={submit} role="tabpanel" aria-label="Nuova fonte">
       <fieldset disabled={!!pending}>
-        {method === 'file' ? <Field id="notebook-files" label="Scegli uno o più file" hint="Fino a 20 MiB ciascuno. PDF con testo, Markdown, ePub, Word, Excel, PowerPoint, OpenDocument, HTML, immagini, CSV, codice e testo.">
+        {method === 'file' ? <Field id="notebook-files" label="Scegli uno o più file" hint="Fino a 20 MiB ciascuno. PDF anche scansionati, Markdown, ePub, Word, Excel, PowerPoint, OpenDocument, HTML, immagini, CSV, codice e testo.">
           <input type="file" name="file" required multiple id="notebook-files" aria-describedby="notebook-files-hint" data-testid="notebook-file" />
         </Field> : method === 'url' ? <Field id="notebook-url" label="Indirizzo pubblico HTTPS" hint="Mentat salva una copia della pagina o del documento. Le modifiche successive non sono sincronizzate.">
           <input type="url" name="url" id="notebook-url" required aria-describedby="notebook-url-hint" maxLength={4096} placeholder="https://…" data-testid="notebook-url" />
@@ -76,9 +82,9 @@ export function ImportSources({ onOpen, onClose }: { onOpen: (sourceId: string) 
           <Field id="notebook-title" label="Titolo"><input id="notebook-title" name="title" maxLength={256} required data-testid="notebook-title" /></Field>
           <Field id="notebook-text" label="Testo della fonte"><textarea rows={7} id="notebook-text" name="text" maxLength={NOTEBOOK_LIMITS.documentText} required data-testid="notebook-text" /></Field>
         </>}
+        <label className="nb-ocr"><input type="checkbox" className="switch" data-testid="notebook-ocr" checked={ocr} onChange={(event) => setOcr(event.target.checked)} />Riconosci il testo nelle immagini</label>
       </fieldset>
-      <p className="field-hint">Il Tutor può cercare nelle fonti, nelle annotazioni e negli Appunti di questo progetto. I passaggi pertinenti possono essere inviati al provider del Tutor.</p>
-      {error && <p role="alert" className="field-error">{error}</p>}
+      {error && <p ref={alert} role="alert" tabIndex={-1} className="field-error">{error}</p>}
       <div className="nb-row"><button type="button" className="ghost" data-testid="notebook-import-cancel" disabled={!!pending} onClick={onClose}>Annulla</button>
         <button type="submit" className="primary" disabled={!!pending} aria-busy={!!pending} data-testid="notebook-import-submit">{pending || 'Importa'}</button></div>
     </form>

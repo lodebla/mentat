@@ -22,8 +22,9 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
   const pending = useRef<SetWebSearchRequest | null>(null);
   if (!setting) return null;
   const { provider, version, enabled } = setting;
-  const words = draft?.projectId === projectId && draft.version === version ? draft.text : setting.publicTerms ?? snapshot.topic;
+  const words = draft?.projectId === projectId && draft.version === version ? draft.text : setting.publicTerms ?? '';
   const publicTerms = approvedWords(words);
+  const invalid = Boolean(words.trim()) && !publicTerms;
 
   async function save(want: boolean) {
     if (busy) return;
@@ -36,21 +37,32 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
     pending.current = command;
     setBusy(true);
     setMessage('');
-    let conflict = false;
+    const uncertain = want
+      ? 'Non posso confermare l’attivazione. La ricerca potrebbe essere attiva. Ricarica il progetto per controllare.'
+      : 'Non posso confermare la revoca. La ricerca potrebbe essere ancora attiva. Riprova o ricarica il progetto.';
     try {
+      let conflict = false;
       try {
         await client.setWebSearch(projectId, command);
       } catch (error) {
-        if (!(error instanceof MentatApiError && error.status === 409)) throw error;
-        conflict = true;
+        // A missing receipt is not a rejection: check the server before asking to retry the same command.
+        conflict = error instanceof MentatApiError && error.status === 409;
       }
       const current = await client.getProject(projectId);
-      if (!want && !conflict && current.webSearch?.version === version + 1) setDraft({ projectId, version: version + 1, text: words });
       onReload(current);
+      const saved = current.webSearch;
+      if (!conflict && saved?.provider === provider && saved.version === version) {
+        setMessage(uncertain);
+        return;
+      }
       pending.current = null;
-      if (conflict) setMessage('La preferenza è cambiata altrove. Controlla lo stato aggiornato prima di riprovare.');
+      if (conflict || saved?.provider !== provider || saved.version !== version + 1 || saved.enabled !== want || saved.publicTerms !== allowed) {
+        setMessage('La preferenza è cambiata altrove. Controlla lo stato aggiornato prima di riprovare.');
+      } else if (!want) {
+        setDraft({ projectId, version: saved.version, text: words });
+      }
     } catch {
-      setMessage('Non posso confermare la modifica. Riprova o ricarica il progetto.');
+      setMessage(uncertain);
     } finally {
       setBusy(false);
     }
@@ -58,6 +70,7 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
 
   const host = hostOf(provider);
   const hintId = `web-search-hint-${projectId}`;
+  const invalidId = `web-search-invalid-${projectId}`;
   return <section className="search-exclusion web-search" aria-label={`Ricerca web per ${snapshot.topic}`} aria-busy={busy || undefined}>
     <div className="search-exclusion-row">
       <label className="search-exclusion-label">
@@ -68,14 +81,17 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
       {busy && <Spinner label="Salvataggio in corso" />}
     </div>
     <p className="search-exclusion-hint" id={hintId}>
-      Il Tutor può cercare solo con queste parole e i filtri di ricerca. Le invia a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
-      {enabled ? ' Disattiva per cambiare le parole o fermare le ricerche.' : ' Prima di attivare, togli i dati privati.'}
+      Per questo progetto il Tutor può inviare fino a 12 parole dell’elenco e i filtri di ricerca a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
+      {enabled ? ' Disattiva per fermare le nuove ricerche o cambiare le parole.' : ' Scegli solo parole che puoi rendere pubbliche.'}
     </p>
     <label className="web-search-terms">Parole pubbliche
-      <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words}
+      <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words} placeholder="Esempio: particelle alfa Rutherford"
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${hintId} ${invalidId}` : hintId}
         onChange={(event) => setDraft({ projectId, version, text: event.currentTarget.value })} />
     </label>
-    {!enabled && !publicTerms && <p className="search-exclusion-hint">Scrivi fino a 96 parole separate da spazi, senza frasi tra virgolette, indirizzi o link.</p>}
+    {invalid && <p className="web-search-error" id={invalidId}>
+      {enabled ? 'Disattiva la ricerca e correggi l’elenco. ' : ''}Usa fino a 96 parole separate da spazi, senza indirizzi, link, telefoni o codici. Separa le sigle dai numeri, per esempio RFC 9110.
+    </p>}
     {message && <p role="alert" className="web-search-error">{message}</p>}
   </section>;
 }
@@ -110,9 +126,9 @@ const normal = (text: string) => text.trim().toLocaleLowerCase('it').replace(/[.
 
 /** The pages the Tutor found on the web for one of its messages: external links, never part of the Tutor's text or of the Notebook until saved. */
 const issues: Record<WebSearchIssue, string> = {
-  refused: 'Ricerca non inviata. Servono un obiettivo attivo e parole autorizzate nella roadmap del progetto.',
-  empty: 'Nessun link pertinente trovato sul web.',
-  unavailable: 'Ricerca web non disponibile per questa risposta.',
+  refused: 'Ricerca non inviata. Controlla le parole pubbliche e il consenso nella roadmap del progetto.',
+  empty: 'Nessun link pertinente tra i risultati di questa ricerca.',
+  unavailable: 'Ricerca web non disponibile. La richiesta potrebbe essere già arrivata al motore.',
 };
 
 export function WebSuggestions({ entry }: { entry: { entryId: string; webResources?: WebResource[]; webSearchIssue?: WebSearchIssue } }) {
@@ -148,7 +164,7 @@ function WebResources({ entryId, resources }: { entryId: string; resources: WebR
 
   const headingId = `web-resources-${entryId}`;
   return <section className="web-resources" aria-labelledby={headingId} data-testid={`web-resources-${entryId}`}>
-    <p className="web-resources-heading" id={headingId}><Icon name="search" />Dal web · pagine non verificate dal Tutor</p>
+    <p className="web-resources-heading" id={headingId}><Icon name="search" />Dal web · il Tutor non ha letto le pagine</p>
     <ul>
       {shown.map((resource) => {
         const saved = linked?.some((link) => notes?.data?.sources.some((s) => s.sourceId === link.sourceId && s.format === 'link' && s.url === resource.url));

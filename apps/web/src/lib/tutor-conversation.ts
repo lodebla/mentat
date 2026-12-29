@@ -14,12 +14,15 @@ import { learnerNow } from './account-clock';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
 import { accountNow, chatSectionIdle, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
+import { notebookTurnImages } from '@mentat/db';
+import { notebookRaster } from './notebook-raster';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, tutorWebResource, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { ProviderSimulationOutcome } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
+import { approvedWords } from './public-search-terms';
 import { WEB_SEARCH_TUTOR_TOOL, type WebSearchArgs } from '@mentat/llm';
 import { searchForTurn, webSearchOrigin, type WebRead } from './web-search-permission';
 
@@ -393,7 +396,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const notebook = turn.kind !== 'preparation' && await hasNotebook(pool, turn.project_id);
     const provider = webSearchOrigin();
     const version = project.rows[0]?.web_version;
-    const terms = project.rows[0]?.web_terms;
+    const terms = project.rows[0]?.web_terms ? approvedWords(project.rows[0].web_terms) : null;
     const web = provider && version && terms && project.rows[0]?.web_provider === provider && turn.kind !== 'preparation' && roadmap
       ? { provider, version, terms, targets: roadmap.targets.filter((t) => t.conceptId === turn.node_id) } : null;
     const context = web?.targets.length ? { ...turnContext, paroleWeb: web.terms } : turnContext;
@@ -416,8 +419,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
           target, state: targetStates.find((item) => item.targetId === args.knowledgeTarget), signal: cancellation.signal, now: runtime.clock.now() }, args);
         if (webRead.webSearchIssue === 'refused') return { error: 'refused', hint: 'Usa solo paroleWeb e un obiettivo del nodo attivo.' };
         sentWebQuery = true;
-        const result = webRead.webResources?.map(({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }) =>
-          ({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection })) ?? { error: webRead.webSearchIssue };
+        const result = webRead.webResources?.map(tutorWebResource) ?? { error: webRead.webSearchIssue };
         // A provider retry restarts the agent. Replay only this turn's selection, in memory, without a second external request.
         confirmedReads.push({ conceptId: 'web:risorse didattiche', result });
         return result;
@@ -437,6 +439,26 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }, false),
     };
     const notebookReads: NotebookHit[] = [];
+    const selections = taken.filter((message) => message.from_notebook).map((message) => message.id);
+    const illustratedSelections: NotebookHit[] = [];
+    const notebookPictures = async () => {
+      illustratedSelections.length = 0;
+      const pictures = await notebookTurnImages(pool, {
+        accountId: turn.account_id, projectId: turn.project_id, turnId, selectedEntries: selections,
+        hits: notebookReads, visual: session.model.input.includes('image'),
+      });
+      const result = [];
+      for (const { pixels, selected, ...picture } of pictures) {
+        const raster = pixels && await notebookRaster(pixels, 'provider');
+        const jpeg = raster && raster.bytes.length <= 1_500_000 ? raster.bytes.toString('base64') : undefined;
+        if (selected !== null && (jpeg || selected.replaceAll('\uFFFC', '').trim())) {
+          const { sourceId, version, title, start, end } = picture;
+          illustratedSelections.push({ sourceId, version, title, start, end, text: selected });
+        }
+        result.push(jpeg ? { ...picture, jpeg } : picture);
+      }
+      return result;
+    };
     const notebookTools: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = notebook ? {
       search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, async () => {
         const hits = await searchNotebook(pool, { accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query });
@@ -524,6 +546,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let simulated: ProviderSimulationOutcome | null = null;
     const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, ...(openNode ? { openNode } : {}), context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       hasWebRead: web ? () => Boolean(webRead.webResources || webRead.webSearchIssue) : undefined,
+      notebookPictures,
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
@@ -568,15 +591,16 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       // raw_output stays the last value: a reply quoting a learner request replaces it below.
       const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, JSON.stringify(trace), output === null ? null : JSON.stringify(output)];
       const withQuote = output && ('learnerRequest' in output.args || 'alreadyKnown' in output.args);
-      if (output && (withQuote || notebookReads.length)) {
+      const reads = illustratedSelections.length ? illustratedSelections.concat(notebookReads) : notebookReads;
+      if (output && (withQuote || reads.length)) {
         // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
         const saving = await pool.connect();
         try {
           await saving.query('BEGIN');
           await saving.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
           if (withQuote) attemptValues[attemptValues.length - 1] = JSON.stringify(await storableTutorOutput(saving, turn.project_id, turnId, output as { action: string; args: Record<string, unknown> }));
-          if ((await saving.query(attemptUpdate, attemptValues)).rowCount && notebookReads.length && output.action !== 'next') {
-            await saveNotebookReads(saving, turn.project_id, turnId, notebookReads);
+          if ((await saving.query(attemptUpdate, attemptValues)).rowCount && reads.length && output.action !== 'next') {
+            await saveNotebookReads(saving, turn.project_id, turnId, reads);
           }
           await saving.query('COMMIT');
         } catch (failure) { await saving.query('ROLLBACK').catch(() => undefined); throw failure; } finally { saving.release(); }
