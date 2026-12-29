@@ -26,7 +26,7 @@ Leggi **ogni risultato TLC** con la skill pstack `/statechart` su `Appunti.tla` 
 
 ## Cosa copre
 
-Ultimo confronto con il codice: `06d76c0f7f651771a4747de7f092ee364fdb91ff`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
+Ultimo confronto con il codice: `0f3ff7a9173936d2ec264f8a492c2a6c11fff79e`. `covered.sha256` è l’unico elenco letto dal comando. Controlla anche se sono apparsi altri scrittori di `notebook_sources` o migrazioni su `notebook_revision`.
 
 | Modello | Codice nella revisione confermata |
 | --- | --- |
@@ -42,6 +42,9 @@ PostgreSQL in READ COMMITTED, id freschi, sequenza senza riuso: i salti numerici
 La versione elencata dal Notebook può essere più recente della copia visibile. `NoStaleWrite` non basta a dimostrare che la persona abbia visto ciò che sta per eliminare. `notebook-page.tsx` usa identità e versione lette, poi `Remove` le ricontrolla alla scrittura. Il formato delle didascalie cambia la costruzione del Markdown nell’append, non la lettura sotto lock o la versione attesa. Verifica separatamente le due schede e il recupero della bozza in `tests/e2e/N05.spec.ts`, il riordino delle immagini in `tests/NOTEBOOK.test.ts` e il file esportato in `tests/F22-export.test.ts`.
 
 La correttezza della posizione di note e citazioni è una proprietà distinta: `NoStaleWrite` riguarda il file, non la scelta del passaggio. Per i casi di segni ripetuti, aggiunta in coda, ricollegamento e concorrenza esegui le prove N02 in `tests/NOTEBOOK.test.ts` e `tests/T03-tutor-reads.test.ts`.
+
+La verifica dei rinvii del Tutor e la provenienza delle note sono distinte da `NoStaleWrite`. In `packages/db/migrations/0166_N06_notebook_reads.sql` cambia l’unicità di `notebook_links`, che riceve anche i ritagli di `Append`. La migrazione non scrive `notebook_sources` e non cambia la sequenza. `saveNotebookReads` registra solo riferimenti e `editNote` può staccarne il segno senza sostituire la pagina. La cancellazione della fonte elimina i suoi riferimenti in cascata. Verifica la distinzione tra lettura e ritaglio, le note sovrapposte e gli invii fra progetti in `tests/T03-tutor-reads.test.ts` e `tests/e2e/N06.spec.ts`.
+
 
 ## Se cambia il codice
 
