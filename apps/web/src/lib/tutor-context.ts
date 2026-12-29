@@ -1,5 +1,5 @@
 import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
-import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
+import { dataDate, withoutInactiveSourceContent, type NotebookHit, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
 import type { WebResource } from '@mentat/contract';
 
 /*
@@ -137,9 +137,20 @@ export interface TutorContextEntry {
   readonly artifacts?: readonly { readonly artifactVersion?: number; readonly dataSource?: { readonly retrievedAt: string } }[];
 }
 
+// Web titles may themselves include an address. The learner keeps the verbatim copy.
+function withoutWebAddresses(text: string) {
+  return text.replace(/https?:\/\/\S+/gi, '[indirizzo omesso]');
+}
+
 /** Both the tool result and later context carry metadata only. The link stays in the learner’s copy. */
 export function tutorWebResource({ title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection }: WebResource) {
-  return { title, source, resourceId, language, estimatedDuration, contentType, reasonForSelection };
+  return { title: withoutWebAddresses(title), source, resourceId, language, estimatedDuration, contentType, reasonForSelection };
+}
+
+/** The local citation keeps its exact range. Even a note can be anchored to the saved URL. */
+export function tutorNotebookHit(hit: NotebookHit) {
+  if (hit.format !== 'link') return hit;
+  return { title: withoutWebAddresses(hit.title), source: 'Link salvato. Pagina non importata.', note: hit.note && withoutWebAddresses(hit.note) };
 }
 
 /** A chart whose data «Aggiorna dati» replaced is described by its new version: the Tutor also learns from when the data dates. */

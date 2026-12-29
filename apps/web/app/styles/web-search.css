@@ -28,6 +28,6 @@
 .web-resource-error { color: var(--danger); overflow-wrap: anywhere; }
 
 @media (pointer: coarse) {
-  .web-resource-link, .web-resource-actions button { min-height: 44px; align-items: center; }
+  .web-resource-link, .web-resource-actions button, .web-resource-actions a { min-height: 44px; align-items: center; }
   .web-search-terms textarea { font-size: 1rem; }
 }

@@ -102,11 +102,22 @@ describe('Risorse esterne del Tutor', () => {
     expect(page.text).not.toContain('cambia nodo');
     const fromBook = await send({ name: 'search_notebook', args: { query: 'particelle' } });
     expect(requests[fromBook.offset + 1]).toContain('Particelle alfa: una dimostrazione');
+    expect(requests[fromBook.offset + 1]).not.toContain(webUrl);
+    expect(requests[fromBook.offset + 1]).toMatch(/pagina non importata/i);
     expect(fromBook.entry.webResources).toBeUndefined();
     await client.setWebSearch(id, preference(false, 1));
     await expect(client.setWebSearch(id, preference(true, 1))).rejects.toMatchObject({ status: 409 });
     await client.setWebSearch(id, grant);
     expect(offered((await send()).offset)).not.toContain('web_search');
+    const start = page.text.indexOf(webUrl);
+    const passage = { sourceId: page.sourceId, version: page.version, start, end: start + webUrl.length };
+    await client.updateNotebook(id, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', passage, note: 'Controllare la deviazione nel rivelatore.' } });
+    const annotated = await send({ name: 'search_notebook', args: { query: 'rivelatore' } });
+    expect(requests[annotated.offset + 1]).toContain('Controllare la deviazione nel rivelatore.');
+    expect(requests[annotated.offset + 1]).not.toContain(webUrl);
+    expect((await client.getNotebook(id)).links).toContainEqual(expect.objectContaining({
+      ...passage, entryId: annotated.entry.entryId, quote: webUrl, markId: expect.any(String),
+    }));
     expect(search.requests).toHaveLength(1);
     await environment.runCli(['erase', '--session', sessionId]);
     expect((await client.getNotebook(id)).links).toEqual([]);

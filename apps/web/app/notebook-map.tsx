@@ -69,6 +69,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   }
 
   const sourceById = new Map(sources.map((source) => [source.sourceId, source]));
+  const byTitle = groupBy(sources, (source) => source.title);
   const markById = new Map(marks.map((mark) => [mark.markId, mark]));
   const repeats = repeatedQuotes(links);
   const bySource = groupBy(links, (link) => link.sourceId);
@@ -79,6 +80,10 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
 
   const row = (link: NotebookLink, side: 'source' | 'message') => {
     const source = sourceById.get(link.sourceId)!;
+    const bookmark = source.format === 'link';
+    const caption = link.author === 'learner' ? 'Tua domanda'
+      : bookmark ? (link.clipped ? 'Link salvato' : 'Scheda del link')
+        : link.clipped ? 'Ritaglio dal Tutor' : 'Consultata dal Tutor';
     const id = `${link.entryId}-${link.start}`;
     const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.sourceId}-${link.end}`;
     const repeat = repeats.get(link.linkId);
@@ -96,12 +101,12 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
           </p>
           <blockquote id={quoteId} className="notebook-link-quote">{link.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>
           <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(passageOf(link))}>
-            <Icon name="book" />Leggi il brano
+            <Icon name="book" />{bookmark ? 'Apri la scheda' : 'Leggi il brano'}
           </button>
         </div>
         <div className="notebook-link-message">
           <p className="notebook-link-meta">
-            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{link.author === 'learner' ? 'Tua domanda' : !link.clipped ? 'Consultata dal Tutor' : source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor'}</Badge>
+            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{caption}</Badge>
             <span>{sessionNames.get(link.sessionId)} · messaggio {link.seq}</span>
           </p>
           <p id={messageId} className="notebook-link-text">{link.author === 'learner' ? 'Spiegami questo passaggio' : link.message}</p>
@@ -113,22 +118,26 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     );
   };
 
-  const sourceGroup = ({ sourceId, title, format, figures, recognized, searchable }: Source) => {
+  const sourceGroup = ({ sourceId, title, format, url, figures, recognized, searchable }: Source) => {
     const own = bySource.get(sourceId);
     const appunti = format === 'appunti';
+    const address = format === 'link' && url
+      ? byTitle.get(title)!.length > 1 ? url.slice('https://'.length) : new URL(url).host
+      : null;
     const headingId = `${base}-s-${sourceId}`;
     return (
       <li key={sourceId} className="notebook-group" data-format={format}>
         <div className="notebook-group-head">
           <h3 id={headingId} className="notebook-group-title">
             <Icon name={appunti ? 'book' : 'archive'} />
-            <span>{title}</span>
+            <span>{title}{address && <span className="notebook-group-count"> · {address}</span>}</span>
           </h3>
-          {!appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
+          {address ? <span className="notebook-group-count">Solo link · pagina non importata</span>
+            : !appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
             : !figures ? 'Testo cercabile' : recognized === figures ? 'Testo delle immagini cercabile'
               : recognized ? `Testo cercabile in ${recognized} immagini su ${figures}` : 'Solo il testo originale è cercabile'}</span>}
           <button type="button" className="small notebook-group-open" data-testid={`notebook-source-${sourceId}`} aria-describedby={headingId} onClick={() => onSource(sourceId)}>
-            <Icon name="arrowRight" />Apri la fonte
+            <Icon name="arrowRight" />{address ? 'Apri la scheda' : 'Apri la fonte'}
           </button>
         </div>
         {own && <Connections id={sourceId} label={plural(own.length, 'collegamento', 'collegamenti')}>

@@ -39,6 +39,8 @@ Per il testo della query il server usa solo le parole pubbliche del consenso att
 
 Una revoca già confermata invalida anche gli strumenti offerti prima di un nuovo consenso. Se la preferenza è in modifica, la ricerca non resta in coda. Se la ricerca è già in corso, la revoca attende la fine della lettura e ferma gli invii successivi. La POST può passare a un secondo indirizzo verificato solo se non è stata stabilita una connessione TLS con il primo. La perdita della risposta non autorizza una ripetizione. La chat conserva i link per la persona; nelle schede passate al Tutor, anche ai turni successivi, restano solo i metadati senza URL.
 
+Per i link salvati, anche quando la ricerca web è disattivata, la ricerca automatica nel Notebook distingue la scheda da un documento. Il modello riceve titolo, indicazione che la pagina non è stata importata ed eventuale nota personale pertinente. Non riceve l’estratto che contiene l’indirizzo; gli indirizzi HTTP(S) nel titolo e nella nota di questa scheda sono omessi. L’originale e la posizione esatta della nota restano nella copia della persona. Questo non filtra ciò che scrivi o selezioni esplicitamente per inviarlo in chat, né gli altri documenti importati.
+
 ## Dati dei grafici (T22)
 
 - Il generatore di artefatti può indicare `dataSource {url, format: csv|json}` invece di scrivere i valori.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PretestOrientation, RoadmapProposal } from '@mentat/engine';
-import { tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+import { tutorMap, tutorNotebookHit, tutorWebResource, tutorTurnContext, type TutorActionFact } from './tutor-context';
 
 // TUTORCTX after PRETEST: the map says «verificato», and opens the node's targets from a problem, only when the node's own pretest probe
 // passed on a current revision (`probeVerifiedConceptIds`), the qualification the coverage gate and the ladder read.
@@ -25,6 +25,21 @@ const joinsTargets = (orientation: PretestOrientation) => {
   const [node] = tutorMap({ roadmap, nodeId: 'joins', learning: null, targetStates: [], pretestOrientations: [orientation], tutorActions: [] }) as { obiettivi: { pretest: string; partenza: string }[] }[];
   return node!.obiettivi.map(({ pretest, partenza }) => [pretest, partenza]);
 };
+
+it('keeps addresses in the local copy, even when repeated in a title or a note on a saved link', () => {
+  const url = 'https://ateneo.example.org/lezioni/alfa';
+  const title = `Deviazione del fascio — ${url}`;
+  const resource = tutorWebResource({ resourceId: 'alfa', url, title, source: 'ateneo.example.org', contentType: 'video',
+    learningTarget: 'Alfa', reasonForSelection: 'Un esempio', language: 'it', estimatedDuration: 150 });
+  const passage = { sourceId: 'link', version: 1, title, start: 0, end: url.length, text: url };
+  const bookmark = tutorNotebookHit({ ...passage, format: 'link', note: `Misurare la direzione: ${url}` });
+  for (const result of [resource, bookmark]) {
+    expect(JSON.stringify(result)).not.toContain(url);
+    expect(result.title).toContain('Deviazione del fascio');
+  }
+  expect(bookmark.note).toContain('Misurare la direzione');
+  expect(tutorNotebookHit({ ...passage, format: 'markdown' })).toMatchObject({ title, text: url });
+});
 
 describe('tutorMap: where a target of a node verified by the pretest starts', () => {
   it('starts from a problem only when the node’s own probe passed on a current revision', () => {

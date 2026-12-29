@@ -297,11 +297,11 @@ export async function searchNotebook(pool: Pool, input: Owner & { turnId: string
       await client.query('ROLLBACK');
       return [];
     }
-    const chunks = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, c.from_offset AS start, c.to_offset AS "end", c.body AS text
+    const chunks = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, s.format, c.from_offset AS start, c.to_offset AS "end", c.body AS text
       FROM notebook_chunks c JOIN notebook_sources s ON s.id = c.source_id
       WHERE s.project_id = $1 AND c.terms @@ to_tsquery('simple', $2)
       ORDER BY ts_rank_cd(c.terms, to_tsquery('simple', $2)) DESC, s.id, c.from_offset LIMIT 80`, [projectId, words.join(' | ')]);
-    const notes = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, m.from_offset AS start, m.to_offset AS "end",
+    const notes = await client.query<NotebookHit>(`SELECT s.id AS "sourceId", s.version, s.title, s.format, m.from_offset AS start, m.to_offset AS "end",
         m.quote AS text, m.id AS "markId", m.note
       FROM notebook_marks m JOIN notebook_sources s ON s.id = m.source_id
       WHERE s.project_id = $1 AND m.kind = 'note' AND m.version = s.version

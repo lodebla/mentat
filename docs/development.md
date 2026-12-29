@@ -345,6 +345,10 @@ Nel campo **Parole pubbliche** scrivi solo gli argomenti che vuoi rendere pubbli
 
 Quando il Tutor cerca, invia parole chiave, lingua ed eventuali filtri al motore e ai servizi che questo interroga. Anche una frase breve può rivelare informazioni personali. Mentat seleziona fino a due link HTTPS sulla base dei metadati, senza aprire le pagine. La chat mostra il motivo della scelta e l’obiettivo. «Salva link nel Notebook» conserva il collegamento e il rimando al messaggio, non copia il sito. Disattivare la ricerca interrompe gli invii futuri ma non cancella la chat né i link salvati.
 
+Nel Notebook, «Solo link» identifica una scheda, non una pagina importata. Puoi riaprire il sito o tornare al messaggio che ha suggerito la risorsa. Se il Tutor propone di nuovo lo stesso indirizzo, «Collega questo messaggio» aggiunge il rimando alla scheda esistente. Il Tutor può ritrovarne il titolo e le tue eventuali note, non il testo del sito. Né il salvataggio né l’apertura indicano che hai imparato il contenuto.
+
+Se manca la conferma, controlla il Notebook. Puoi riprovare senza creare un doppione. Se invece il link è già salvato ma il Notebook non si è aggiornato, «Aggiorna» rilegge l’elenco senza risalvare.
+
 «Ricerca non inviata» significa che Mentat non ha trasmesso la domanda al motore. «Ricerca web non disponibile» non esclude che il motore l’abbia ricevuta. Se manca la risposta, Mentat non reinvia la domanda a un altro indirizzo dello stesso motore dopo la connessione. Se non seleziona link, non significa che sul web manchino risorse. Trovare un link non equivale a leggerlo o a verificare la spiegazione.
 
 La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio legge tutti i prerequisiti e le proiezioni pedagogiche dallo snapshot, non dagli archi visibili.

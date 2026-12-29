@@ -21,12 +21,12 @@ type PageProps = {
 };
 
 function MarkList({ marks, notes, onRead }: { marks: NotebookMark[]; notes: boolean; onRead: (passage: NotebookPassage) => void }) {
-  const { titles, change } = useContext(NotebookContext)!;
+  const { sources, change } = useContext(NotebookContext)!;
   const [error, setError] = useState('');
   if (!marks.length) return <p className="nb-empty">{notes ? 'Per aggiungere una nota, seleziona un passaggio e scegli «Annota».' : 'Qui ritrovi i passaggi che evidenzi o sottolinei nelle fonti.'}</p>;
   return <>{error && <p role="alert">{error}</p>}<ul className="nb-list">{marks.map((mark) => <li key={mark.markId}>
     <button className="ghost" data-testid={`notebook-mark-${mark.markId}`} type="button" onClick={() => onRead(mark)}>
-      <span>{titles.get(mark.sourceId)}{mark.kind === 'underline' && ' · Sottolineato'}</span>
+      <span>{sources.get(mark.sourceId)?.title}{mark.kind === 'underline' && ' · Sottolineato'}</span>
       <q>{mark.quote.replaceAll('\uFFFC', '[immagine]')}</q>{notes && <span className="nb-note">{mark.note}</span>}
     </button>
     <button type="button" className="icon-button" aria-label={notes ? 'Elimina nota' : 'Rimuovi segno'} data-testid={`notebook-unmark-${mark.markId}`}
@@ -207,7 +207,7 @@ export function NotebookPage({ snapshot, client, provisionals, away, onFollow, o
     <header className="nb-head">
       <button type="button" className="ghost" data-testid="notebook-back" onClick={() => selected || section ? go('') : leave()}><Icon name="arrowLeft" />{selected || section ? 'Notebook' : 'Progetto'}</button>
       <h2>{selected?.title ?? editorPage?.title ?? `Notebook · ${snapshot.topic}`}</h2>
-      {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">Originale <Icon name="link" /></a>}
+      {selected?.url && <a className="nb-origin" data-testid="notebook-origin" href={selected.url} target="_blank" rel="noopener noreferrer">{selected.format === 'link' ? 'Apri il sito' : 'Originale'} <Icon name="external" /></a>}
       {selected && !editing && <button type="button" className="icon-button" data-testid="notebook-remove" aria-label="Elimina fonte" onClick={() => void remove()}><Icon name="trash" /></button>}
       <div className="nb-tools">
         {!selected && !editorPage && <button className="primary" type="button" data-testid="notebook-add" onClick={() => setImporting(true)}><Icon name="plus" />Aggiungi fonte</button>}

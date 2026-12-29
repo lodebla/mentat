@@ -1,6 +1,6 @@
 import type { NotebookPassage } from '@mentat/contract';
 
-export type NotebookHit = NotebookPassage & { title: string; text: string; markId?: string; note?: string };
+export type NotebookHit = NotebookPassage & { title: string; format?: string; text: string; markId?: string; note?: string };
 
 const STOPWORDS = new Set(`
 a ad al allo ai agli all alla alle anche c che chi ci col come con cos cosa cui d da dal dallo dai dagli dall dalla dalle de dei del dello degli dell della delle di dove e ed gli ha hanno ho i il in l la le lo loro ma mi ne nel nello nei negli nell nella nelle no non o per perche piu po qual quale quali quando quanto questa queste questi questo quella quelle quelli quello se si sia sono su sul sullo sui sugli sull sulla sulle ti tra fra tu un una uno vi
@@ -125,7 +125,11 @@ export function rankNotebook(hits: readonly NotebookHit[], query: string, limit:
   scored.sort((a, b) => b.whole - a.whole || b.score - a.score || a.index - b.index);
   const taken = new Set<string>();
   const ranked: NotebookHit[] = [];
-  for (const { hit } of scored) {
+  for (const { hit: match } of scored) {
+    // One saved link can span many chunks. Cite its title once, but keep a personal note's own anchor.
+    const hit = match.format === 'link' && !match.markId
+      ? { ...match, start: 0, end: match.title.length, text: match.title }
+      : match;
     const key = `${hit.sourceId}\u0000${hit.version}\u0000${hit.start}\u0000${hit.end}`;
     if (taken.has(key)) continue;
     taken.add(key);
