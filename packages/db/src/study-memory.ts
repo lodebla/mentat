@@ -1,41 +1,49 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { StudyCoachView } from '@mentat/contract';
-import { fitPersonalMemory, reconstructMemory, uncountedMemoryObservation, type MemorySchedulerPolicy,
+import { compareMemoryObservations, fitPersonalMemory, reconstructMemory, uncountedMemoryObservation, type MemorySchedulerPolicy,
   type MemorySample, type PersonalMemoryFit, type ReconstructedMemoryState } from '@mentat/engine';
 import { readMemoryObservations } from './learning-progress';
 import { readProjectMemoryPolicy } from './memory-policies';
 
 type Queryable = Pool | PoolClient;
 type Observations = Awaited<ReturnType<typeof readMemoryObservations>>;
-type Link = { id: string; exercise_id: string; evidence_id: string; target_id: string; target_revision: string; source_target: string;
-  answered_at: Date; contested: boolean } & (
+type Link = { evidence_id: string; target_id: string; target_revision: string; deferred_until: string | null } & (
     | { criterion: string; assessed_level: 2 | 3; met: boolean }
     | { criterion: null; assessed_level: null; met: null }
   );
 const key = (id: string, revision: string) => `${id}\0${revision}`;
 const HOUR = 3_600_000;
 
-/** A successful advanced exercise can defer one already scheduled strong recall by at most 1/8 of its interval
- * (two days maximum). It does not create an observation, reset elapsed time or increase the FSRS card's stability.
- * Do not accumulate credits. After a later unsuccessful explicit recall discard the relation's weight. */
-function deferral(memory: ReconstructedMemoryState, history: Observations, credits: Link[]) {
-  if (memory.status !== 'scheduled' || !credits.length) return null;
+type Credit = { source: Observations[number]; met: false | null };
+
+/** A verified use may move one due date. It cannot change the rating or stability of the card.
+ * Both lists follow answer order, including the project sequence at equal timestamps. */
+function deferral(memory: Extract<ReconstructedMemoryState, { status: 'scheduled' }>, history: Observations, credits: Credit[]) {
   const recalls = history.filter((entry) => !uncountedMemoryObservation(entry));
-  if (recalls.length < 2 || recalls.slice(-2).some((entry) => entry.recallOutcome !== 'success')) return null;
-  const anchor = Date.parse(memory.lastMemoryReviewAt);
-  if (credits.some((c) => !c.contested && c.met === false && c.answered_at.getTime() >= anchor)) return null;
+  const anchor = recalls.at(-1);
+  if (anchor?.recallOutcome !== 'success' || recalls.at(-2)?.recallOutcome !== 'success') return null;
   const due = Date.parse(memory.dueAt);
-  const hours = Math.min(48, Math.floor((due - anchor) / (8 * HOUR)));
-  if (hours < 1 || history.some((entry) => entry.validity === 'active' && !entry.afterClarification && entry.administrationType !== 'pretest'
-      && Date.parse(entry.answeredAt) >= anchor && entry.verdict !== 'pass')) return null;
-  const failed = new Set<string>();
-  const lastFailure = recalls.findLast((entry) => entry.recallOutcome === 'failure');
-  for (const credit of credits) {
-    if (credit.contested || credit.criterion !== null) continue;
-    if (lastFailure && Date.parse(lastFailure.answeredAt) > credit.answered_at.getTime()) failed.add(credit.source_target);
-    if (credit.answered_at.getTime() <= anchor || credit.answered_at.getTime() >= due || failed.has(credit.source_target)) continue;
-    return { id: credit.id, evidenceId: credit.evidence_id, hours, dueAt: new Date(due + HOUR * hours) };
+  const hours = Math.min(48, Math.floor((due - Date.parse(anchor.answeredAt)) / (8 * HOUR)));
+  if (hours < 1) return null;
+  if (history.some((entry) => entry.validity === 'active' && !entry.afterClarification && entry.administrationType !== 'pretest'
+      && compareMemoryObservations(entry, anchor) > 0 && entry.verdict !== 'pass' && entry.verdict !== 'empty' && entry.verdict !== 'off_topic')) return null;
+  if (credits.some(({ source, met }) => met === false && compareMemoryObservations(source, anchor) > 0)) return null;
+
+  const contradicted = new Set<string>();
+  let next = 0;
+  for (const { source, met } of credits) {
+    if (met !== null || source.verdict !== 'pass') continue;
+    const relation = key(source.targetId, source.targetRevision);
+    // Only the first measured recall after this use can contradict it. A later lapse may concern a different interval.
+    while (next < recalls.length && compareMemoryObservations(recalls[next]!, source) <= 0) next++;
+    if (next < recalls.length) {
+      if (recalls[next]!.recallOutcome === 'failure') contradicted.add(relation);
+      continue;
+    }
+    if (compareMemoryObservations(source, anchor) <= 0 || contradicted.has(relation)) continue;
+    if (Date.parse(source.answeredAt) >= due || Date.parse(source.recordedAt) >= due) continue;
+    return { evidenceId: source.id, dueAt: new Date(due + HOUR * hours) };
   }
   return null;
 }
@@ -68,34 +76,47 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     const homogeneous = samples.filter((row) => modes.get(key(row.targetId, row.targetRevision)) === row.mode);
     for (const mode of new Set(samples.map((sample) => sample.mode))) fits.set(mode, await fitPersonalMemory(homogeneous, mode, baseline));
   }
-  const links = (await db.query<Link>(`SELECT c.id,c.evidence_id,e.exercise_id,c.target_id,l.target_revision,e.target_id AS source_target,
-      l.criterion_id AS criterion,l.assessed_level,c.met,e.answered_at,EXISTS(SELECT 1 FROM evidence_contestations ct WHERE ct.evidence_id=e.id) AS contested
-    FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id JOIN exercise_evidences e ON e.id=c.evidence_id
-    WHERE l.project_id=$1 ORDER BY e.answered_at,l.target_id,c.id`, [projectId])).rows;
-  const indirect = new Map<string, Link[]>();
+  const links = (await db.query<Link>(`SELECT c.evidence_id,c.target_id,l.target_revision,l.criterion_id AS criterion,l.assessed_level,c.met,
+      m.memory->>'dueAt' AS deferred_until
+    FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id
+    LEFT JOIN target_memory_states m ON $2 AND m.project_id=l.project_id AND m.target_id=l.target_id AND m.target_revision=l.target_revision
+      AND m.memory->>'deferralEvidenceId'=c.evidence_id::text
+    WHERE l.project_id=$1 ORDER BY l.target_id`, [projectId, report])).rows;
+  const byAnswer = new Map<string, Link[]>();
   for (const link of links) {
-    if (link.met === true) continue;
-    const id = key(link.target_id, link.target_revision);
-    const group = indirect.get(id);
-    if (group) group.push(link); else indirect.set(id, [link]);
+    const group = byAnswer.get(link.evidence_id);
+    if (group) group.push(link); else byAnswer.set(link.evidence_id, [link]);
+  }
+  const indirect = new Map<string, Credit[]>();
+  // Reuse the same validity and order as the primary observation, not the order of the credit IDs.
+  if (byAnswer.size) for (const source of observations) {
+    if (source.validity !== 'active') continue;
+    const entries = byAnswer.get(source.id);
+    if (!entries) continue;
+    for (const link of entries) {
+      if (link.met === true) continue;
+      const id = key(link.target_id, link.target_revision);
+      const group = indirect.get(id);
+      const credit: Credit = { source, met: link.met };
+      if (group) group.push(credit); else indirect.set(id, [credit]);
+    }
   }
   const policyFor = (id: string) => fits.get(modes.get(id) ?? '')?.policy ?? baseline;
-  const hours = new Map<string, number>();
+  function originalForTarget(targetId: string, targetRevision: string) {
+    const id = key(targetId, targetRevision);
+    return reconstructMemory({ targetId, targetRevision, observations: groups.get(id) ?? [] }, policyFor(id));
+  }
   async function forTarget(targetId: string, targetRevision: string) {
     const id = key(targetId, targetRevision);
-    const history = groups.get(id) ?? [];
-    const result = await reconstructMemory({ targetId, targetRevision, observations: history }, policyFor(id));
-    if (result.memory.status === 'scheduled') {
-      const credit = deferral(result.memory, history, indirect.get(id) ?? []);
-      if (credit) {
-        hours.set(credit.id, credit.hours);
-        return { ...result, memory: { ...result.memory, dueAt: credit.dueAt.toISOString(), card: { ...result.memory.card, dueAt: credit.dueAt },
-          deferralEvidenceId: credit.evidenceId } };
-      }
-    }
-    return result;
+    const result = await originalForTarget(targetId, targetRevision);
+    const credits = indirect.get(id);
+    if (!credits || result.memory.status !== 'scheduled') return result;
+    const credit = deferral(result.memory, groups.get(id)!, credits);
+    if (!credit) return result;
+    return { ...result, memory: { ...result.memory, dueAt: credit.dueAt.toISOString(), card: { ...result.memory.card, dueAt: credit.dueAt },
+      deferralEvidenceId: credit.evidenceId } };
   }
-  return { fits, links, indirect, policyFor, hours, forTarget };
+  return { fits, byAnswer, indirect, policyFor, originalForTarget, forTarget };
 }
 
 /** Never recalculate Elo or the actual rating of a recall when a human retracts a prerequisite. */
@@ -148,39 +169,48 @@ export async function scheduleAnswer(db: PoolClient, input: { projectId: string;
 }
 
 export async function studyMemoryReport(db: Queryable, projectId: string,
-  targets: readonly { id: string; revision: string; statement: string }[]): Promise<Pick<StudyCoachView, 'memory' | 'links'>> {
+  targets: readonly { id: string; revision: string; statement: string }[], now: Date): Promise<Pick<StudyCoachView, 'memory' | 'links' | 'deferrals'>> {
   const observations = await readMemoryObservations(db, projectId);
-  if (!observations.length) return { memory: [], links: [] };
+  const deferrals: StudyCoachView['deferrals'] = [];
+  const links: StudyCoachView['links'] = [];
+  if (!observations.length) return { memory: [], links, deferrals };
   const plan = await projectSchedule(db, projectId, observations, await readProjectMemoryPolicy(db, projectId), true);
-  for (const group of plan.indirect.values()) await plan.forTarget(group[0]!.target_id, group[0]!.target_revision);
   const memory = Array.from(plan.fits.values(), ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }) =>
     ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }));
-  const links: StudyCoachView['links'] = [];
-  if (!plan.links.length) return { memory, links };
+  if (!plan.byAnswer.size) return { memory, links, deferrals };
   const statements = new Map(targets.map((target) => [key(target.id, target.revision), target.statement]));
-  const byAnswer = new Map<string, Link[]>();
-  for (const link of plan.links) {
-    if (link.contested || !statements.has(key(link.target_id, link.target_revision))) continue;
-    const group = byAnswer.get(link.evidence_id);
-    if (group) group.push(link); else byAnswer.set(link.evidence_id, [link]);
-  }
-  // Use answer order, including the event sequence for ties. Never cut a response between two criteria.
+  // Only the history is limited to 20 whole answers. A current due date may depend on an older one.
   let answers = 0;
-  for (let i = observations.length - 1; i >= 0 && answers < 20; i--) {
+  for (let i = observations.length - 1; i >= 0; i--) {
     const source = observations[i]!;
-    const group = byAnswer.get(source.id);
+    const group = plan.byAnswer.get(source.id);
     if (!group || source.validity !== 'active') continue;
     const sourceStatement = statements.get(key(source.targetId, source.targetRevision));
     const sourceOutcome = source.verdict;
-    if (!sourceStatement || (sourceOutcome !== 'pass' && sourceOutcome !== 'partial' && sourceOutcome !== 'fail')) continue;
-    answers++;
+    if (sourceOutcome !== 'pass' && sourceOutcome !== 'partial' && sourceOutcome !== 'fail') continue;
+    const before = links.length;
+    const inHistory = answers < 20 && sourceStatement !== undefined;
     for (const row of group) {
-      const common = { exerciseId: row.exercise_id, answeredAt: source.answeredAt, sourceTargetId: source.targetId, sourceStatement, sourceOutcome,
-        targetId: row.target_id, targetStatement: statements.get(key(row.target_id, row.target_revision))! } as const;
+      if (!inHistory && !row.deferred_until) continue;
+      const targetStatement = statements.get(key(row.target_id, row.target_revision));
+      if (!targetStatement) continue;
+      const common = { exerciseId: source.administrationId, answeredAt: source.answeredAt, sourceTargetId: source.targetId,
+        targetId: row.target_id, targetStatement };
+      let extensionHours = 0;
+      if (row.deferred_until && Date.parse(row.deferred_until) > now.getTime()) {
+        const { memory: original } = await plan.originalForTarget(row.target_id, row.target_revision);
+        if (original.status === 'scheduled') {
+          extensionHours = (Date.parse(row.deferred_until) - Date.parse(original.dueAt)) / HOUR;
+          deferrals.push({ ...common, sourceStatement: sourceStatement ?? null, originalDueAt: original.dueAt, dueAt: row.deferred_until });
+        }
+      }
+      if (!inHistory) continue;
       links.push(row.criterion === null
-        ? { ...common, criterion: null, level: null, outcome: null, extensionHours: plan.hours.get(row.id) ?? 0 }
-        : { ...common, criterion: row.criterion, level: row.assessed_level, outcome: row.met ? 'pass' : 'fail', extensionHours: 0 });
+        ? { ...common, sourceStatement, sourceOutcome, criterion: null, level: null, outcome: null, extensionHours }
+        : { ...common, sourceStatement, sourceOutcome, criterion: row.criterion, level: row.assessed_level, outcome: row.met ? 'pass' : 'fail', extensionHours: 0 });
     }
+    if (links.length > before) answers++;
   }
-  return { memory, links };
+  deferrals.sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+  return { memory, links, deferrals };
 }

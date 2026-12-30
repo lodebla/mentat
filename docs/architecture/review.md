@@ -1,5 +1,5 @@
 ---
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 ---
 
 # Review (V03)
@@ -8,7 +8,11 @@ lastUpdated: 2026-12-20
 
 Il ricordo a 90 giorni conta i richiami tra 80 e 100 giorni. Senza prova non si presume né successo né dimenticanza. Se hai segnalato di confondere due concetti negli ultimi 30 giorni, il piano può alternarli tra i ripassi già scelti; non aggiunge domande e non cambia le priorità del rientro.
 
-Solo una relazione verificata da una persona **prima** dell’esercizio avanzato può produrre credito. Un criterio diretto vale come prova distinta dello stesso esercizio, non come un secondo voto, richiamo o aggiornamento Elo. Un uso indiretto verificato con probabilità superiore al 90% può rinviare la prossima scadenza dopo due richiami riusciti: al massimo un ottavo dell’intervallo, mai più di 48 ore. Non si somma, non cambia la stabilità e non si applica a un ripasso già scaduto. Se il richiamo successivo fallisce, il legame non concede altri rinvii. Una contestazione rimuove l’effetto dell’esercizio sul calendario.
+**Ripasso rinviato.** Solo una relazione verificata da una persona prima dell’esercizio di applicazione può spostare un ripasso. Se la prova misura direttamente il passaggio, il criterio dà informazione sul livello, non un secondo voto, richiamo o aggiornamento Elo.
+
+Se invece il passaggio è necessario con probabilità superiore al 90% ma non è misurato, Mentat usa il problema risolto come indizio. Gli ultimi due richiami del prerequisito devono essere riusciti. La risposta deve seguire il secondo richiamo e anche la correzione deve arrivare prima della scadenza ordinaria. A parità di orario conta l’ordine di consegna. Una risposta vuota o fuori tema non dimostra un errore.
+
+Il rinvio vale al massimo un ottavo dell’intervallo in ore intere, mai più di 48 ore. Non si somma e non cambia la stabilità. Se il primo richiamo misurato dopo l’uso fallisce, quel collegamento fra le due versioni degli obiettivi non concede altri rinvii. Un errore dopo un richiamo riuscito non smentisce quell’uso. Puoi [controllare le date](exercises.md) e contestare il voto della risposta. L’amministratore può [ritirare un singolo collegamento](../development.md#verifica-dei-legami-e-del-reviewer).
 
 **Piano.**
 Ogni learner ha un piano del giorno, unico per tutti i progetti (`review_plans`, `reviews`; `packages/db/src/review-plan.ts`).

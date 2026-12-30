@@ -67,6 +67,10 @@ export const StudyCoachSchema = Type.Object({
   strategies: Type.Array(Type.Object({ id: Technique, label: text, strength: Type.Union([Type.Literal('strong'), Type.Literal('conditional')]),
     condition: text, source: text }, strict)),
   memory: Type.Array(MemoryFit), links: Type.Array(Connection),
+  deferrals: Type.Array(Type.Object({
+    exerciseId: uuid, answeredAt: Type.String({ format: 'date-time' }), sourceTargetId: text, sourceStatement: Type.Union([text, Type.Null()]),
+    targetId: text, targetStatement: text, originalDueAt: Type.String({ format: 'date-time' }), dueAt: Type.String({ format: 'date-time' }),
+  }, strict)),
 }, strict);
 export type StudyCoachView = Static<typeof StudyCoachSchema>;
 export type StudyChange = Static<typeof StudyChangeSchema>;

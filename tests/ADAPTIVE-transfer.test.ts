@@ -63,7 +63,7 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect((await readMemoryObservations(db, projectId)).filter((e) => e.administrationId === exerciseId)).toHaveLength(1);
     await tutorTurnDone(client, projectId, 15_000);
     expect(JSON.parse(await environment.runCli(['target-links','confirmed',projectId]))).toEqual(expect.arrayContaining([
-      expect.objectContaining({ workId, targetId: 'a3' }), expect.objectContaining({ workId, targetId: 'a2' }),
+      expect.objectContaining({ workId, targetId: 'a3', deferredUntil: null }), expect.objectContaining({ workId, targetId: 'a2', deferredUntil: null }),
     ]));
     expect(JSON.parse(await environment.runCli(['target-links','revoke',projectId,workId,'a3']))).toEqual({ revoked: true, workId, targetId: 'a3' });
     expect((await client.getStudyCoach(projectId)).links.map((link) => link.targetId)).toEqual(['a2']);

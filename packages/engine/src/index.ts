@@ -226,6 +226,7 @@ export {
   buildMemoryPolicyDefinition,
   getInitialMemorySchedulerPolicy,
   sameMemoryPolicyDefinition,
+  compareMemoryObservations,
   uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
