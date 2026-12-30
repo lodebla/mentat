@@ -505,7 +505,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
-        <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
+        <EntryArtifacts entry={entry} projectId={snapshot.projectId} />
       </PrepareCodeQuestion.Provider>}
       {entry.pluginCalls?.map((call, index) => <p key={index} className="tutor-note">{pluginNote(call)}</p>)}
       <WebSuggestions entry={entry} />

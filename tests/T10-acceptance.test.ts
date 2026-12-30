@@ -3,7 +3,7 @@
 // The Tutor action is `artifact` with `args.artifact = { type: 'steps', steps: [{ text }] }` or
 // `{ type: 'compare', alternatives: string[], criteria: string[], cells: string[][] }` (criteria x alternatives); the
 // published block appears in `entry.artifacts`; the reached step is recorded with
-// `client.recordArtifactInteraction(projectId, { commandId, artifactId, step })` and read back from the snapshot.
+// `client.recordArtifactInteraction(projectId, { sessionId, commandId, artifactId, step })` and read back from the snapshot.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -141,7 +141,7 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     expect(block).toHaveProperty('semanticSummary');
     expect(String((block as { semanticSummary?: string }).semanticSummary)).toMatch(/3/);
 
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, step: 2 });
+    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block!.artifactId, step: 2 });
     const reloaded = JSON.stringify((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === published!.entryId));
     expect(reloaded).toMatch(/"step":\s*2/);
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
@@ -208,11 +208,11 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     expect(JSON.stringify(block)).not.toContain('tracking');
     expect(block.semanticSummary).toMatch(/2 passi/);
 
-    const first = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 2 });
-    const second = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 1 });
+    const first = await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 2 });
+    const second = await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 1 });
     expect([first.version, second.version]).toEqual([1, 2]);
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 3 })).rejects.toMatchObject({ status: 400 });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: '00000000-0000-4000-8000-000000000000', step: 1 })).rejects.toMatchObject({ status: 404 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 3 })).rejects.toMatchObject({ status: 400 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: '00000000-0000-4000-8000-000000000000', step: 1 })).rejects.toMatchObject({ status: 404 });
     expect(await blockOf()).toMatchObject({ step: 1, version: 2 });
 
     const nextRequest = requests.length;

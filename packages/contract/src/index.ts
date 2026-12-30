@@ -1664,6 +1664,8 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
+    /** The chat displaying the block, not necessarily its original chat. */
+    sessionId: UuidSchema,
     /** The step reached, counted from 1. */
     step: Type.Integer({ minimum: 1, maximum: 8 }),
   }, { additionalProperties: false }),
@@ -1676,6 +1678,7 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
+    sessionId: UuidSchema,
     /** The option chosen in a prediction, counted from 1. The first confirmed choice is final. */
     choice: Type.Integer({ minimum: 1, maximum: 5 }),
   }, { additionalProperties: false }),

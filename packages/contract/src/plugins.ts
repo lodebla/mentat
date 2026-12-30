@@ -55,18 +55,19 @@ export const PluginProviderListSchema = Type.Array(Type.Object({
 }, closed));
 export type PluginProviderChoice = Static<typeof PluginProviderListSchema>[number];
 
-/** Only display data, never a request to read the project, generate an asset, load code or set a stored identity. */
-const text = Type.String({ minLength: 1 });
+/** A plugin block contains only nonblank display data. PostgreSQL text and JSONB cannot store U+0000. */
+const display = Type.String({ minLength: 1, pattern: '^(?=[^\\u0000]*$)\\s*\\S' });
 export const PluginArtifactSchema = Type.Union([
-  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(Type.Object({ text }, closed), { minItems: 2, maxItems: 8 }) }, closed),
-  Type.Object({ type: Type.Literal('compare'), alternatives: Type.Array(text, { minItems: 2, maxItems: 4 }),
-    criteria: Type.Array(text, { minItems: 2, maxItems: 6 }), cells: Type.Array(Type.Array(text)) }, closed),
-  Type.Object({ type: Type.Literal('predict'), question: text, options: Type.Array(text, { minItems: 2, maxItems: 5 }),
-    reveal: Type.Object({ text }, closed) }, closed),
+  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(Type.Object({ text: display }, closed), { minItems: 2, maxItems: 8 }) }, closed),
+  Type.Object({ type: Type.Literal('compare'), alternatives: Type.Array(display, { minItems: 2, maxItems: 4 }),
+    criteria: Type.Array(display, { minItems: 2, maxItems: 6 }), cells: Type.Array(Type.Array(display)) }, closed),
+  Type.Object({ type: Type.Literal('predict'), question: display, options: Type.Array(display, { minItems: 2, maxItems: 5 }),
+    reveal: Type.Object({ text: display }, closed) }, closed),
 ]);
 export type PluginArtifact = Static<typeof PluginArtifactSchema>;
 
 /** The contribution to a draft, before identity, target and study constraints. Admission still requires the engine and Solver. */
+const text = Type.String({ minLength: 1 });
 const problem = { prompt: text, estimatedDurationSeconds: Type.Integer({ minimum: 1 }), hints: Type.Optional(Type.Array(text)) };
 const measurement = Type.Optional(Type.Union([Type.Literal('recall'), Type.Literal('application')]));
 const alternative = { id: text, text, distractorRationale: Type.Optional(text) };

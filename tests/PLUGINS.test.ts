@@ -37,6 +37,8 @@ const manifest = {
     ],
     run: `(input) => {
       const steps = Array.from({ length: input.count }, (_, index) => ({ text: 'Passo ' + (index + 1) + ': ' + input.word }));
+      if (input.shape === 'nul') return { type: 'predict', question: 'Quando?', options: ['Prima', 'Dopo'], reveal: { text: 'Mai\\u0000ora' } };
+      if (input.shape === 'predict') return { type: 'predict', question: 'Quando?', options: ['Prima', 'Dopo'], reveal: { text: 'Dopo la conferma.' } };
       if (input.shape === 'ref') return { artifactId: input.word, version: 1 };
       if (input.shape === 'coding') return { type: 'coding', goal: input.word };
       if (input.shape === 'extra') return { type: 'steps', steps, artifactId: 'scelto-dal-plugin' };
@@ -163,9 +165,9 @@ describe('Plugin installato dall’operatore', () => {
     expect(block.steps.map((step) => step.text)).toEqual(['Passo 1: eco', 'Passo 2: eco', 'Passo 3: eco']);
     expect(block.semanticSummary).toMatch(/3 passi/);
 
-    await expect(study.client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 4 })).rejects.toMatchObject({ status: 400 });
-    await expect(study.client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: '00000000-0000-4000-8000-000000000000', step: 1 })).rejects.toMatchObject({ status: 404 });
-    expect(await study.client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 2 })).toMatchObject({ step: 2, version: 1 });
+    await expect(study.client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 4 })).rejects.toMatchObject({ status: 400 });
+    await expect(study.client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: '00000000-0000-4000-8000-000000000000', step: 1 })).rejects.toMatchObject({ status: 404 });
+    expect(await study.client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 2 })).toMatchObject({ step: 2, version: 1 });
 
     // A new chat reuses the saved action by its server id and version: the model calls the core action, not the plugin.
     const focus = (await study.client.getProject(projectId)).focus;
@@ -184,8 +186,29 @@ describe('Plugin installato dall’operatore', () => {
     expect(study.requests.length).toBe(before);
   }, 180_000);
 
+  it('scarta una generazione aggiuntiva e un risultato non salvabile, poi riapre solo la previsione confermata', async () => {
+    const { projectId, sessionId, send } = await study.project('Previsione del plugin');
+    const input = { word: 'traccia', count: 2, shape: 'predict' };
+    const entry = await send('Quando?',
+      { name: 'artifact_lab__path', args: { conceptId: 'a', intent: 'Presentare', input,
+        presentation: { message: 'Doppia generazione.', artifacts: [{ type: 'chart', goal: 'Non richiesto' }] } } },
+      path('Testo non salvabile.', { ...input, shape: 'nul' }),
+      path('Prima la previsione.', input));
+    expect(entry.text).toBe('Prima la previsione.');
+    expect(entry.artifacts).toHaveLength(1);
+    const block = entry.artifacts![0]!;
+    expect(block.type).toBe('predict');
+    expect(JSON.stringify(entry)).not.toContain('Dopo la conferma.');
+    const { artifactId } = block;
+    const before = study.requests.length;
+    await study.client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId, choice: 1 });
+    const page = await study.client.getConversationPage(projectId, { sessionId, before: entry.seq + 1, limit: 1 });
+    expect(page.entries[0]?.artifacts).toMatchObject([{ artifactId, choice: 1, reveal: { text: 'Dopo la conferma.' } }]);
+    expect(study.requests).toHaveLength(before);
+  }, 120_000);
+
   it('rifiuta con le correzioni esistenti un ritorno del plugin fuori tipo o fuori limiti, poi la sessione accetta azioni valide', async () => {
-    const { projectId, send } = await study.project('Ritorni non validi');
+    const { projectId, sessionId, send } = await study.project('Ritorni non validi');
     let offset = study.requests.length;
     const first = await send('Un percorso',
       path('Nove passi.', { word: 'troppi', count: 9, shape: 'steps' }),
@@ -213,6 +236,6 @@ describe('Plugin installato dall’operatore', () => {
     const third = await send('Continuiamo', explainAnswer('La sessione prosegue.'));
     expect(third.text).toBe('La sessione prosegue.');
     expect((await study.client.getProject(projectId)).conversation?.status).not.toBe('failed');
-    expect(await study.client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: valid.artifactId, step: 2 })).toMatchObject({ step: 2, version: 1 });
+    expect(await study.client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: valid.artifactId, step: 2 })).toMatchObject({ step: 2, version: 1 });
   }, 180_000);
 });

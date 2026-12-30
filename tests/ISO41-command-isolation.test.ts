@@ -214,7 +214,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       next_review: { reviewId: absent(), expectedVersion: 1 },
       prepare_exercise: { targetId: TARGET_ID, level: 1 },
       propose_performances: { diagnostic: [] },
-      record_artifact_interaction: { artifactId: absent(), step: 1 },
+      record_artifact_interaction: { sessionId, artifactId: absent(), step: 1 },
       save_code_workspace: { artifactId: absent(), sessionId: absent(), expectedVersion: 0, draft: null },
       set_study_coach: { change: { type: 'preferences', expectedVersion: 0, preferences: { minutes: 5, technique: null, waitingEnabled: false, experiment: false } } },
       waiting_practice: { action: 'open', sessionId: absent(), turnId: absent() },

@@ -42,7 +42,12 @@ export function tutorPluginTools() {
     }
     for (const artifact of plugin.artifacts ?? []) {
       definitions.push({ name: pluginName('artifact', plugin.id, artifact.id), kind: 'pedagogical', description: artifact.description,
-        parameters: Type.Object({ ...ExplainArgsSchema.properties, input: pluginParameters(artifact.fields) }, { additionalProperties: false }),
+        // An extension supplies one block. The surrounding message must not trigger a second generation or project read.
+        parameters: Type.Object({
+          ...ExplainArgsSchema.properties,
+          presentation: Type.Object({ message: ExplainArgsSchema.properties.presentation.properties.message }, { additionalProperties: false }),
+          input: pluginParameters(artifact.fields),
+        }, { additionalProperties: false }),
         render: render(artifact),
       });
     }

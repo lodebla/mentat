@@ -75,6 +75,7 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // HTMLLAB: HTML simulation and animation requests and corrections. Shared tutor-tools literals also affect exercise and roadmap fingerprints.
 // HTMLLAB: synchronous guest code only and plain text summaries.
 // CODELAB: JavaScript starter, stages, private copy and feedback only on request.
+// Local presentations: message only and distinct labels. The shared tutor-tools texts also enter the two generator hashes.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
     'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v16': 'eda56f53d629a2fb', 'tutor-prompt-v17': '631ccf6f51bf1487',
@@ -85,17 +86,20 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'tutor-prompt-v22': 'd2a6f9cfa8d90882',
     'tutor-prompt-v23': '8a0fb40eb9b9535d',
     'tutor-prompt-v24': '4e1d4ba580eaba9f',
-    'tutor-prompt-v25': '4b7f5fe07872d4cd' },
+    'tutor-prompt-v25': '4b7f5fe07872d4cd',
+    'tutor-prompt-v26': 'c2b39bd8492b9488' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea', 'solver-prompt-v2': '681675eb5155fffe' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff', 'exercise-generator-prompt-v4': '6241e97731c7cd12', 'exercise-generator-prompt-v5': 'f8f852d506053948', 'exercise-generator-prompt-v6': 'f548c2d2f06a6bd9', 'exercise-generator-prompt-v7': '5ba49b902df53ae2', 'exercise-generator-prompt-v8': '7b1650d5a57e5a1c', 'exercise-generator-prompt-v9': '53bfb39f0f34c757', 'exercise-generator-prompt-v10': 'c34b722d2f06e525',
     'exercise-generator-prompt-v11': 'ab93870c757d69ed',
     'exercise-generator-prompt-v12': '991428be471d9548',
     'exercise-generator-prompt-v13': '9f3616c8c29ef302',
-    'exercise-generator-prompt-v14': 'b0db7812d3022e8b' },
+    'exercise-generator-prompt-v14': 'b0db7812d3022e8b',
+    'exercise-generator-prompt-v16': '97d5e1ae9632878b' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584', 'roadmap-generator-prompt-v3': 'd0a8afb095f3061c', 'roadmap-generator-prompt-v4': '8735df91883cfa58',
     'roadmap-generator-prompt-v5': '08416320f598103f',
     'roadmap-generator-prompt-v6': 'fc2de56403fa123c',
-    'roadmap-generator-prompt-v7': 'f5ced8ae42ac8f5b' },
+    'roadmap-generator-prompt-v7': 'f5ced8ae42ac8f5b',
+    'roadmap-generator-prompt-v8': 'dc110791950b072e' },
   artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1', 'artifact-generator-prompt-v2': 'be16c2979d55d8f5', 'artifact-generator-prompt-v3': '291271a4170e4a0f', 'artifact-generator-prompt-v4': 'a6021e1b9a7facb2',
     'artifact-generator-prompt-v5': '65605d3ff85042ac',
     'artifact-generator-prompt-v6': '3e18629a010b4e49' },

@@ -239,6 +239,10 @@ L'eliminazione mirata toglie anche i riferimenti allo stesso artefatto nel log d
 
 Lo stato di un blocco (passo raggiunto, previsione scelta) appartiene alla sessione in cui è mostrato (`presentation_session_id`, obbligatorio; la migrazione `0045` assegna agli eventi precedenti a T20 la sessione del loro blocco o artefatto, e l'unicità della scelta vale per blocco e sessione): un blocco riusato in un'altra sessione riparte senza scelta e senza passi, la sua previsione si può fare di nuovo, e la scelta fatta altrove non compare né nella vista né nei riepiloghi della sessione originale.
 
+In `record_artifact_interaction` invia con `step` o `choice` anche il `sessionId` del messaggio che stai guardando. Se ora è attiva un’altra chat, il server rifiuta la nuova interazione, anche se il blocco è stato riusato. Non riutilizzare il comando per la nuova chat.
+
+Quando confermi una previsione fra i messaggi precedenti, Mentat rilegge quella voce se la scelta non è già arrivata in diretta. Confronta la tua scelta con il risultato e cerca il passaggio che la conferma o la smentisce. Non è un voto. Se il salvataggio è confermato ma manca il risultato, **Rileggi il risultato** non ripete la scelta.
+
 Segnalazioni e guasti seguono la sessione di presentazione: eliminare quella sessione elimina anche la segnalazione e il suo testo, e l'artefatto sorgente torna riutilizzabile.
 È voluto: dopo l'eliminazione mirata nessun fatto derivato da quella sessione resta, nemmeno come esclusione anonima.
 

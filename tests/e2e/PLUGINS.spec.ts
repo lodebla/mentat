@@ -17,10 +17,29 @@ test('una previsione estesa usa i controlli del Tutor; il provider del plugin no
     const reveal = 'L’area passa da 15 a 30 cm².';
     await expect(option).toBeVisible();
     await expect(chat.getByText(reveal)).toHaveCount(0);
+    // The first prediction is no longer on the page covered by live updates. Open the previous page
+    // and confirm there: both the result and the accessible description must update without a reload.
+    for (let i = 1; i <= 25; i++) {
+      const text = `Misura registrata: ${i}.`;
+      answers.push(explainAnswer(text));
+      await chat.getByTestId('tutor-message').fill(`Prendi nota della misura ${i}.`);
+      await chat.getByTestId('tutor-send').click();
+      await expect(chat.locator('.tutor-entry').getByText(text, { exact: true })).toBeVisible();
+    }
+    await page.reload();
+    const earlier = chat.getByRole('button', { name: 'Mostra messaggi precedenti' });
+    await expect(earlier).toBeVisible();
+    await expect(option).toHaveCount(0);
+    await earlier.click();
+    await expect(chat.getByText(reveal)).toHaveCount(0);
     await option.check();
     await chat.getByTestId(/^tutor-predict-confirm-/).click();
     await expect(chat.getByRole('region', { name: 'Risultato' }).getByText(reveal, { exact: true })).toBeVisible();
     await expect(option).toBeDisabled();
+    const description = chat.getByText('Descrizione testuale', { exact: true });
+    await description.click();
+    await expect(chat.locator('.tutor-block details')).toContainText(`Hai scelto: Raddoppia. Risultato: ${reveal}`);
+    await description.click();
     await shot('previsione');
     const metres = (cm: number) => ({ name: 'tool_school__metri', args: { cm } });
     answers.push(metres(-1), explainAnswer('Controlla il segno.'), metres(175), explainAnswer('Un metro e settantacinque.'));

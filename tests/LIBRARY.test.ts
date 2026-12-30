@@ -94,7 +94,7 @@ describe('Libreria privata degli artefatti', () => {
   it('rende il contenuto disponibile al Tutor di un altro progetto solo dopo il collegamento esplicito, e solo per quel concetto, come copia locale indipendente', async () => {
     const marker = 'LIBRERIA-REUSE';
     const { block: source, item } = await savedBlock(stepsWith(marker), 'Passi da riusare');
-    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: source.artifactId, step: 2 });
+    await study.client.recordArtifactInteraction(p1.projectId, { sessionId: p1.sessionId, commandId: newCommandId(), artifactId: source.artifactId, step: 2 });
 
     // Not linked: the second project's Tutor neither lists nor reuses it.
     let from = study.requests.length;
@@ -165,7 +165,7 @@ describe('Libreria privata degli artefatti', () => {
     expect((await entry(p1.projectId, item.id))!.version).toBe(item.version);
 
     // Interaction state belongs to each presentation.
-    await study.client.recordArtifactInteraction(p2.projectId, { commandId: newCommandId(), artifactId: copy.artifactId, step: 1 });
+    await study.client.recordArtifactInteraction(p2.projectId, { sessionId: p2.sessionId, commandId: newCommandId(), artifactId: copy.artifactId, step: 1 });
     const shown = async (projectId: string, artifactId: string) => (await study.client.getProject(projectId)).conversation!.entries.flatMap((e) => e.artifacts ?? []).find((b) => b.artifactId === artifactId);
     expect(await shown(p1.projectId, source.artifactId)).toMatchObject({ step: 2 });
     expect(await shown(p2.projectId, copy.artifactId)).toMatchObject({ step: 1 });
@@ -242,7 +242,7 @@ describe('Libreria privata degli artefatti', () => {
     const local = blockOf(await p1.send('Ancora.', { name: 'artifact', args: { conceptId: 'a', intent: 'Riprova', presentation: { message: 'Ripeti.' },
       artifact: { artifactId: block.artifactId, version: block.artifactVersion } } }));
     expect(local.artifactId).toBe(block.artifactId);
-    await study.client.recordArtifactInteraction(p1.projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    await study.client.recordArtifactInteraction(p1.projectId, { sessionId: session, commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
     await change(p1.projectId, save(block));
     const item = (await library(p1.projectId)).entries[0]!;
     await change(p2.projectId, link(item));

@@ -56,7 +56,7 @@ export function ExplainAgain({ offer, snapshot, client, onReload, showReply = tr
       {!sessionId && <p className="muted">Per parlare con il Tutor apri prima un nodo della roadmap.</p>}
       {reply && sessionId && <div className="explain-again-reply">
         <p><strong>Tutor:</strong> {reply.text}</p>
-        {reply.artifacts && <EntryArtifacts artifacts={reply.artifacts} projectId={snapshot.projectId} />}
+        {reply.artifacts && <EntryArtifacts entry={reply} projectId={snapshot.projectId} />}
       </div>}
       {message && <p role="status">{message}</p>}
     </div>

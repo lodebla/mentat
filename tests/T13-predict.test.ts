@@ -159,7 +159,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     expect(hidden).not.toContain(REVEAL);
     expect(hidden).not.toMatch(/Prosegui con il testo|tracking/);
 
-    const receipt = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: before.artifactId, choice: 2 });
+    const receipt = await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: before.artifactId, choice: 2 });
     expect(receipt).toMatchObject({ choice: 2, version: 1 });
     const after = await blockOf(projectId, 'Prevedi, poi guarda.');
     // Prediction and valid explanation survive; the visual that failed its checks is replaced by its note, never by the refused source.
@@ -179,7 +179,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     const block = await blockOf(projectId, 'Prevedi il diagramma.');
     expect(JSON.stringify(await client.getProject(projectId))).not.toContain('Il primario invia le scritture alla replica.');
 
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 3 });
+    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 3 });
     const after = await blockOf(projectId, 'Prevedi il diagramma.');
     expect(after.reveal?.artifacts?.[0]).toMatchObject({ type: 'diagram', status: 'ready', semanticSummary: 'Il primario invia le scritture alla replica.' });
     expect(after.reveal?.artifacts?.[0]?.svg).toContain('<svg');
@@ -208,7 +208,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     expect(JSON.stringify(await client.getProject(projectId))).not.toContain(chartId);
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chartId, values: { carico: 4 } })).rejects.toMatchObject({ status: 404 });
 
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 1 });
+    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 1 });
     const revealed = (await blockOf(projectId, 'Prevedi, poi muovi lo slider.')).reveal?.artifacts?.[0];
     expect(revealed).toMatchObject({ artifactId: chartId, type: 'interactive_chart', status: 'ready', sampledStates: expect.any(Number) });
     const saved = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chartId, values: { carico: 4 } });
@@ -223,7 +223,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     } }]);
     await say(projectId, next.refs.sessionId!, 'Ripartiamo dal grafico.', 2);
     expect(await blockOf(projectId, again)).not.toHaveProperty('reveal');
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    await client.recordArtifactInteraction(projectId, { sessionId: next.refs.sessionId!, commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
     const chart = (await blockOf(projectId, again)).reveal?.artifacts?.[0];
     expect(chart).toMatchObject({ artifactId: chartId, controls: [expect.objectContaining({ initial: 2 })] });
     expect(chart).not.toHaveProperty('values');
@@ -238,18 +238,18 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     await say(projectId, sessionId, 'Prevedo');
     const block = await blockOf(projectId, 'Scegli una volta.');
     const unknownId = '00000000-0000-4000-8000-000000000000';
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 4 })).rejects.toMatchObject({ status: 400 });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 1 })).rejects.toMatchObject({ status: 400 });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: unknownId, choice: 1 })).rejects.toMatchObject({ status: 404 });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 6 })).rejects.toThrow(TypeError);
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 4 })).rejects.toMatchObject({ status: 400 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: 1 })).rejects.toMatchObject({ status: 400 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: unknownId, choice: 1 })).rejects.toMatchObject({ status: 404 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 6 })).rejects.toThrow(TypeError);
     expect(await blockOf(projectId, 'Scegli una volta.')).not.toHaveProperty('choice');
 
     const commandId = newCommandId();
-    const first = await client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 });
-    expect(await client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 })).toEqual(first);
-    const again = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    const first = await client.recordArtifactInteraction(projectId, { sessionId, commandId, artifactId: block.artifactId, choice: 2 });
+    expect(await client.recordArtifactInteraction(projectId, { sessionId, commandId, artifactId: block.artifactId, choice: 2 })).toEqual(first);
+    const again = await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
     expect(again).toMatchObject({ choice: 2, version: 1 });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
     expect(await blockOf(projectId, 'Scegli una volta.')).toMatchObject({ choice: 2, version: 1 });
     // V06: the Tutor message and the first choice are effective study; a replay, a repeated locked choice or a refusal is not.
     expect((await client.getStudyActivity()).lastStudyActivity).toMatchObject({ kind: 'artifact_interaction', projectId, occurredAt: expect.any(String) });
@@ -272,9 +272,9 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
 
     const commandId = newCommandId();
     const results = await Promise.allSettled([
-      client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 }),
-      client.recordArtifactInteraction(projectId, { commandId, artifactId: block.artifactId, choice: 2 }),
-      client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 3 }),
+      client.recordArtifactInteraction(projectId, { sessionId, commandId, artifactId: block.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { sessionId, commandId, artifactId: block.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 3 }),
     ]);
     // Either choice may win the race; every accepted request reports that same winner.
     const accepted = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value.choice] : []));
@@ -283,7 +283,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     expect([2, 3]).toContain(chosen);
     expect(accepted.every((choice) => choice === chosen)).toBe(true);
     expect(await blockOf(projectId, 'Prima prova a prevedere.')).toMatchObject({ choice: chosen, version: 1, reveal: { text: REVEAL } });
-    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
     expect(await blockOf(projectId, 'Prima prova a prevedere.')).toMatchObject({ choice: chosen, version: 1 });
   }, 120_000);
 
@@ -296,7 +296,7 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
       await say(projectId, sessionId, 'Da cancellare');
       await expect.poll(() => visualStatuses(projectId), { timeout: 60_000 }).toEqual(['ready']);
       const block = await blockOf(projectId, message);
-      await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+      await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
       expect(JSON.stringify(await client.getProject(projectId))).toContain(`${REVEAL} (${scope})`);
 
       expect(await environment.runCli(['erase', `--${scope}`, scope === 'session' ? sessionId : projectId])).toBe(scope === 'session' ? 'Session erased.' : 'Project erased.');
