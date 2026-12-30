@@ -73,7 +73,7 @@ export const STUDY_STRATEGIES: Record<Technique, Strategy> = {
 };
 
 export type StudyTrial = {
-  id: string; conceptId: string; targetId: string; targetRevision: string; answeredAt: string; level: 1 | 2 | 3;
+  id: string; conceptId: string; targetId: string; targetRevision: string; answeredAt: string; answerSequence: number; level: 1 | 2 | 3;
   verdict: 'pass' | 'partial' | 'fail' | 'dont_know' | 'empty' | 'off_topic';
   delayDays: number | null; confidence: number | null; technique: Technique | null; format: string; transfer: boolean;
   difficulty: 'easy' | 'effortful' | 'very_hard' | null;
@@ -118,6 +118,21 @@ const sizeCertainty = (n: number): Certainty => (n >= 12 ? 'high' : n >= 6 ? 'me
 const RANK: Record<Certainty, number> = { none: 0, low: 1, medium: 2, high: 3 };
 const capped = (certainty: Certainty, cap: Certainty): Certainty => (RANK[certainty] > RANK[cap] ? cap : certainty);
 const label = (technique: Technique): string => `«${STUDY_STRATEGIES[technique].label}»`;
+
+// Related concepts can inform a suggestion. They cannot establish a result on this concept.
+function firstApplications(history: readonly StudyTrial[], conceptId: string) {
+  let count = 0;
+  let successes = 0;
+  let partials = 0;
+  for (const trial of history) {
+    if (!trial.transfer || trial.conceptId !== conceptId || !MEASURED.has(trial.verdict)) continue;
+    if (trial.verdict === 'pass') successes++;
+    if (trial.verdict === 'partial') partials++;
+    count++;
+    if (count === RECENT_LIMIT) break;
+  }
+  return { count, successes, partials, rate: rate(successes, count) };
+}
 
 /** Weighted like-for-like gap of `a` over `b`: only strata (level, format, transfer, delay) where both have enough trials; delayed strata first. */
 function likeForLike(trials: readonly StudyTrial[], a: Technique, b: Technique): { gap: number; n: number } | null {
@@ -167,17 +182,17 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
   support: 'worked' | 'partial' | 'guided' | 'independent';
   hintLevel: HintLevel; intakeRemaining: number; tutorInstruction: string; learnerSuggestion: string;
   calibration: { count: number; expected: number | null; observed: number | null; signedGap: number | null };
-  transfer: { count: number; successes: number; rate: number | null };
+  transfer: ReturnType<typeof firstApplications>;
   outcomes: { technique: Technique; count: number; successes: number; delayedCount: number; delayedSuccesses: number }[];
 } {
   // Scope: this node; the supplied related nodes only as a fallback when this node has too few measured answers. No other ID is read.
   const related = new Set(input.relatedConceptIds.filter((id) => id !== input.conceptId));
   const ownMeasured = input.trials.filter((trial) => trial.conceptId === input.conceptId && MEASURED.has(trial.verdict)).length;
   const fallback = ownMeasured < MIN_SAMPLE && input.trials.some((trial) => related.has(trial.conceptId) && MEASURED.has(trial.verdict));
-  const scoped = input.trials
+  const history = input.trials
     .filter((trial) => trial.conceptId === input.conceptId || (fallback && related.has(trial.conceptId)))
-    .sort((a, b) => time(b) - time(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .slice(0, RECENT_LIMIT);
+    .sort((a, b) => time(b) - time(a) || b.answerSequence - a.answerSequence || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const scoped = history.slice(0, RECENT_LIMIT);
   const measured = scoped.filter((trial) => MEASURED.has(trial.verdict));
   const unmeasured = scoped.length - measured.length;
   const cap: Certainty = fallback ? 'low' : 'high';
@@ -260,9 +275,7 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
   const certainty: Certainty = primary?.certainty ?? 'none';
   const struggling = bottleneck === 'struggle';
 
-  // Transfer and outcomes, on the same scope; counts always shown, a rate only with data.
-  const transferTrials = measured.filter((trial) => trial.transfer);
-  const transfer = { count: transferTrials.length, successes: passes(transferTrials), rate: rate(passes(transferTrials), transferTrials.length) };
+  const transfer = firstApplications(history, input.conceptId);
   const outcomes = TECHNIQUES.map((technique) => {
     const own = measured.filter((trial) => trial.technique === technique);
     const late = own.filter(isDelayed);

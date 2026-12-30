@@ -40,7 +40,7 @@ const Active = Type.Object({
     support: Type.Union([Type.Literal('worked'), Type.Literal('partial'), Type.Literal('guided'), Type.Literal('independent')]),
     hintLevel: Type.Integer({ minimum: 0, maximum: 5 }), intakeRemaining: count,
     calibration: Type.Object({ count, expected: rate, observed: rate, signedGap: Type.Union([Type.Number(), Type.Null()]) }, strict),
-    transfer: Type.Object({ count, successes: count, rate }, strict),
+    transfer: Type.Object({ count, successes: count, partials: count, rate }, strict),
     outcomes: Type.Array(Type.Object({ technique: Technique, count, successes: count, delayedCount: count, delayedSuccesses: count }, strict)),
   }, strict),
 }, strict);

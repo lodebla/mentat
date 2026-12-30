@@ -7,7 +7,7 @@ const trial = (values: Partial<StudyTrial> = {}): StudyTrial => {
   sequence++;
   return {
     id: `t${String(sequence).padStart(4, '0')}`, conceptId: 'c1', targetId: 'tg1', targetRevision: '1',
-    answeredAt: new Date(T0 + sequence * 60_000).toISOString(), level: 1, verdict: 'pass', delayDays: null, confidence: null,
+    answeredAt: new Date(T0 + sequence * 60_000).toISOString(), answerSequence: sequence, level: 1, verdict: 'pass', delayDays: null, confidence: null,
     technique: null, format: 'free_recall', transfer: false, difficulty: null, ...values,
   };
 };
@@ -54,6 +54,33 @@ describe('studyCoach', () => {
   it('lets passing new applications lead to independent work and more application', () => {
     const result = studyCoach(input({ trials: [...many(2), ...many(3, { level: 3, transfer: true, format: 'problem' })] }));
     expect(result).toMatchObject({ support: 'independent', technique: 'application', transfer: { count: 3, successes: 3, rate: 100 } });
+  });
+
+  it('non attribuisce a questo argomento le applicazioni dei vicini, nemmeno con pochi dati', () => {
+    const neighbors = many(4, { conceptId: 'c2', level: 3, transfer: true });
+    const own = trial({ level: 3, transfer: true, verdict: 'fail', confidence: 100 });
+    const coach = (trials: StudyTrial[]) => studyCoach(input({ trials, relatedConceptIds: ['c2'] }));
+    expect(coach(neighbors).transfer).toMatchObject({ count: 0, successes: 0, rate: null });
+    expect(coach([own, ...neighbors]).transfer).toMatchObject({ count: 1, successes: 0, rate: 0 });
+  });
+
+  it('distingue la prima applicazione parziale da un successo, da «non so» e da un dato assente', () => {
+    const application = { level: 3, transfer: true } as const;
+    const trials = (['pass', 'partial', 'fail', 'dont_know', 'empty', 'off_topic'] as const)
+      .map((verdict) => trial({ ...application, verdict }));
+    const result = studyCoach(input({ trials, predictedDifficulty: 1, reflection: 'clear' }));
+    expect(result.transfer).toEqual({ count: 4, successes: 1, partials: 1, rate: 25 });
+    expect(result.calibration.count).toBe(0);
+  });
+
+  it('conserva le ultime venti prime applicazioni in ordine di consegna anche dopo molti ripassi', () => {
+    const application = { level: 3, transfer: true, answeredAt: new Date(T0).toISOString() } as const;
+    const removed = trial({ ...application, id: 'a', verdict: 'fail' });
+    const kept = many(19, application);
+    const last = trial({ ...application, id: 'z', verdict: 'partial' });
+    const repeats = many(21, { level: 3, confidence: 100 });
+    const trials = [last, ...repeats, ...kept, removed];
+    expect(studyCoach(input({ trials })).transfer).toMatchObject({ count: 20, successes: 19, partials: 1, rate: 95 });
   });
 
   it('fades support as success is demonstrated', () => {
