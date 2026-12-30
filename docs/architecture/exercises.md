@@ -261,6 +261,10 @@ L'item ammesso è congelato: nuove fonti non lo cambiano.
 
 L’editor è per fare pratica. Le prove sono visibili, non danno voti né aggiornano la memoria. Il blocco del Tutor contiene i file iniziali. Ogni sessione conserva una copia privata con la tappa raggiunta. Il ripristino cambia la versione della copia: un’altra scheda non può sovrascriverla con il salvataggio precedente.
 
+Si può copiare un file dal repository nell’esercizio senza modificare l’originale. Se nel frattempo cambi il percorso, il file attivo o il codice, la risposta non aggiunge il file: chiedi la copia di nuovo. Se scrivi dopo aver chiesto di eliminare o ripristinare un file, devi confermare la nuova scelta da capo.
+
+Se manca la conferma di un salvataggio o di un ripristino, l’editor conserva il testo di questa scheda e avvisa prima di scartarlo. «Scarica file» esporta questo testo, anche se non è salvato. Con «Confronta copie» puoi vedere quali file, file principale e tappa differiscono dalla copia salvata, senza eseguirli né inviarli al Tutor. Se un’altra scheda ha salvato nel frattempo, verifica la versione prima di sostituire il tuo tentativo. Non c’è una fusione automatica.
+
 Il programma gira soltanto su richiesta in un interprete JavaScript nel browser, senza accesso alla rete o al repository. L’intera memoria WebAssembly ha un tetto di 32 MiB (24 MiB per le simulazioni) e l’esecuzione, incluso l’avvio del worker, viene interrotta dopo quattro secondi. Ogni prova riparte da zero, riceve il valore esportato come `entry` e deve chiamare `assert` almeno una volta. La prova controlla anche le promesse restituite dalle chiamate isolate nello script del test. Per verificare lavoro asincrono interno a una funzione, restituire la promessa e controllarne l’esito: non c’è un rilevatore globale dei rifiuti nascosti nel programma.
 
 «Chiedi al Tutor» mostra una bozza modificabile e indica se il file è quello iniziale, è stato modificato o è stato aggiunto alla copia. Solo «Invia» nella chat comunica il testo al Tutor. L’esportazione personale comprende le copie salvate, la cancellazione della sessione le rimuove.
