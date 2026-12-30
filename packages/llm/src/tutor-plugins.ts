@@ -1,6 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { PluginArtifactSchema, type PluginHandler } from '@mentat/contract';
+import { PluginArtifactSchema, type PluginHandler, type TutorPluginCall } from '@mentat/contract';
 import { pluginRegistry } from './plugin-registry';
 import { PluginHostError, invokePlugin, pluginName, pluginParameters } from './plugins';
 import { ExplainArgsSchema, type ArtifactArgs, type ExplainArgs, type TutorToolDefinition } from './tutor-tools';
@@ -17,19 +17,26 @@ function render(handler: PluginHandler) {
   };
 }
 
+/** Kept distinct from the guest's data, even when the data is false, null or an error-shaped object. */
+export class PluginToolReply {
+  constructor(readonly status: Exclude<TutorPluginCall['status'], 'plugin_unavailable'>, readonly value?: unknown) {}
+}
+
 /** Only schemas and descriptions are offered to the model. The same set is used for model verification. */
 export function tutorPluginTools() {
   const definitions: TutorToolDefinition[] = [];
-  const handlers: Record<string, (args: unknown) => Promise<unknown>> = {};
+  const handlers: Record<string, (args: unknown) => Promise<PluginToolReply>> = {};
   for (const plugin of pluginRegistry().plugins) {
     for (const tool of plugin.tools ?? []) {
       const name = pluginName('tool', plugin.id, tool.id);
       definitions.push({ name, kind: 'internal', description: tool.description, parameters: pluginParameters(tool.fields) });
       handlers[name] = async (args) => {
-        try { return await invokePlugin(tool, args); }
+        try { return new PluginToolReply('plugin_result', await invokePlugin(tool, args)); }
         catch (error) {
           if (error instanceof PluginHostError) throw error;
-          return { error: 'plugin_invalid_output' };
+          if (error instanceof Error && error.message === 'plugin_timeout') return new PluginToolReply('plugin_timeout');
+          if (error instanceof Error && (error.message === 'plugin_input_too_large' || error.message === 'plugin_invalid_input')) return new PluginToolReply('plugin_invalid_input');
+          return new PluginToolReply('plugin_invalid_output');
         }
       };
     }

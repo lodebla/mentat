@@ -4,7 +4,20 @@ import { Value } from '@sinclair/typebox/value';
 // v1: the only executable field is the source of a pure function. Authoring/inspection never evaluates it.
 const utf8 = new TextEncoder();
 const closed = { additionalProperties: false } as const;
-const id = Type.String({ pattern: '^[a-z][a-z0-9]{0,19}$' });
+const ID = '[a-z][a-z0-9]{0,19}';
+const id = Type.String({ pattern: `^${ID}$` });
+
+/** Only the host reports these outcomes. A tool can return any JSON, including an object with its own status. */
+export const LOCAL_TOOL_NAME = new RegExp(`^tool_${ID}__${ID}$`);
+export const TutorPluginCallSchema = Type.Union([
+  Type.Object({ status: Type.Literal('plugin_unavailable') }, closed),
+  Type.Object({
+    tool: Type.String({ pattern: LOCAL_TOOL_NAME.source }),
+    status: Type.Union([Type.Literal('plugin_result'), Type.Literal('plugin_timeout'), Type.Literal('plugin_invalid_output'), Type.Literal('plugin_invalid_input')]),
+  }, closed),
+]);
+export type TutorPluginCall = Static<typeof TutorPluginCallSchema>;
+
 const label = Type.String({ minLength: 1, maxLength: 80, pattern: '\\S' });
 const description = Type.String({ minLength: 1, maxLength: 480, pattern: '\\S' });
 const field = Type.Object({
@@ -80,8 +93,9 @@ export function isMentatPlugin(value: unknown): value is MentatPlugin {
   if (!Value.Check(MentatPluginSchema, value)) return false;
   const { tools = [], artifacts = [], exercises = [], providers = [] } = value;
   const handlers = [...tools, ...artifacts, ...exercises];
-  return handlers.length + providers.length > 0 && [tools, artifacts, exercises, providers].every(distinct)
-    && handlers.every((member) => distinct(member.fields) && member.fields.every(({ id: key }) => !['then', 'constructor', 'prototype'].includes(key))
+  return value.name.isWellFormed() && handlers.length + providers.length > 0 && [tools, artifacts, exercises, providers].every(distinct)
+    && handlers.every((member) => member.description.isWellFormed() && member.run.isWellFormed() && distinct(member.fields)
+      && member.fields.every(({ id: key, description }) => description.isWellFormed() && !['then', 'constructor', 'prototype'].includes(key))
       && utf8.encode(member.run).length <= 32_768)
     && providers.every((entry) => distinct(entry.models));
 }

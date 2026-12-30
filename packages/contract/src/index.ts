@@ -7,6 +7,7 @@ import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from 
 import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
+import { TutorPluginCallSchema } from './plugins';
 import { CodeExerciseSchema } from './coding';
 import { StudyChangeSchema } from './study-coach';
 import { LibraryChangeSchema } from './artifact-library';
@@ -1346,7 +1347,7 @@ export const TutorTraceStepSchema = Type.Object({
   attempt: Type.Integer({ minimum: 1 }),
   /** The tool the model called (`tool_call`) or whose call the code refused (`rejected_arguments`, `code_block`). */
   tool: Type.Optional(Type.String({ minLength: 1 })),
-  /** The code of the refusal, block or correction. */
+  /** The local tool outcome or code of the refusal, block or correction. */
   reason: Type.Optional(Type.String({ minLength: 1 })),
   text: Type.Optional(Type.String()),
   /** The credential the invocation used: its kind, last four characters and link date only. */
@@ -1846,6 +1847,7 @@ export const ConversationEntrySchema = Type.Object({
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
   webResources: Type.Optional(Type.Array(WebResourceSchema, { minItems: 1, maxItems: 2 })),
   webSearchIssue: Type.Optional(WebSearchIssueSchema),
+  pluginCalls: Type.Optional(Type.Array(TutorPluginCallSchema, { minItems: 1 })),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),

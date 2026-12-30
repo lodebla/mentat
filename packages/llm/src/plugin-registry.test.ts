@@ -50,3 +50,18 @@ it('limita i dati ricevuti e impedisce al plugin di imporre credenziali, indiriz
   expect(isMentatPlugin({ ...plugin, tools: [{ ...handler, run: 'à'.repeat(16_385) }] })).toBe(false);
   expect(isMentatPlugin({ ...plugin, apiVersion: 2 })).toBe(false);
 });
+
+it('non installa testo non Unicode e non riporta dati locali né estratti di parsing', () => {
+  const field = { ...handler.fields[0], description: 'misura\ud800' };
+  for (const change of [{ run: `'\udc00'` }, { description: 'a\ud800' }, { fields: [field] }]) {
+    expect(isMentatPlugin({ ...plugin, tools: [{ ...handler, ...change }] })).toBe(false);
+  }
+  const environment = installation(plugin);
+  const path = environment.MENTAT_PLUGINS_DIR!;
+  writeFileSync(join(path, 'testo-riservato.json'), '{"testo-riservato":');
+  expect(() => pluginRegistry(environment)).toThrow(/^Plugin (?!.*testo-riservato)/);
+  expect(() => pluginRegistry({ ...environment, MENTAT_PLUGINS_DIR: join(path, 'testo-riservato') })).toThrow(/^Cartella (?!.*testo-riservato)/);
+  // No partial snapshot after rejection. A corrected installation can be loaded in the same process.
+  writeFileSync(join(path, 'testo-riservato.json'), JSON.stringify(other));
+  expect(pluginRegistry(environment).plugins.map(({ id }) => id)).toEqual(['other', 'units']);
+});

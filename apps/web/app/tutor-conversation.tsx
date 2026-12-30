@@ -4,7 +4,7 @@ import { useComposer } from './use-composer';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
-import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest, type TutorPluginCall } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { ArtifactLibraryButton } from './artifact-library';
 import { WaitingPracticePanel } from './waiting-practice';
@@ -28,6 +28,18 @@ function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   return btoa(binary);
+}
+
+function pluginNote(call: TutorPluginCall): string {
+  if (call.status === 'plugin_unavailable') return 'Strumento locale non disponibile. Il Tutor ha risposto senza il suo aiuto.';
+  const [plugin, tool] = call.tool.slice('tool_'.length).split('__');
+  const label = `Strumento «${tool}» (${plugin})`;
+  switch (call.status) {
+    case 'plugin_result': return `${label}: il Tutor ha ricevuto un risultato.`;
+    case 'plugin_timeout': return `${label}: tempo scaduto. Nessun risultato per questo tentativo.`;
+    case 'plugin_invalid_output': return `${label}: risultato non utilizzabile.`;
+    case 'plugin_invalid_input': return `${label}: i dati inviati non sono validi. Nessun risultato.`;
+  }
 }
 
 /** What a reading is shown as once done: a repository path, a past conversation or a node. */
@@ -495,6 +507,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
         <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
       </PrepareCodeQuestion.Provider>}
+      {entry.pluginCalls?.map((call, index) => <p key={index} className="tutor-note">{pluginNote(call)}</p>)}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}

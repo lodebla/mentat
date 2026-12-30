@@ -33,6 +33,12 @@
       ]
     }
   ],
+  "tools": [{
+    "id": "metri",
+    "description": "Converti una misura da centimetri a metri.",
+    "fields": [{"id": "cm", "type": "number", "description": "Misura"}],
+    "run": "({cm}) => cm < 0 ? NaN : cm / 100"
+  }],
   "exercises": [
     {
       "id": "area",

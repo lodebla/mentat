@@ -5,7 +5,7 @@ import { concludedRunTrial } from './abandoned-trial';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { accountNow } from './test-qa';
-import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage, type WebResource, type WebSearchIssue } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, notebookQuestion, type CodeCitation, type NotebookPassage, type TutorPluginCall, type WebResource, type WebSearchIssue } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
@@ -98,9 +98,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null; web_resources: WebResource[] | null; web_search_issue: WebSearchIssue | null; plugin_calls: TutorPluginCall[] | null }>(
     `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue
+       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id, web_resources, web_search_issue, plugin_calls
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -143,6 +143,9 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
+  // Earlier versions stored a plugin attempt as a source before the interpreter even ran. Its outcome is unknown.
+  const sources = reads.rows.map(({ id, read_sources }) => ({ turnId: id, sources: read_sources.filter((s) => !s.startsWith('plugin:')) }))
+    .filter((read) => read.sources.length > 0);
   const reuses = sessionId ? await client.query<{ entry_id: string; static_id: string | null; block_id: string | null }>(
     'SELECT entry_id, static_id, block_id FROM tutor_artifact_reuses WHERE entry_id=ANY($1::uuid[])', [entryIds],
   ) : { rows: [] };
@@ -261,7 +264,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(nextStep ? { nextStep } : {}),
     ...(paused ? { pausedQuestion: { entryId: paused.id, text: paused.text, exerciseId: paused.exercise_id,
       ...(paused.options ? { options: paused.options } : {}) } } : {}),
-    ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
+    ...(sources.length ? { reads: sources } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: resumptionLabel(row.suspended_at) })) } : {}),
     // ONECHAT: a chat that crossed nodes is divided in sections, the first from the start of the log; all of them, whatever page this is.
     ...(changes.rows.length ? { sections: [{ seq: 0, nodeId: changes.rows[0]!.previous_node_id },
@@ -277,6 +280,7 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.citations.length ? { citations: entry.citations } : {}),
       ...(entry.web_resources ? { webResources: entry.web_resources } : {}),
       ...(entry.web_search_issue ? { webSearchIssue: entry.web_search_issue } : {}),
+      ...(entry.plugin_calls ? { pluginCalls: entry.plugin_calls } : {}),
       ...(() => {
         const reuse = reusedByEntry.get(entry.id);
         const reusedVisual = reuse?.static_id ? artifacts.rows.find(({ id }) => id === reuse.static_id) : undefined;

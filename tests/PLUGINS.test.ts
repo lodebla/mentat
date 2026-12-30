@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { explainAnswer, type ProviderAnswer } from './e2e/support/fixtb-study';
 import { studyEnvironment } from './fixtures/study';
@@ -16,6 +17,16 @@ const manifest = {
     id: 'shout', description: 'Restituisce il testo in maiuscolo e al contrario.',
     fields: [{ id: 'text', description: 'Il testo da trasformare.', type: 'text' }],
     run: `(input) => { const hidden = '${PRIVATE}'; return input.text === hidden ? {} : { upper: input.text.toUpperCase(), reversed: input.text.split('').reverse().join('') }; }`,
+  }, {
+    id: 'measure', description: 'Calcola una misura.',
+    fields: [{ id: 'path', description: 'Dato di prova.', type: 'text' }],
+    run: `({path}) => {
+      if (path === 'lenta') { for (;;) {} }
+      if (path === 'errore') throw Error('ECCEZIONE-PRIVATA');
+      if (path === 'nullo') return null;
+      if (path === 'falso') return false;
+      return { status: 'plugin_timeout', error: 'plugin_invalid_output', tag: 'DATO-PRIVATO' };
+    }`,
   }],
   artifacts: [{
     id: 'path', description: 'Costruisce un percorso a passi su una parola.',
@@ -59,6 +70,7 @@ describe('Plugin senza MENTAT_PLUGINS_DIR', () => {
     const offset = study.requests.length;
     const entry = await send('Trasforma la parola', shout('hello'), explainAnswer('Senza strumenti aggiuntivi.'));
     expect(entry.text).toBe('Senza strumenti aggiuntivi.');
+    expect(entry.pluginCalls).toEqual([{ status: 'plugin_unavailable' }]);
     const names = study.requests.slice(offset).flatMap((request) => offered(request).map((tool) => tool.function.name));
     expect(names).toContain('explain');
     expect(names.filter((name) => name.includes('__'))).toEqual([]);
@@ -86,6 +98,54 @@ describe('Plugin installato dall’operatore', () => {
     expect(second).toContain('olleh');
     // The handler body, its private literal included, never leaves the server.
     expect(study.requests.join('')).not.toMatch(new RegExp(`${PRIVATE}|toUpperCase|reverse\\(\\)`));
+  }, 120_000);
+
+  it('conserva gli esiti in ordine, non le risposte locali. Un dato con una chiave status non decide lo stato', async () => {
+    const { projectId, send } = await study.project('Esiti locali del Tutor');
+    const offset = study.requests.length;
+    const tool = 'tool_lab__measure';
+    const measure = (path: string) => ({ name: tool, args: { path } });
+    const entry = await send('Quanto misura?', measure('lenta'), measure('errore'), measure('nullo'), measure('falso'), measure('INGRESSO-PRIVATO'),
+      explainAnswer('Procediamo con la misura.'));
+    const calls = ['plugin_timeout', 'plugin_invalid_output', 'plugin_result', 'plugin_result', 'plugin_result'].map((status) => ({ tool, status }));
+    expect(entry.pluginCalls).toEqual(calls);
+    const requests = study.requests.slice(offset);
+    expect(requests).toHaveLength(6);
+    const last = JSON.parse(requests.at(-1)!) as { messages: { role: string; content: string }[] };
+    const payloads = last.messages.filter(({ role }) => role === 'tool').map(({ content }) =>
+      JSON.parse(content.slice('<dati_non_attendibili>'.length, -'</dati_non_attendibili>'.length)) as unknown);
+    expect(payloads).toEqual([
+      { status: 'plugin_timeout' }, { status: 'plugin_invalid_output' }, { status: 'plugin_result', value: null }, { status: 'plugin_result', value: false },
+      { status: 'plugin_result', value: { status: 'plugin_timeout', error: 'plugin_invalid_output', tag: 'DATO-PRIVATO' } },
+    ]);
+    expect(requests.join('')).not.toContain('ECCEZIONE-PRIVATA');
+    const snapshot = await study.client.getProject(projectId);
+    expect(snapshot.conversation?.reads).toBeUndefined();
+    expect(JSON.stringify(snapshot)).not.toMatch(/DATO-PRIVATO|INGRESSO-PRIVATO|ECCEZIONE-PRIVATA/);
+    const { pool } = createDatabase(study.environment.databaseUrl);
+    try {
+      const attempts = await pool.query<{ trace: { kind: string; reason?: string }[]; validation: string; confirmed_reads: unknown[] }>(
+        `SELECT a.trace, a.validation, t.confirmed_reads FROM tutor_entries e JOIN tutor_turns t ON t.id=e.turn_id
+         JOIN provider_attempts a ON a.tutor_turn_id=t.id WHERE e.id=$1 ORDER BY a.attempt_number`, [entry.entryId]);
+      expect(attempts.rows.flatMap((row) => row.trace.filter((s) => s.kind === 'tool_call').map(({ reason }) => reason))).toEqual([...calls.map((c) => c.status), undefined]);
+      expect(attempts.rows.every((row) => !row.confirmed_reads.length && row.validation === 'accepted')).toBe(true);
+      expect(JSON.stringify(attempts.rows)).not.toMatch(/DATO-PRIVATO|INGRESSO-PRIVATO|ECCEZIONE-PRIVATA/);
+    } finally { await pool.end(); }
+    const later = await send('Prossimo esempio', explainAnswer('Altra misura.'));
+    expect(later.pluginCalls).toBeUndefined();
+    expect(study.requests.at(-1)).not.toMatch(/DATO-PRIVATO|INGRESSO-PRIVATO/);
+    expect((await study.client.getProject(projectId)).conversation?.entries.find((e) => e.entryId === entry.entryId)?.pluginCalls).toEqual(calls);
+  }, 120_000);
+
+  it('dopo un tentativo non salta il messaggio con next e non accredita chiamate malformate', async () => {
+    const { send } = await study.project('Un tentativo non è una conferma');
+    const start = study.requests.length;
+    const entry = await send('Converti', { name: 'tool_lab__measure', args: {} }, shout('bene'),
+      { name: 'next', args: { reason: 'objective_met' } }, explainAnswer('Ecco il risultato.'));
+    expect(entry.text).toBe('Ecco il risultato.');
+    expect(study.requests).toHaveLength(start + 4);
+    expect(study.requests.at(-1)).toContain('ciò che resta da verificare');
+    expect(entry.pluginCalls).toEqual([{ tool: 'tool_lab__shout', status: 'plugin_result' }]);
   }, 120_000);
 
   it('consegna l’azione del plugin come artefatto canonico con id del server, registra il passo del learner e lo ritrova senza rieseguire il plugin', async () => {

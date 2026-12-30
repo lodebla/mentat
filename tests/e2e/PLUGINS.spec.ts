@@ -1,14 +1,15 @@
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
-import { openStudy, startProvider } from './support/fixtb-study';
+import { explainAnswer, openStudy, startProvider, type ProviderAnswer } from './support/fixtb-study';
 
 test('una previsione estesa usa i controlli del Tutor; il provider del plugin non eredita credenziali', async ({ page }, info) => {
   test.setTimeout(155_000);
   const shot = studyEvidence(page, info);
-  const provider = await startProvider(() => ({ name: 'artifact_school__predict', args: {
+  const answers: ProviderAnswer[] = [];
+  const provider = await startProvider(() => answers.shift() ?? { name: 'artifact_school__predict', args: {
     conceptId: 'a', intent: 'Confrontare le aree', presentation: { message: 'Considera un rettangolo con lati di 5 e 3 cm.' },
     input: { base: 5, altezza: 3 },
-  } }));
+  } });
   try {
     await page.setViewportSize({ width: 1360, height: 900 });
     const chat = await openStudy(page, provider, { email: 'plugins@example.test', topic: 'Area dei rettangoli' });
@@ -21,6 +22,21 @@ test('una previsione estesa usa i controlli del Tutor; il provider del plugin no
     await expect(chat.getByRole('region', { name: 'Risultato' }).getByText(reveal, { exact: true })).toBeVisible();
     await expect(option).toBeDisabled();
     await shot('previsione');
+    const metres = (cm: number) => ({ name: 'tool_school__metri', args: { cm } });
+    answers.push(metres(-1), explainAnswer('Controlla il segno.'), metres(175), explainAnswer('Un metro e settantacinque.'));
+    await chat.getByTestId('tutor-message').fill('E con una lunghezza negativa?');
+    await chat.getByTestId('tutor-send').press('Enter');
+    const failure = chat.locator('.tutor-entry').filter({ hasText: 'Controlla il segno.' });
+    await expect(failure.getByText(/risultato non utilizzabile/i)).toBeVisible();
+    await chat.getByTestId('tutor-message').fill('Converti 175 cm.');
+    await chat.getByTestId('tutor-send').click();
+    const result = chat.locator('.tutor-entry').filter({ hasText: 'Un metro e settantacinque.' });
+    await expect(result.getByText(/ha ricevuto un risultato/i)).toBeVisible();
+    await page.reload();
+    await expect(failure.getByText(/risultato non utilizzabile/i)).toBeVisible();
+    await expect(result.getByText(/ha ricevuto un risultato/i)).toBeVisible();
+    await expect(chat.getByText(/Ha letto|Nodo plugin:/)).toHaveCount(0);
+    await shot('strumenti-locali');
     await page.goto('/admin');
     await page.getByRole('tab', { name: 'Modelli' }).click();
     const open = page.getByTestId('model-configure-tutor');

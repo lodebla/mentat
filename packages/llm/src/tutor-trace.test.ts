@@ -69,6 +69,15 @@ describe('I21: the turn trace is structural', () => {
     }
   });
 
+  it('does not repeat an unknown tool name, its arguments or a provider error quoting earlier plugin data', () => {
+    const request = message([{ type: 'toolCall', id: 'm', name: 'tool_misure__testo privato', arguments: { path: 'input privato' } }]);
+    const refusal = tutorTraceSteps({ known: [], message: request, refusal: { reason: 'unknown_tool', corrected: true } });
+    const failure = tutorTraceSteps({ known: [], message: { ...message([], 'error'), errorMessage: 'risultato privato' } });
+    expect(JSON.stringify([...refusal, ...failure])).not.toContain('privato');
+    expect(refusal).toContainEqual(expect.objectContaining({ kind: 'code_block', reason: 'unknown_tool' }));
+    expect(failure).toContainEqual(expect.objectContaining({ kind: 'raw_output', reason: 'error' }));
+  });
+
   it('treats arguments that are not an object at the root (encoded twice) as text', () => {
     const encodedTwice = JSON.stringify({ conceptId: 'joins', presentation: { message: 'La chiave esterna collega ordine e cliente' } });
     const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: false }, message: message([{ type: 'toolCall', id: 'c1', name: 'explain', arguments: encodedTwice as never }]) });
