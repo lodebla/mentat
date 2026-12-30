@@ -1794,13 +1794,25 @@ In futuro la correttezza può migliorare con fonti esterne citate (§15.7) e con
 
 Ogni Learning Project ha un **Notebook personale**. Lo studente vi importa PDF, link HTTPS pubblici, Markdown, documenti di testo e di Office, ePub, immagini o testo incollato. La copia non si aggiorna se cambia l’originale.
 
+Nello stesso progetto, un file con lo stesso contenuto byte per byte, anche rinominato, o lo stesso testo incollato dà un errore che indica la copia già presente. Per i link contano insieme indirizzo finale e contenuto. Due edizioni diverse con lo stesso titolo rimangono distinte e hanno nomi riconoscibili. Dopo la rimozione si può importare di nuovo.
+
+Il Notebook prova a riconoscere il testo nelle immagini e nelle scansioni. Lo studente può disattivare il riconoscimento durante l’importazione. Nella mappa vede se il testo è cercabile. Nel lettore può controllare l’esito di ogni immagine e confrontare la trascrizione automatica con la figura. L’OCR può sbagliare, anche su cifre, negazioni e ordine delle colonne. Un risultato vuoto non prova che le parole non siano nella fonte.
+
 L'ispirazione è vicina a NotebookLM e a progetti open source come **Open Notebook**, ma integrata direttamente nel ciclo di apprendimento.
 
 La mappa affianca ogni passaggio al messaggio che lo usa. Si può partire dalla fonte o dalla conversazione, anche quando due brani hanno lo stesso testo. **Chiedi al Tutor** invia la selezione con una richiesta di spiegazione. Una risposta del Tutor indica quali passaggi ha consultato con la ricerca, senza ripetere una sezione «Fonti» sotto ogni turno.
 
-Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare, annotare o provare a spiegare un passaggio senza guardarlo e poi confrontarlo con l’originale. I segni e le note hanno elenchi separati.
+Si può selezionare anche una figura senza testo. Per le citazioni illustrate, la chat mostra l’anteprima apribile e, quando disponibile, il brano riconosciuto. La consultazione di una fonte non è una prova che lo studente sappia spiegarne il contenuto.
 
-**Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. La ricerca è testuale e locale; l’indice vettoriale dello schema seguente resta uno sviluppo futuro.
+Il lettore si apre a pagina intera. Con il Tutor aperto lo studente può ridimensionare e scambiare le due viste. Può evidenziare, sottolineare o annotare un passaggio. I segni e le note hanno elenchi separati.
+
+**A parole tue** è facoltativo e senza voto. Nasconde fonte e chat mentre lo studente prova a spiegare un brano. Si può anche rileggere senza rispondere. Dopo il confronto con l’originale, la prima stesura resta consultabile durante le correzioni. Si può salvare come nota la versione scelta o una domanda su ciò che manca. Nessuna risposta, anche se coincide con il testo, vale come prova di padronanza o cambia il calendario dei ripassi.
+
+**Appunti.md** è facoltativo. Lo studente lo crea con un pulsante o quando salva il primo ritaglio da una fonte o dalla chat del Tutor. Può raccogliere testo, formule e immagini, ordinare il Markdown a mano e scaricarlo. I passaggi pertinenti di fonti, note e Appunti possono raggiungere il provider del Tutor. Un modello visivo può ricevere anche le immagini collegate alla selezione o ai brani trovati, incluse pagine scansionate (fino a due immagini per richiesta). L’importazione, il riconoscimento e la ricerca non inviano immagini al provider. L’indice vettoriale dello schema seguente resta uno sviluppo futuro.
+
+I richiami come `![Pressione](immagine:1)` indicano le figure della copia aperta. Si possono spostare o rimuovere; un numero inesistente richiede una correzione prima di salvare. Il file scaricato contiene le immagini, non i numeri. Se un’altra scheda modifica Appunti, la bozza rimane nell’editor. Prima di ricaricare si possono confrontare le copie sul dispositivo, immagini incluse, e scaricarle separatamente. Se manca la conferma di salvataggio, l’esito non è ancora noto: il confronto riguarda il contenuto, non chi lo ha salvato. Si può eliminare una fonte solo dalla versione visualizzata e aggiornata.
+
+Dopo una modifica manuale, il segno o il collegamento segue il passaggio esatto solo se è univoco in entrambe le versioni. Un ritaglio aggiunto in fondo o un salvataggio senza modifiche conserva i riferimenti attuali. In caso di dubbio resta la citazione della versione precedente, non un segno sulla prima corrispondenza. Lo studente può ricollegare una nota o un segno selezionando e confermando il nuovo punto negli stessi Appunti. La nota torna così cercabile dal Tutor. Le citazioni dei messaggi già consegnati non cambiano per effetto di questa scelta.
 
 La raccolta può estendersi a due categorie di contenuti.
 

@@ -21,21 +21,40 @@ export type NotebookPassage = Static<typeof NotebookPassageSchema>;
 const source = {
   sourceId: id, version, title, format: Type.String(), url: Type.Optional(Type.String()),
 };
+const recognition = Type.Union([
+  Type.Literal('recognized'), Type.Literal('native'), Type.Literal('off'), Type.Literal('empty'),
+  Type.Literal('failed'), Type.Literal('limit'),
+]);
 export const NotebookDocumentSchema = Type.Object({
   ...source, text: Type.String(),
-  images: Type.Array(Type.Object({ offset: Type.Integer({ minimum: 0 }), alt: Type.String(), dataUrl: Type.String() }, strict)),
+  images: Type.Array(Type.Object({
+    offset: Type.Integer({ minimum: 0 }), alt: Type.String(), dataUrl: Type.String(),
+    ocr: Type.Optional(recognition), ocrEnd: Type.Optional(Type.Integer({ minimum: 1 })),
+  }, strict)),
 }, strict);
 export type NotebookDocument = Static<typeof NotebookDocumentSchema>;
 
-export function notebookMarkdown({ text, images }: Pick<NotebookDocument, 'text' | 'images'>): string {
+export function notebookImageLabel(alt: string) {
+  return alt.replace(/[\r\n]/g, ' ').replace(/[\\[\]<>]/g, '\\$&');
+}
+
+// Imported labels are plain text. Appunti stores the original Markdown between ![ and ].
+export function personalImageAlt(label: string) {
+  return label.replace(/\\([\\[\]<>])/g, '$1');
+}
+
+export function notebookMarkdown({ text, images, format }: Pick<NotebookDocument, 'text' | 'images' | 'format'>, mode: 'file' | 'editor' = 'file'): string {
   if (!images.length) return text;
   const parts: string[] = [];
   let start = 0;
-  for (const { offset, alt, dataUrl } of images) {
-    parts.push(text.slice(start, offset), `![${alt.replace(/[[\]\\\r\n]/g, ' ')}](${dataUrl})`);
+  for (const [index, { offset, alt, dataUrl }] of images.entries()) {
+    const label = format === 'appunti' ? alt : notebookImageLabel(alt);
+    const url = mode === 'editor' ? `immagine:${index + 1}` : dataUrl;
+    parts.push(text.slice(start, offset), `![${label}](${url})`);
     start = offset + 1;
   }
-  return parts.join('') + text.slice(start);
+  parts.push(text.slice(start));
+  return parts.join('');
 }
 
 const decoration = Type.Union([Type.Literal('highlight'), Type.Literal('underline'), Type.Literal('note')]);
@@ -45,17 +64,20 @@ const link = Type.Object({
   ...passage, linkId: id, entryId: id, sessionId: id, seq: Type.Integer({ minimum: 1 }), clipped: Type.Boolean(),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   message: Type.String(), quote: Type.String(), markId: Type.Optional(id),
+  image: Type.Optional(Type.Object({ label: Type.String(), recognized: Type.Boolean() }, strict)),
 }, strict);
 export type NotebookLink = Static<typeof link>;
 export const NotebookSchema = Type.Object({
-  sources: Type.Array(Type.Object(source, strict)), marks: Type.Array(mark), links: Type.Array(link),
+  sources: Type.Array(Type.Object({ ...source, searchable: Type.Boolean(), figures: Type.Integer({ minimum: 0 }), recognized: Type.Integer({ minimum: 0 }) }, strict)),
+  marks: Type.Array(mark), links: Type.Array(link),
 }, strict);
 export type Notebook = Static<typeof NotebookSchema>;
 
+const ocr = Type.Optional(Type.Boolean());
 export const NotebookImportSchema = Type.Union([
-  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 4 * Math.ceil(NOTEBOOK_LIMITS.fileBytes / 3) }) }, strict),
-  Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }) }, strict),
-  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.documentText, pattern: '\\S' }) }, strict),
+  Type.Object({ kind: Type.Literal('file'), name: title, contentBase64: Type.String({ minLength: 1, maxLength: 4 * Math.ceil(NOTEBOOK_LIMITS.fileBytes / 3) }), ocr }, strict),
+  Type.Object({ kind: Type.Literal('url'), url: Type.String({ minLength: 1, maxLength: 4096 }), ocr }, strict),
+  Type.Object({ kind: Type.Literal('text'), title, text: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.documentText, pattern: '\\S' }), ocr }, strict),
 ]);
 export type NotebookImport = Static<typeof NotebookImportSchema>;
 const markdown = Type.String({ maxLength: PERSONAL_MARKDOWN_LIMIT });
@@ -64,6 +86,7 @@ export const NotebookChangeSchema = Type.Union([
   Type.Object({ action: Type.Literal('bookmark'), entryId: id, resourceId: id }, strict),
   Type.Object({ action: Type.Literal('remove'), sourceId: id, version }, strict),
   Type.Object({ action: Type.Literal('mark'), passage: NotebookPassageSchema, kind: decoration, note: Type.Optional(Type.String({ maxLength: NOTEBOOK_LIMITS.passage })) }, strict),
+  Type.Object({ action: Type.Literal('reattach'), markId: id, expectedVersion: version, passage: NotebookPassageSchema }, strict),
   Type.Object({ action: Type.Literal('unmark'), markId: id }, strict),
   Type.Object({ action: Type.Literal('editNote'), markId: id, note: Type.String({ minLength: 1, maxLength: NOTEBOOK_LIMITS.passage, pattern: '\\S' }) }, strict),
   Type.Object({ action: Type.Literal('save'), expectedVersion: Type.Integer({ minimum: 0 }), markdown }, strict),

@@ -1,10 +1,11 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { CompletedReceipt, Notebook, NotebookChange, NotebookLink, ProjectSnapshot } from '@mentat/contract';
+import { notebookImageLabel, type CompletedReceipt, type Notebook, type NotebookChange, type NotebookLink, type ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
+import { citationPath } from './notebook-navigation';
 import { quoteMarkdown } from './notebook-reader-text';
 
 interface ProjectNotes {
@@ -18,6 +19,10 @@ interface ProjectNotes {
 }
 
 export const NotebookContext = createContext<ProjectNotes | null>(null);
+
+export function notebookChanged(reason: unknown) {
+  return reason instanceof MentatApiError && reason.details && 'conflictType' in reason.details && reason.details.conflictType === 'notebook_changed';
+}
 
 export function ProjectNotebook({ snapshot, client, revision, children }: {
   snapshot: ProjectSnapshot; client: MentatClient; revision?: number; children: ReactNode;
@@ -50,8 +55,10 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       await refresh();
       return receipt;
     } catch (reason) {
-      if (!(reason instanceof MentatApiError) || reason.status >= 500) retry.current = request;
-      if (reason instanceof MentatApiError && reason.status === 409) void refresh();
+      if (!(reason instanceof MentatApiError) || reason.status >= 500) {
+        retry.current = request;
+        if (change.action === 'save') void refresh();
+      } else if (reason.status === 409 || (reason.status === 404 && (change.action === 'mark' || change.action === 'reattach'))) void refresh();
       throw reason;
     }
   }, [client, projectId, refresh]);
@@ -68,12 +75,23 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
 
-export function citationPath(link: NotebookLink) {
-  return `r/${link.linkId}`;
+export const CurrentCitation = createContext<{
+  linkId: string; reveal: (anchor: HTMLAnchorElement | null) => (() => void) | undefined;
+} | undefined>(undefined);
+
+function PictureLink({ projectId, linkId, label, title }: { projectId: string; linkId: string; label: string; title: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span>Anteprima non disponibile</span>;
+  const image = `/api/projects/${projectId}/notebook?image=${linkId}`;
+  return <a href={image} target="_blank" rel="noopener noreferrer" data-testid={`notebook-picture-${linkId}`}
+    aria-label={`Apri ${label} di ${title} in una nuova scheda`}>
+    <img src={`${image}&thumbnail`} loading="lazy" alt={label} onError={() => setFailed(true)} />
+  </a>;
 }
 
 export function NotebookCitations({ entryId }: { entryId: string }) {
   const notes = useContext(NotebookContext);
+  const current = useContext(CurrentCitation);
   const links = notes?.byEntry.get(entryId);
   if (!notes || !links?.length) return null;
   const render = (items: NotebookLink[], label: string) => {
@@ -81,13 +99,23 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
     const citations = items.map((link, index) => {
       const title = notes.titles.get(link.sourceId);
       const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
-      return <a key={link.linkId} className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+      const selected = current?.linkId === link.linkId;
+      const source = <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(link)}`}
+        aria-current={selected ? 'location' : undefined} ref={selected ? current.reveal : undefined}
         data-testid={`notebook-citation-${entryId}-${link.clipped ? 'clip-' : ''}${index}`} title={quote}>
-        <Icon name="link" /><span>{title}{link.markId && ' · nota'}{items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
+        <Icon name="link" /><span>{items.length > 1 && `${index + 1}. `}{title}{link.markId && ' · nota'}{link.image ? ` · ${link.image.label}` : items.length > 1 && ` · ${quote.slice(0, 60)}${quote.length > 60 ? '…' : ''}`}</span>
       </a>;
+      if (!link.image || link.clipped) return <span key={link.linkId}>{source}</span>;
+      return <div key={link.linkId} className="nb-illustration">
+        <PictureLink projectId={notes.projectId} linkId={link.linkId} label={link.image.label} title={title!} />
+        <div>{source}
+          {link.image.recognized && <span>Testo riconosciuto (OCR)</span>}
+          {link.author === 'tutor' && link.quote !== '\uFFFC' && <q>{quote}</q>}
+        </div>
+      </div>;
     });
     return items.length === 1 ? <div className="notebook-citations">{label} {citations}</div>
-      : <details className="notebook-citations"><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
+      : <details className="notebook-citations" open={items.some((item) => item.image) || undefined}><summary data-testid={`notebook-citations-${entryId}${items[0]!.clipped ? '-clips' : ''}`}>
         {items.length} {items[0]!.clipped ? 'salvataggi nel Notebook' : 'passaggi consultati'}</summary>{citations}</details>;
   };
   return <>{render(links.filter((link) => !link.clipped), links[0]!.author === 'tutor' ? 'Consultato' : 'Dal brano')}
@@ -110,7 +138,7 @@ function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTM
         await notes.change({ action: 'append', markdown, ...(tutorEntryId ? { tutorEntryId } : {}) });
         setStatus('done');
       } catch (reason) {
-        setError(reason instanceof MentatApiError ? reason.message : 'Non salvato. Riprova.');
+        setError(reason instanceof MentatApiError && reason.status < 500 ? reason.message : 'Manca la conferma. Controlla Appunti.md prima di riprovare.');
         setStatus('idle');
       }
     }}><Icon name="book" />{children}</button>{error && <span role="alert">{error}</span>}</>;
@@ -164,8 +192,8 @@ async function captureDrawing(button: HTMLButtonElement): Promise<string> {
   image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
   await image.decode();
   canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const alt = svg.parentElement?.getAttribute('aria-label')?.replace(/[\[\]\r\n]/g, ' ') || 'Diagramma del Tutor';
-  return `![${alt}](${canvas.toDataURL('image/png')})\n\n— Tutor`;
+  const alt = svg.parentElement?.getAttribute('aria-label') || 'Diagramma del Tutor';
+  return `![${notebookImageLabel(alt)}](${canvas.toDataURL('image/png')})\n\n— Tutor`;
 }
 
 export function SaveTutorDrawing() {

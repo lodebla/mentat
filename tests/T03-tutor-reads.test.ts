@@ -218,6 +218,44 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect(await client.getNotebook(projectId)).toMatchObject({ links: [], sources: [{ sourceId: notes.sourceId }] });
   }, 120_000);
 
+  it('N02: una nota sospesa è esclusa dalla ricerca; ricollegarla non cambia il messaggio che la citava', async () => {
+    const projectId = await createReadyProject('Pompe');
+    const first = 'Chiudi la valvola — A.';
+    const quote = 'Chiudi la valvola';
+    const note = 'Usare il cricchetto zincato.';
+    const { refs } = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: first } });
+    const { sourceId, version } = await client.getNotebookDocument(projectId, refs.sourceId!);
+    const passage = { sourceId, version, start: 0, end: quote.length };
+    const saved = await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', note, passage } });
+    const markId = saved.refs.markId!;
+    const sessionId = await activate(projectId);
+    const search = async () => {
+      scripts.push([{ name: 'search_notebook', args: { query: 'cricchetto' } }], [{
+        name: 'explain', args: { conceptId: 'node-a', intent: 'Rilettura', presentation: { message: 'Controlla la targhetta.' } },
+      }]);
+      const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Controlla nelle note.' });
+      await waitForEvent(projectId, sent.seq, 'conversation_updated');
+      const request: unknown = JSON.parse(requests.at(-1)!);
+      if (!request || typeof request !== 'object' || !('messages' in request) || !Array.isArray(request.messages)) throw new Error('Messaggi mancanti');
+      const result = request.messages.at(-1);
+      expect(result).toMatchObject({ role: 'tool' });
+      return JSON.stringify(result);
+    };
+    expect(await search()).toContain(note);
+    const [original] = (await client.getNotebook(projectId)).links;
+    expect(original).toMatchObject({ ...passage, markId, quote });
+    const markdown = `Chiudi la valvola — B.\n\n${first}`;
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'save', expectedVersion: version, markdown } });
+    expect(await search()).not.toContain(note);
+    expect((await client.getNotebook(projectId)).links).toEqual([original]);
+    const current = await client.getNotebookDocument(projectId, sourceId);
+    const target = { sourceId, version: current.version, start: markdown.indexOf(first), end: markdown.length };
+    await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'reattach', markId, expectedVersion: version, passage: target } });
+    expect(await search()).toContain(note);
+    const { links } = await client.getNotebook(projectId);
+    expect(links).toEqual([expect.objectContaining({ ...target, markId, quote: first }), original]);
+  }, 120_000);
+
   it('non attribuisce alla risposta le ricerche di un tentativo scartato', async () => {
     const projectId = await createReadyProject('Tentativi del Tutor');
     await client.updateNotebook(projectId, { commandId: newCommandId(), change: { action: 'append', markdown: 'Sferico: solo nel tentativo precedente.' } });

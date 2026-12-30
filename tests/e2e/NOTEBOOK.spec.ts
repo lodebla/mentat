@@ -85,6 +85,13 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('import-submit').click();
     await expect(reader).toContainText('Ciao dal PDF');
     await reader.getByRole('button', { name: /^Seleziona immagine/ }).click();
+    await expect(control('reader-ask')).toBeVisible();
+    await expect(control('reader-explain')).toHaveCount(0);
+    await control('reader-highlight').click();
+    await expect(control('reader-panel')).toContainText('Passaggio evidenziato');
+    await expect(control('reader-explain-after')).toHaveCount(0);
+    await control('reader-close').click();
+    await reader.getByRole('button', { name: /^Seleziona immagine/ }).click();
     await control('reader-appunti').click();
     await expect(control('reader-panel')).toContainText('Passaggio aggiunto');
     await control('back').click();
@@ -117,13 +124,13 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await expect(control('reader-panel')).toContainText('Passaggio aggiunto');
     await select(reader, 'alla traiettoria');
     await control('reader-explain').click();
-    await expect(control('page').locator('[data-kind="cover"]').first()).toBeVisible();
+    await expect(control('page').getByRole('dialog', { name: 'A parole tue' })).toBeVisible();
     await control('reader-explanation-field').fill('La velocità indica la direzione del moto.');
     await control('reader-compare').click();
     await expect(control('reader-panel').getByRole('region', { name: 'Il testo' })).toContainText('alla traiettoria');
     await shot('compare');
     await control('reader-note').click();
-    await expect(control('reader-panel')).toContainText('Spiegazione salvata');
+    await expect(control('page').getByText('Spiegazione salvata come nota.')).toBeVisible();
     await select(reader, passage);
     await control('reader-ask').click();
     await expect.poll(async () => (await snapshot())?.at(-1)?.text).toContain('La direzione cambia');
@@ -187,6 +194,9 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await control('appunti').click();
     await expect(editor).toHaveValue(/immagine:2[\s\S]*\$mv\^2\/r\$/);
     await shot('phone-notes');
+    const clipDraft = await editor.inputValue();
+    const renamed = clipDraft.replace('](immagine:1)', String.raw` \[1\]](immagine:1)`);
+    await editor.fill(renamed);
     const download = page.waitForEvent('download');
     await control('download').click();
     const file = await download;
@@ -194,8 +204,10 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     const saved = await readFile(await file.path(), 'utf8');
     expect(saved).toContain('# Da ricordare');
     expect(saved).toContain('data:image/png;base64,');
+    expect(saved).toContain(String.raw`\[1\]](data:image/`);
     expect(saved).toContain('data:image/jpeg;base64,');
     expect(saved).not.toContain('immagine:');
+    await editor.fill(clipDraft);
     await page.reload();
     await expect(editor).toHaveValue(/^# Da ricordare/);
     await control('cancel-edit').click();
@@ -204,6 +216,8 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await expect(chat.locator('[data-notebook-target]')).toContainText('A parità di massa');
     await expect(reader).toContainText('Da ricordare');
     await expect(control('page').locator('[data-kind="focus"]').first()).toBeVisible();
+    await expect(control('back')).toBeInViewport();
+    await expect(control('tutor')).toBeInViewport();
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.goto(`/#project-${projectId}-sessioni`);
     await page.getByTestId(`new-chat-${projectId}`).click();
@@ -244,5 +258,15 @@ test('dalla fonte alla chat e ritorno, segni, note, lettura e Appunti con immagi
     await editor.fill('## Le mie formule');
     await control('save').click();
     await expect(reader).toContainText('Le mie formule');
+    await page.route(broken, (route) => route.abort('failed'));
+    expect((await changeElsewhere({ action: 'append', markdown: 'Una nuova formula' })).ok()).toBe(true);
+    await expect(control('retry-source')).toBeVisible();
+    await expect(reader).toContainText('Le mie formule');
+    await expect(reader).not.toContainText('Una nuova formula');
+    await expect(control('remove')).toBeDisabled();
+    await page.unroute(broken);
+    await control('retry-source').click();
+    await expect(reader).toContainText('Una nuova formula');
+    await expect(control('remove')).toBeEnabled();
   } finally { await provider.close(); }
 });

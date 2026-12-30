@@ -43,6 +43,7 @@ jobs:
       # The shims again, for the Node that setup-node put first on PATH.
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: &ocr sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng fonts-dejavu-core
       - run: pnpm typecheck
       - run: pnpm lint
       # The pg call sites against a scratch database migrated on the job's Postgres service; typecheck and lint stay database-free.
@@ -68,6 +69,7 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: *ocr
       # Some integration tests (G22, I16–I24, F23, F25, V11) drive Chromium.
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test --project integration --shard=${{ matrix.shard }}/3
@@ -91,6 +93,7 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: *ocr
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e --shard=${{ matrix.shard }}/2
       # Traces of failed specs (Playwright keeps them only on failure), to inspect a red that passes on re-run.

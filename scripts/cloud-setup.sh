@@ -108,8 +108,10 @@ fi
 
 pnpm install --frozen-lockfile
 if can_root; then
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng fonts-dejavu-core >/dev/null
   pnpm exec playwright install --with-deps chromium || browser_note=' The Playwright browser could not be installed: no e2e tests here.'
 else
+  command -v tesseract >/dev/null || echo 'cloud-setup: Tesseract (ita+eng) required for Notebook scans and OCR tests.' >&2
   pnpm exec playwright install chromium || browser_note=' The Playwright browser could not be installed: no e2e tests here.'
 fi
 grep -qs MENTAT_TEST_DATABASE_URL ~/.profile || echo "export MENTAT_TEST_DATABASE_URL=$MENTAT_TEST_DATABASE_URL" >> ~/.profile

@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-29
 knowledge:
   - observed
 ---
@@ -40,17 +40,21 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 ## Notebook personale e chat
 
 Ogni progetto ha un Notebook distinto dagli allegati della chat.
-Da **Notebook** si apre la mappa dei collegamenti per fonte o per conversazione; i due pulsanti su ogni riga aprono il brano e il messaggio.
-Il lettore occupa la pagina, oppure condivide lo spazio con la chat attiva: **Scambia** inverte le viste, il separatore si sposta con il puntatore o con le frecce.
-Su telefono le due viste stanno una sopra l’altra.
+Nella mappa per fonte o per conversazione, **Leggi il brano** apre il testo. **Apri il messaggio** affianca il messaggio al brano, anche se la stessa frase compare più volte.
+Nel testo, il segno della chat mostra i messaggi collegati con il loro numero. Nella chat, il rimando sottolineato indica il passaggio selezionato. Se il messaggio contiene più ritagli, puoi passare dall’uno all’altro.
+**Scambia** inverte le viste. Il separatore si sposta con il puntatore o con le frecce. Su telefono le viste stanno una sopra l’altra. Dopo una ricarica ritrovi il riferimento scelto.
+
+**Solo lettura** nasconde la conversazione. **Tutor** la riapre senza passare a una sessione diversa. Se la lettura dello storico si interrompe, **Riprova** cerca lo stesso messaggio. **Torna alla chat attiva** lascia aperto il brano.
+
 Una selezione apre **Evidenzia**, **Sottolinea**, **Annota**, **Chiedi al Tutor**, **Salva in Appunti** e **A parole tue**.
 Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio porta alle azioni ed Esc le chiude.
-**A parole tue** copre il brano mentre lo studente lo spiega, poi propone il confronto con l’originale e il salvataggio facoltativo come nota, senza voto.
+**A parole tue** nasconde la fonte e la chat mentre provi a spiegare il testo selezionato. Se non ti viene in mente nulla, scegli **Rileggi il brano** senza scrivere. Nel confronto puoi correggere la spiegazione e riaprire **Primo tentativo**, oppure scegliere **Il brano non basta** e scrivere un dubbio.
+La prova è facoltativa. Anche se ripeti il brano, non ricevi voti e non cambiano i ripassi. Solo se salvi, il Tutor può cercare la nota con il testo scelto: la spiegazione attuale o il dubbio, non entrambi. Se la fonte cambia nel frattempo, copia il testo prima di chiudere. Se manca la conferma, **Riprova** ripete lo stesso salvataggio senza duplicare la nota.
 
 Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
 I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.
 Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati; il lettore segnala quando l’importazione si ferma prima della fine.
-I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
+I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine. Il lettore distingue il testo riconosciuto automaticamente dalla figura, così lo studente può confrontarli prima di scegliere che cosa annotare.
 **Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
 I ritagli dal Tutor collegano il punto in Appunti al messaggio originale, anche per formule e grafici; la mappa li distingue dalle ricerche del Tutor.
 Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
@@ -62,8 +66,10 @@ Un riferimento contiene l’identità della fonte, la versione e le due posizion
 Un’immagine vale una posizione.
 Il server verifica la citazione nella copia del progetto prima di registrare il messaggio.
 Il testo citato non vale come risposta a una domanda, richiesta di cambio nodo o dichiarazione di padronanza.
-Se lo studente riorganizza gli Appunti, il collegamento segue il testo invariato o riconoscibile senza ambiguità; altrimenti resta visibile la citazione precedente.
-L’indirizzo della citazione rimane lo stesso quando il brano si sposta, anche se due immagini con la stessa didascalia vengono scambiate.
+Quando lo studente modifica **Appunti.md**, il segno o il collegamento segue il passaggio se è identico e compare una sola volta sia prima sia dopo. Contano anche le immagini, non soltanto le didascalie. Salvare senza modifiche o aggiungere un ritaglio in fondo conserva i riferimenti attuali, anche se il testo si ripete.
+Se il passaggio è scomparso o ambiguo, la citazione rimane nella **Versione precedente**. La nota resta leggibile ma non compare tra i risultati delle nuove ricerche del Tutor. In **Note** o **Evidenziazioni**, **Ricollega** apre gli Appunti: seleziona il nuovo testo o la figura e scegli **Collega qui**. **Annulla** lascia il segno dov’era. Se nel frattempo il file è cambiato, seleziona di nuovo il passaggio.
+Aprendo gli Appunti, il conteggio sotto il titolo porta alle note e ai segni delle versioni precedenti.
+L’indirizzo di una nota o di un segno porta al passaggio attuale anche dopo un ritaglio. Un messaggio conserva invece la propria citazione: ricollegare una nota non sposta le citazioni delle conversazioni precedenti e non vale come ripasso.
 Una bozza resta scaricabile anche se nel frattempo il documento viene eliminato da un’altra scheda o non si può ricaricare.
 L’evento `notebook_changed` contiene solo l’identificativo della fonte.
 

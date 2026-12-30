@@ -1,4 +1,4 @@
-import type { NotebookDocument, NotebookLink, NotebookMark } from '@mentat/contract';
+import { notebookImageLabel, personalImageAlt, type NotebookDocument, type NotebookLink, type NotebookMark } from '@mentat/contract';
 
 export const IMAGE_PLACEHOLDER = '\uFFFC';
 
@@ -18,7 +18,12 @@ export interface ReaderSegment extends ReaderSpan {
 }
 export interface ReaderBlockPlan { readonly segments: readonly ReaderSegment[]; readonly signature: string }
 
-export interface ReaderImage { readonly alt: string; readonly src: string | null }
+export interface ReaderImage {
+  readonly alt: string;
+  readonly src: string | null;
+  readonly ocr: NotebookDocument['images'][number]['ocr'];
+  readonly ocrEnd: number | undefined;
+}
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}(#{1,6})[ \t]+\S/;
@@ -110,11 +115,12 @@ export function readerBlocks(text: string): ReaderBlock[] {
   return blocks;
 }
 
-export function readerImages(document: Pick<NotebookDocument, 'text' | 'images'>): ReadonlyMap<number, ReaderImage> {
+export function readerImages(document: Pick<NotebookDocument, 'text' | 'images' | 'format'>): ReadonlyMap<number, ReaderImage> {
   const images = new Map<number, ReaderImage>();
   for (const image of document.images) {
     if (document.text[image.offset] !== IMAGE_PLACEHOLDER) continue;
-    images.set(image.offset, { alt: image.alt.trim(), src: SAFE_IMAGE.test(image.dataUrl) ? image.dataUrl : null });
+    const alt = document.format === 'appunti' ? personalImageAlt(image.alt) : image.alt;
+    images.set(image.offset, { alt: alt.trim(), src: SAFE_IMAGE.test(image.dataUrl) ? image.dataUrl : null, ocr: image.ocr, ocrEnd: image.ocrEnd });
   }
   return images;
 }
@@ -318,9 +324,9 @@ function safeLine(line: string, state: MarkdownState): string {
 }
 
 function imageMarkdown(image: ReaderImage | undefined): string {
-  const alt = (image?.alt ?? '').replace(/\s+/g, ' ');
-  if (image?.src) return `![${safeText(alt).replace(/[[\]]/g, '\\$&') || 'immagine'}](${image.src})`;
-  return `\\[immagine${alt ? `: ${safeText(alt).replace(/[[\]]/g, '\\$&')}` : ''}\\]`;
+  const label = notebookImageLabel((image?.alt ?? '').replace(/\s+/g, ' '));
+  if (image?.src) return `![${label || 'immagine'}](${image.src})`;
+  return `\\[immagine${label ? `: ${label}` : ''}\\]`;
 }
 
 export function quoteMarkdown(document: Pick<NotebookDocument, 'text'> & { title?: string }, images: ReadonlyMap<number, ReaderImage>, span: ReaderSpan): string {

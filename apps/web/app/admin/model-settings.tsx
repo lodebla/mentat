@@ -87,6 +87,7 @@ interface Draft {
   readonly accessMode: AccessMode;
   readonly model: string;
   readonly reasoningEffort: ReasoningEffort;
+  readonly pictures: 'auto' | 'yes' | 'no';
   readonly apiKeyCredentialId: string;
   readonly endpointCredentialId: string;
 }
@@ -318,6 +319,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
       accessMode: current?.accessMode ?? 'api_key',
       model: current?.model ?? defaults.defaultModel,
       reasoningEffort: current?.parameters.reasoningEffort ?? defaults.defaultReasoningEffort,
+      pictures: current?.parameters.imageInput === undefined ? 'auto' : current.parameters.imageInput ? 'yes' : 'no',
       apiKeyCredentialId: '',
       endpointCredentialId: '',
     });
@@ -335,6 +337,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
         accessMode,
         api: provider === 'anthropic' ? 'anthropic-messages' : 'openai-responses',
         model: modelFor(provider, accessMode, current.model, current.role),
+        pictures: 'auto',
         apiKeyCredentialId: '',
         endpointCredentialId: '',
       };
@@ -347,6 +350,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
       accessMode,
       api: accessMode === 'subscription' ? 'openai-responses' : current.api,
       model: modelFor(current.provider, accessMode, current.model, current.role),
+      pictures: 'auto',
     });
   }
 
@@ -406,7 +410,7 @@ export function ModelSettings({ client, credentials, credentialsHref }: {
         model: draft.model.trim(),
         endpointCredentialId: provider === 'openai-compatible' ? selectedEndpointCredentialId : null,
         apiKeyCredentialId: accessMode === 'api_key' ? selectedApiKeyCredentialId : null,
-        parameters: { reasoningEffort: draft.reasoningEffort },
+        parameters: { reasoningEffort: draft.reasoningEffort, ...(role === 'tutor' && draft.pictures !== 'auto' ? { imageInput: draft.pictures === 'yes' } : {}) },
       };
       if (!Value.Check(ModelConfigurationRequestSchema, candidate)) {
         fail('La combinazione provider, API e modalità di accesso non è valida.');
@@ -740,7 +744,7 @@ function RoleEditor({
               id="model-endpoint-credential"
               data-testid="model-endpoint-credential"
               value={selectedEndpointCredentialId}
-              onChange={(event) => update({ endpointCredentialId: event.target.value })}
+              onChange={(event) => update({ endpointCredentialId: event.target.value, pictures: 'auto' })}
               disabled={busy}
               required
             >
@@ -784,13 +788,19 @@ function RoleEditor({
       )}
       <ModelPicker
         value={draft.model}
-        onChange={(model) => update({ model })}
+        onChange={(model) => update({ model, pictures: 'auto' })}
         models={models}
         loading={catalogLoading}
         disabled={busy}
         defaultModel={defaultModel}
       />
       {catalogFailed && draft.provider !== 'openai-compatible' && <p className="field-hint">Elenco dei modelli non disponibile ora: scrivi l’id del modello.</p>}
+      {draft.role === 'tutor' && <Segmented<Draft['pictures']>
+        id="model-notebook-images" label="Immagini del Notebook" value={draft.pictures}
+        options={[{ value: 'auto', label: 'Da catalogo' }, { value: 'yes', label: 'Invia immagini' }, { value: 'no', label: 'Solo testo' }]}
+        onChange={(pictures) => update({ pictures })} disabled={busy}
+        hint="Da catalogo: invia solo le immagini pertinenti se il modello dichiara di poterle leggere. Per un modello visivo fuori catalogo scegli Invia immagini."
+      />}
       <Segmented<ReasoningEffort>
         id="model-reasoning-effort"
         label="Impegno di ragionamento"
