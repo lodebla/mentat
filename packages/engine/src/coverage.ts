@@ -1,7 +1,7 @@
 import { compareTrials, validEvidence } from './explain-again';
 import { passedItemIds, studyExerciseLevel } from './selection';
 import { normalizeCitation } from './exercises';
-import { feedsLearning, type Evidence, type EvidenceValidityEvent } from './evidence';
+import { feedsLearning, isTrial, type Evidence, type EvidenceValidityEvent } from './evidence';
 import type { LearnerMessage } from './selection';
 import type { PretestOrientation } from './progress';
 
@@ -108,7 +108,7 @@ export function targetExerciseStates(input: Pick<CoverageInput, 'evidence' | 'va
     const nextLevel = studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence: input.evidence,
       validityEvents: input.validityEvents, now: input.now, pretestVerified: input.pretestVerifiedTargetIds.has(target.id) });
     const passed = valid.filter((evidence) => feedsLearning(evidence) && evidence.targetId === target.id && evidence.targetRevision === target.revision && evidence.verdict === 'pass').map((evidence) => evidence.level);
-    const last = input.evidence.filter((evidence) => evidence.targetId === target.id && Date.parse(evidence.answeredAt) <= time)
+    const last = input.evidence.filter((evidence) => isTrial(evidence) && evidence.targetId === target.id && Date.parse(evidence.answeredAt) <= time)
       .reduce<Evidence | undefined>((latest, evidence) => !latest || compareTrials(evidence, latest) > 0 ? evidence : latest, undefined);
     return {
       targetId: target.id, covered: input.covered.has(target.id), nextLevel,

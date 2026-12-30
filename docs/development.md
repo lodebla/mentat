@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-30
 knowledge:
   - intent
   - observed
@@ -235,7 +235,7 @@ Per sviluppare l’interfaccia fuori da Compose, installare le dipendenze con `p
 
 ## Verifica dei legami e del Reviewer
 
-Su un’istanza personale, l’amministratore può esaminare le proprie prove L3 prima che vengano usate: `mentat target-links list ID-PROGETTO`. Confronta il testo e la soluzione con gli altri obiettivi del nodo e dei suoi prerequisiti. Non confermare una relazione solo perché esiste un arco nella roadmap. Con `mentat target-links confirm ID-PROGETTO JSON` passa i valori `workId`, `targetId`, `targetRevision` ricavati dalla lista, `verified: true` e uno di questi dati:
+Su un’istanza personale, l’amministratore può esaminare le proprie prove L3 prima che vengano usate: `mentat target-links list ID-PROGETTO`. Confronta la domanda, gli identificativi dei criteri e i livelli di misura con gli obiettivi del nodo e dei suoi prerequisiti. La lista non mostra la soluzione né il testo della rubrica. Se non puoi verificare la corrispondenza, non confermarla. Non confermare una relazione solo perché esiste un arco nella roadmap. Con `mentat target-links confirm ID-PROGETTO JSON` passa i valori `workId`, `targetId`, `targetRevision` ricavati dalla lista, `verified: true` e uno di questi dati:
 
 - `criterionId` e `level`: 2 per un criterio di richiamo, 3 per un criterio di applicazione. Un criterio può verificare un solo obiettivo secondario.
 - `probability` tra 0,9 escluso e 1 incluso, solo se la soluzione richiede quel passaggio ma non lo misura direttamente. In caso di dubbio non confermare.

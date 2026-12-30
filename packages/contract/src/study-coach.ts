@@ -52,11 +52,16 @@ const Experiment = Type.Object({ status: Type.Union([Type.Literal('off'), Type.L
   sample: count, minimum: count, windows: Type.Array(Type.Object({ days: count, arms: Type.Array(TrialArm), matched: count,
     difference: Type.Union([Type.Number(), Type.Null()]) }, strict)),
 }, strict);
-const Connection = Type.Object({
-  targetId: text, exerciseId: uuid, sourceTargetId: text, criterion: Type.Union([text, Type.Null()]),
-  outcome: Type.Union([Type.Literal('pass'), Type.Literal('fail'), Type.Literal('partial'), Type.Null()]),
-  extensionHours: Type.Number({ minimum: 0 }),
-}, strict);
+const connectionSource = {
+  exerciseId: uuid, answeredAt: Type.String({ format: 'date-time' }),
+  sourceTargetId: text, sourceStatement: text, sourceOutcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail')]),
+  targetId: text, targetStatement: text,
+};
+const Connection = Type.Union([
+  Type.Object({ ...connectionSource, criterion: text, level: Type.Union([Type.Literal(2), Type.Literal(3)]),
+    outcome: Type.Union([Type.Literal('pass'), Type.Literal('fail')]), extensionHours: Type.Literal(0) }, strict),
+  Type.Object({ ...connectionSource, criterion: Type.Null(), level: Type.Null(), outcome: Type.Null(), extensionHours: Type.Number({ minimum: 0 }) }, strict),
+]);
 export const StudyCoachSchema = Type.Object({
   version: count, preferences: Preferences, active: Type.Union([Active, Type.Null()]), experiment: Experiment,
   strategies: Type.Array(Type.Object({ id: Technique, label: text, strength: Type.Union([Type.Literal('strong'), Type.Literal('conditional')]),

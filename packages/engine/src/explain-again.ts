@@ -1,4 +1,4 @@
-import { feedsLearning, projectEvidenceValidity, type Evidence, type EvidenceValidityEvent } from './evidence';
+import { feedsLearning, isTrial, projectEvidenceValidity, type Evidence, type EvidenceValidityEvent } from './evidence';
 
 export type TrialSource = 'tutor_study' | 'code_selected' | 'review';
 
@@ -55,7 +55,7 @@ export function validEvidence(input: Pick<TrialWindowInput, 'evidence' | 'validi
  * pretest answer is a trial of the pretest only.
  */
 export function validTrials(input: TrialWindowInput): Evidence[] {
-  return validEvidence(input).filter((evidence) => (input.pretest === true || feedsLearning(evidence)) &&
+  return validEvidence(input).filter((evidence) => isTrial(evidence) && (input.pretest === true || feedsLearning(evidence)) &&
     evidence.targetId === input.targetId && evidence.targetRevision === input.targetRevision && evidence.level === input.level);
 }
 

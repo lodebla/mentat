@@ -53,8 +53,9 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     const diagnostics = await client.getTesterPoolDiagnostics(projectId);
     expect.soft(diagnostics.items.find((item) => item.itemId === workId)?.signal).toMatchObject({ evidences: 1, passes: 1 });
     expect(view.links).toEqual(expect.arrayContaining([
-      expect.objectContaining({ exerciseId, sourceTargetId: 'a1', targetId: 'a2', outcome: 'pass', criterion: 'area' }),
-      expect.objectContaining({ exerciseId, targetId: 'a3', outcome: null, extensionHours: 0 }),
+      expect.objectContaining({ exerciseId, sourceTargetId: 'a1', sourceStatement: 'Alfa 1', sourceOutcome: 'pass',
+        targetId: 'a2', targetStatement: 'Alfa 2', outcome: 'pass', criterion: 'area', level: 2 }),
+      expect.objectContaining({ exerciseId, targetId: 'a3', outcome: null, level: null, extensionHours: 0 }),
     ]));
     const select = async () => (await readProjectEvidence(db, projectId)).filter((e) => e.administrationId === exerciseId);
     const evidence = await select();
@@ -68,6 +69,10 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect((await client.getStudyCoach(projectId)).links.map((link) => link.targetId)).toEqual(['a2']);
     expect(await select()).toEqual(evidence);
     await expect(reviewTargetLinks(db, { ...ctx, revoke: { workId,targetId: 'a3' } })).rejects.toThrow(/non trovata/);
+    // The linked L2 counts for the level of a2. Its item belongs to a1, so it cannot set the difficulty of a2.
+    const followUp = await admit(db, projectId, 'a2', 'recall');
+    const nextId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a2' }, 12_000);
+    expect((await client.getExercise(projectId, nextId)).item?.itemId).toBe(followUp);
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId, reason: 'Ricontrollare il criterio' });
     const validity = await readEvidenceValidity(db, projectId, await select());
     expect(evidence.map((e) => validity.get(e.id))).toEqual(['contested','contested']);

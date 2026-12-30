@@ -87,6 +87,14 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     ]);
   });
 
+  it('counts the linked level without telling the Tutor a second exercise took place', () => {
+    const linked = evidence({ administrationType: 'linked_criterion', level: 2 });
+    const [state] = targetExerciseStates({ ...base, evidence: [linked], covered: new Set(['t1']), lastItemId: null,
+      targets: [{ id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 3 }],
+      poolItems: [{ itemId: 'new', targetId: 't1', targetRevision: '1', level: 3 }] });
+    expect(state).toMatchObject({ highestPassedLevel: 2, nextLevel: 3, itemReady: true, lastOutcome: null });
+  });
+
   it('an item is ready as the selector serves it: a failed item comes back, the item just served and a passed item do not', () => {
     const target = { id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 1 as const };
     const failed = [evidence({ id: 'e1', administrationId: 'a1', poolItemId: 'failed', verdict: 'fail' })];

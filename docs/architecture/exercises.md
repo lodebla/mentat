@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-30
 knowledge:
   - intent
   - observed
@@ -15,6 +15,10 @@ Apri **Metodo di studio** dalla chat o dalle impostazioni del progetto. Scegli i
 «Allenati mentre aspetti» appare se hai inviato un messaggio e c’è una domanda breve chiusa su contenuti già affrontati. Se il Tutor risponde puoi finire o saltare. Se parte una prova valutata la domanda e la correzione restano nascoste fino alla fine della prova. Almeno una domanda per obiettivo rimane riservata alla valutazione. La correzione è locale, senza chiamate a modelli. Non crea voti, progressi, memoria o difficoltà percepita. Una domanda di cui hai visto la correzione non viene riproposta come prova valutata, anche se elimini la sessione. Puoi disattivare l’allenamento anche mentre è aperto.
 
 **Prima di consegnare** puoi stimare la probabilità di aver risposto bene. La stima non arriva al Reviewer e non cambia il voto. «Risultati e sicurezza» confronta stima e risultato medio e distingue le applicazioni al primo incontro da ripetizioni dello stesso testo. Il confronto include anche gli errori, ma non le prove dopo un chiarimento; una correzione contestata esce anche dai criteri secondari.
+
+**Memoria e collegamenti.** Una domanda di applicazione può verificare più obiettivi. Per esempio, puoi ricordare la formula dell’area senza riuscire a usarla per ripartire le piastrelle. Il voto è uno solo. Per ciascun obiettivo collegato prima della prova vedi quale passaggio hai dimostrato in quella risposta e quale riprovare. Trovi i criteri e le tue parole nella correzione dell’esercizio. Una menzione non basta. Un collegamento indiretto può rinviare un ripasso, ma non dà un esito.
+
+Il riepilogo mostra le ultime 20 risposte con collegamenti attivi agli obiettivi attuali. Un criterio riuscito può far avanzare il livello dell’obiettivo collegato, senza far risultare superata l’intera domanda, bloccare la prossima prova o aggiungere un richiamo. Se contesti il voto, l’intera risposta esce dalle stime e dal riepilogo anche in un’altra scheda aperta. Revocare un singolo collegamento ritira solo quel contributo.
 
 Il confronto personale è facoltativo e parte dopo 20 risposte misurate. Assegna per argomento richiamo o spiegazione con parole proprie. Usa richiami reali a 12–16 e 25–35 giorni, abbina livello, tipo di prova e risultato iniziale e non mostra differenze con meno di cinque coppie. Una preferenza fissa lo sospende. Se lo disattivi e lo riattivi, inizia una nuova serie. Le associazioni tra strategia suggerita e risultato non dimostrano un effetto causale.
 

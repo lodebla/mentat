@@ -9,8 +9,8 @@ export type EvidenceVerdict =
   | 'off_topic'
   | 'technical_failure';
 
-/** `pretest`: the answer to a pretest probe, a hint that orients its concept and feeds nothing else (`feedsLearning`). */
-export type EvidenceAdministrationType = 'exercise' | 'deferred_review' | 'pretest';
+/** A pretest orients its concept only. A linked criterion supports its target, but isn't another exercise. */
+export type EvidenceAdministrationType = 'exercise' | 'deferred_review' | 'pretest' | 'linked_criterion';
 export type PerceivedDifficulty = 'easy' | 'effortful' | 'very_hard' | null;
 
 export interface Evidence {
@@ -42,6 +42,11 @@ export interface Evidence {
  */
 export function feedsLearning(evidence: Pick<Evidence, 'administrationType'>): boolean {
   return evidence.administrationType !== 'pretest';
+}
+
+/** Only the item actually administered owns a trial and its overall outcome. */
+export function isTrial(evidence: Evidence): boolean {
+  return evidence.administrationType !== 'linked_criterion';
 }
 
 export interface EvidenceValidityEvent {
