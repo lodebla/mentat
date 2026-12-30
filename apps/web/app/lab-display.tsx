@@ -2,9 +2,9 @@
 
 import { useContext, useEffect, useLayoutEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
 import type { StaticArtifact } from '@mentat/contract';
-import { MentatClient, newCommandId } from '@mentat/sdk';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
-import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactsReadOnly, LabSaves } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 import { initialPlayback, labOrigin, playback } from './lab-playback';
 
@@ -45,6 +45,14 @@ function parseMessage(data: unknown): FrameMessage | null {
   return null;
 }
 
+function choiceText(values: Values) {
+  return Object.entries(values).map(([name, value]) => {
+    const text = value === '' ? '(vuoto)' : value === true ? 'sì' : value === false ? 'no' : String(value);
+    // These are also single, literal lines in Appunti.md. Keep control characters out of the label and the file.
+    return `${name}: ${text.replace(/[\p{Bidi_Control}\u2028\u2029\uFFFC]/gu, (c) => `\\u${c.charCodeAt(0).toString(16)}`)}`;
+  }).join('\n');
+}
+
 /**
  * A simulation or animation runs only in the runner on its own origin, in a frame sandboxed without same-origin: this page never
  * parses or evaluates the generated program. The program and the saved values go to the frame once, when it has loaded; the frame
@@ -62,12 +70,16 @@ export function LabDisplay({ artifact, projectId }: { artifact: StaticArtifact; 
     document.addEventListener('visibilitychange', update);
     return () => { observer.disconnect(); document.removeEventListener('visibilitychange', update); };
   }, []);
-  return <div ref={region}><LabProgram key={`${artifact.artifactId}:${artifact.artifactVersion}`} artifact={artifact} projectId={projectId} visible={visible} /></div>;
+  return <div ref={region}><LabProgram key={`${artifact.artifactId}:${artifact.artifactVersion}:${artifact.labSessionId}`} artifact={artifact} projectId={projectId} visible={visible} /></div>;
 }
 
 function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact; projectId?: string; visible: boolean }) {
   const client = useMemo(() => new MentatClient(), []);
-  const readOnly = useContext(ArtifactsReadOnly) || !projectId;
+  const sessionId = artifact.labSessionId;
+  const readOnly = useContext(ArtifactsReadOnly) || !projectId || !sessionId;
+  const saves = useContext(LabSaves);
+  const [conflict, setConflict] = useState(false);
+  const pending = useRef<{ commandId: string; expectedVersion: number; values: Values } | null>(null);
   const animation = artifact.type === 'animation';
   const confirmedValues = validLabState(artifact.values) ? artifact.values : EMPTY;
   const state = useArtifactState<Values>({
@@ -75,10 +87,29 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     initial: EMPTY,
     same: sameValues,
     delayMs: SAVE_DELAY_MS,
-    save: async (chosen) => (await client.recordArtifactInteraction(projectId!, { commandId: newCommandId(), artifactId: artifact.artifactId, values: chosen })).version,
+    save: async (values, expectedVersion) => {
+      const previous = pending.current;
+      const request = previous && previous.expectedVersion === expectedVersion && sameValues(previous.values, values)
+        ? previous : { commandId: newCommandId(), expectedVersion, values };
+      pending.current = request;
+      try {
+        const receipt = await client.recordArtifactInteraction(projectId!, { ...request, sessionId, artifactId: artifact.artifactId }, AbortSignal.timeout(10_000));
+        pending.current = null;
+        return receipt.version;
+      } catch (error) {
+        if (error instanceof MentatApiError && error.status === 409) setConflict(true);
+        throw error;
+      }
+    },
   });
+  useEffect(() => {
+    if (!saves || readOnly) return;
+    const settle = () => state.flush() ?? (state.unsaved ? Promise.resolve(false) : undefined);
+    saves.add(settle);
+    return () => { saves.delete(settle); };
+  }, [readOnly, saves, state]);
   const [origin, setOrigin] = useState<string | null | undefined>(undefined);
-  const [{ phase, attempt, program }, dispatch] = useReducer(playback, initialPlayback);
+  const [{ phase, attempt, program, opened }, dispatch] = useReducer(playback, initialPlayback);
   const loading = phase === 'loading';
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [capped, setCapped] = useState(false);
@@ -132,6 +163,7 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     if (!Object.hasOwn(current, message.name) && Object.keys(current).length >= MAX_VALUES) { setCapped(true); return; }
     const next = { ...current, [message.name]: message.value };
     frameValues.current = next;
+    setConflict(false);
     state.change(() => next);
   };
 
@@ -157,17 +189,30 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
   };
 
   useArtifactDisplayOutcome(projectId, artifact.artifactId, artifact.artifactVersion,
-    phase === 'ready' ? 'displayed' : undefined);
+    !readOnly && phase === 'ready' ? 'displayed' : undefined, sessionId);
 
   const kind = animation ? 'L’animazione' : 'La simulazione';
   const awaitingPlay = animation && phase === 'idle' && !!origin && !!projectId && !!artifact.artifactVersion;
+  const returning = opened || artifact.labOpened || !!artifact.values;
+  const choices = choiceText(state.value);
+  const count = Object.keys(state.value).length;
   const description = <p id={summaryId}>{artifact.semanticSummary}</p>;
   const caption = <figcaption>
+    {choices && (choices.length > 100 || count > 3
+      ? <details className="lab-list"><summary>Le tue scelte ({count})</summary><p className="lab-choices">{choices}</p></details>
+      : <p className="lab-choices"><strong>Le tue scelte</strong>{'\n'}{choices}</p>)}
     {awaitingPlay && artifact.semanticSummary
       ? <details><summary>Descrizione testuale</summary>{description}</details>
       : description}
     {artifact.note && <small>{artifact.note}</small>}
-    {state.unsaved && <p role="status" className="lab-warning">Le ultime scelte non sono state salvate: le ritroverai dall’ultimo salvataggio.</p>}
+    {state.saving && <small role="status">Salvo le scelte…</small>}
+    {conflict ? <p role="status" className="lab-warning">{state.unsaved
+      ? 'Le scelte sono cambiate in un’altra scheda. Ricarica per ritrovarle.'
+      : 'Qui vedi le scelte più recenti, salvate nell’altra scheda.'}</p>
+      : state.unsaved && <div className="lab-warning" role="status">
+        <p>Salvataggio non confermato. Al ritorno potresti ritrovare le scelte precedenti.</p>
+        <button type="button" className="small" onClick={() => { state.change((current) => current); void state.flush(); }}>Riprova a salvare</button>
+      </div>}
     {capped && <p role="status" className="lab-warning">Altre scelte non verranno salvate: ne conservo al massimo {MAX_VALUES}.</p>}
   </figcaption>;
   const report = <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />;
@@ -209,7 +254,8 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
       {loading && <p role="status">Sto avviando {kind.toLowerCase()}…</p>}
     </div>}
     {animation && <p id={promptId}>
-      {phase === 'ready' ? 'Confronta ciò che vedi con la tua previsione.' : 'Che cosa ti aspetti che cambi?'}
+      {phase === 'ready' ? 'Confronta ciò che vedi con quello che ti aspettavi.'
+        : returning ? 'L’animazione riparte dall’inizio.' : 'Che cosa ti aspetti che cambi?'}
     </p>}
     {(animation || phase === 'ready') && <div className="lab-toolbar">
       {animation && <button type="button" className="small" aria-describedby={promptId}
@@ -220,7 +266,7 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
         <button type="button" className="ghost small" data-testid={`lab-restart-${artifact.artifactId}`} onClick={() => dispatch({ type: 'start' })}>
           {animation ? 'Riavvia l’animazione' : 'Ricarica la simulazione'}
         </button>
-        {program?.svg && <SaveLabPreview preview={program.svg} />}
+        {program?.svg && <SaveLabPreview preview={program.svg} choices={readOnly ? '' : choices} />}
         {readOnly && <small>Le scelte fatte qui non vengono salvate.</small>}
       </>}
     </div>}

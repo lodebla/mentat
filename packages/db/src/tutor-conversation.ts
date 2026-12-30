@@ -149,11 +149,14 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
   const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null; opened: boolean } & ArtifactDataColumns>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason,
             CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.source END AS source,
             CASE WHEN NOT $6 AND s.type IN ('interactive','animation') THEN NULL ELSE s.svg END AS svg, s.semantic_summary, s.citations,
             s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
+            NOT $3 AND s.type='animation' AND EXISTS (
+              SELECT 1 FROM artifact_events WHERE chart_id=s.id AND kind='displayed'
+                AND presentation_session_id=$1 AND content_version=s.content_version) AS opened,
             ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
@@ -178,6 +181,7 @@ export async function readConversation(client: Queryable, projectId: string, req
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1 } : {}),
       ...((interactive || (lab && active && !artifact.retired_at)) && artifact.value ? { values: artifact.value.values, version: artifact.version } : {}),
+      ...(window !== 'all' && lab && active && !artifact.retired_at ? { labSessionId: sessionId, labOpened: artifact.opened } : {}),
       note: artifact.retired_at ? ARTIFACT_NOTES.retired
         : artifact.outcome === 'browser_failure' ? (lab ? ARTIFACT_NOTES.failedLab : ARTIFACT_NOTES.browserFailure)
         : artifact.outcome === 'report' ? ARTIFACT_NOTES.reported

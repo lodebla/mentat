@@ -69,7 +69,9 @@ function controlValuesProblem(controls: readonly StoredControl[], values: Readon
 }
 
 /** What the learner did with a block: reached a step, set the controls of a chart, or chose a prediction (option counted from 1). */
-export type ArtifactInteraction = { step: number; values?: undefined; choice?: undefined } | { values: Readonly<Record<string, ControlValue>>; step?: undefined; choice?: undefined } | { choice: number; step?: undefined; values?: undefined };
+export type ArtifactInteraction = { step: number; values?: undefined; choice?: undefined }
+  | { values: Readonly<Record<string, ControlValue>>; sessionId?: string; expectedVersion?: number; step?: undefined; choice?: undefined }
+  | { choice: number; step?: undefined; values?: undefined };
 
 /**
  * Records the learner's interaction as a new versioned `ArtifactEvent`: the step reached in a block, the control
@@ -84,7 +86,9 @@ const REPORT_ACKNOWLEDGEMENT = 'Grazie, non lo userò più';
 async function recordDisplayOutcome(pool: Pool, input: InteractionScope & OutcomeInput): Promise<CommandOutcome> {
   const { accountId, projectId, commandId, artifactId, now, kind, version } = input;
   const value = kind === 'report' ? { reason: input.value.reason, ...(input.value.text?.trim() ? { text: input.value.text.trim() } : {}) } : {};
-  return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload: { artifactId, kind, version, value }, now }, async (scope) => {
+  const sessionId = kind === 'displayed' ? input.sessionId : undefined;
+  const payload = { artifactId, kind, version, value, ...(sessionId ? { sessionId } : {}) };
+  return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
     // Every published version is immutable: an outcome names the one the browser showed, even if a newer one followed.
     const found = await scope.client.query<{ session_id: string; visual: boolean; lab: boolean; content_version: number }>(
       `WITH active AS (
@@ -108,6 +112,8 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
     if (!artifact) return { kind: 'not_found' };
     if (!artifact.visual && kind === 'browser_failure') return { kind: 'invalid_request', message: 'Only a graphic can fail to render.' };
     if (artifact.lab && kind === 'browser_failure') return { kind: 'invalid_request', message: 'A local error does not retire a laboratory.' };
+    if (kind === 'displayed' && artifact.lab !== !!sessionId) return { kind: 'invalid_request', message: 'A presentation session is required only for a laboratory.' };
+    if (sessionId && sessionId !== artifact.session_id) return { kind: 'conflict', conflictType: 'lab_changed', factId: artifactId, message: 'La sessione di studio è cambiata.' };
     const column = artifact.visual ? 'chart_id' : 'artifact_id';
     const prior = await scope.client.query<{ kind: string; version: number }>(
       `SELECT kind, version FROM artifact_events WHERE ${column}=$1 AND
@@ -133,14 +139,19 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
 export async function recordArtifactInteraction(pool: Pool, input: InteractionScope & (OutcomeInput | ({ commandId: string; artifactId: string } & ArtifactInteraction))): Promise<CommandOutcome> {
   if ('kind' in input) return recordDisplayOutcome(pool, input);
   const { accountId, projectId, commandId, artifactId, now } = input;
-  const payload = input.values !== undefined ? { artifactId, values: input.values } : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
+  const payload = input.values !== undefined ? { artifactId, values: input.values,
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.expectedVersion !== undefined ? { expectedVersion: input.expectedVersion } : {}) }
+    : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
     let sessionId: string;
     let event: { column: 'artifact_id' | 'chart_id'; kind: 'step_reached' | 'controls_set' | 'prediction_chosen'; value: object; contentVersion: number } | { existing: number };
     if (input.values !== undefined) {
       // The visuals of a prediction's result are not reachable before its choice.
-      const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null; content_version: number }>(
-        `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls, s.content_version FROM static_artifacts s
+      const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null; content_version: number; controls_version: number }>(
+        `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls, s.content_version,
+           CASE WHEN s.type IN ('interactive','animation') THEN COALESCE((SELECT x.version FROM artifact_events x
+             WHERE x.chart_id=s.id AND x.presentation_session_id=a.id AND x.kind='controls_set' ORDER BY x.version DESC LIMIT 1),0)
+           ELSE 0 END AS controls_version FROM static_artifacts s
          JOIN learning_sessions a ON a.project_id=s.project_id AND a.account_id=$3 AND a.status='active'
          WHERE s.id=$1 AND s.project_id=$2 AND (s.session_id=a.id OR EXISTS (
            SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id
@@ -158,7 +169,13 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
       if (row.status !== 'ready' || row.fixed_fallback) return { kind: 'invalid_request', message: 'Controls are not available.' };
       if (lab) {
         if (!validLabState(input.values)) return { kind: 'invalid_request', message: 'Invalid simulation control values.' };
+        // runCommand holds the project lock. Only a choice (not an opening) advances this session's basis.
+        if (!input.sessionId || input.expectedVersion === undefined) return { kind: 'invalid_request', message: 'Missing laboratory session or version.' };
+        if (input.sessionId !== row.session_id || input.expectedVersion !== row.controls_version) {
+          return { kind: 'conflict', conflictType: 'lab_changed', factId: artifactId, message: 'La sessione o le scelte sono cambiate.' };
+        }
       } else {
+        if (input.sessionId || input.expectedVersion !== undefined) return { kind: 'invalid_request', message: 'This is not a laboratory.' };
         if (row.type !== 'interactive_chart' || !row.controls) return { kind: 'invalid_request', message: 'Only a published interactive chart records control values.' };
         const problem = controlValuesProblem(row.controls, input.values);
         if (problem) return { kind: 'invalid_request', message: problem };

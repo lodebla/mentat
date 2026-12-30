@@ -52,7 +52,9 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     expect((await read())?.source).toBeUndefined();
     const localFailure = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, version: 1, kind: 'browser_failure' } });
     expect(localFailure.status()).toBe(400);
-    const invalid = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: { commandId: newCommandId(), artifactId: artifact.artifactId, values: { constructor: true } } });
+    const invalid = await page.request.post(`${url}/commands/record_artifact_interaction`, { data: {
+      commandId: newCommandId(), artifactId: artifact.artifactId, sessionId: artifact.labSessionId, expectedVersion: (await read())!.version, values: { constructor: true },
+    } });
     expect(invalid.status()).toBe(400);
     await shot('simulazione');
     await page.reload();

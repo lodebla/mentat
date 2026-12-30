@@ -9,7 +9,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
-import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactsReadOnly, LabSaves } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { RephraseControl, RephrasedFrom } from './rephrase-control';
 import { providerRecipients } from './attachments-view';
@@ -157,6 +157,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const end = useRef<HTMLDivElement>(null);
   const opening = useRef(false);
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
+  const labSaves = useMemo(() => new Set<() => Promise<boolean> | undefined>(), [sessionId]);
+  const [labNotice, setLabNotice] = useState('');
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
@@ -219,7 +221,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, holdStart, sectionStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId, startKey]);
-  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); setConfirmingExercise(false); }, [sessionId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); setLabNotice(''); setUnsent([]); setReplyTo(null); setConfirmingExercise(false); }, [sessionId]);
   // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
   useEffect(() => {
     if (!sessionId || shown?.sessionId !== sessionId || !shown.entries.length) return;
@@ -295,6 +297,13 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     heading.focus({ preventScroll: true });
     setJumpTo(null);
   }, [jumpTo, items.length, sessionId]);
+  async function saveLabChoices() {
+    const saves = labSaves.size ? Array.from(labSaves, (flush) => flush()).filter((save) => save !== undefined) : [];
+    if (!saves.length) { setLabNotice(''); return; }
+    setLabNotice('Attendo il salvataggio delle scelte…');
+    const results = await Promise.all(saves);
+    setLabNotice(results.every(Boolean) ? '' : 'Alcune scelte non sono confermate. Il Tutor vede solo quelle salvate.');
+  }
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     const replyToEntryId = optionFor ?? replyTo?.entryId;
@@ -348,6 +357,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     setConfirmingExercise(false);
     if (fromComposer) setText((current) => current === value ? '' : current);
     try {
+      await saveLabChoices();
       await client.sendTutorMessage(snapshot.projectId, command);
       if (command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
       failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
@@ -376,6 +386,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
         ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion };
       retryTurnCommand.current = command;
+      await saveLabChoices();
       const receipt = await client.retryTutor(snapshot.projectId, command);
       retryTurnCommand.current = null;
       setWaitingAfter(receipt.seq);
@@ -406,6 +417,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const commandId = rephraseCommands.current.get(key) ?? newCommandId();
     rephraseCommands.current.set(key, commandId);
     try {
+      await saveLabChoices();
       const receipt = await client.rephraseTutorEntry(snapshot.projectId, { commandId, sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice });
       rephraseCommands.current.delete(key);
       setWaitingAfter(receipt.seq);
@@ -471,7 +483,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // Resume the original question, not a second Tutor turn. Its confirmed reply closes both views, also after a reload.
   const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
     && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
-  const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
+  const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><LabSaves.Provider value={labSaves}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
       {entry.author === 'tutor'
@@ -487,7 +499,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
       {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
     </div>)}
-  </div></ArtifactsReadOnly.Provider>;
+  </div></LabSaves.Provider></ArtifactsReadOnly.Provider>;
   // The block moves above the log's end when the first entry after the outcome arrives (often the Tutor's return turn): the key lets React
   // move it among the scroller's children instead of remounting it, which would close what the learner opened in it (reference answer,
   // contestation being written).
@@ -577,6 +589,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         <div ref={end} className="tutor-end" aria-hidden="true" />
       </div>
       <div className="tutor-dock">
+        {labNotice && <p role="status" className="tutor-composer-hint">{labNotice}</p>}
         {message && <p role="alert" className="tutor-composer-alert">{message} <a href="/account" data-testid="tutor-error-account">Controlla modelli e provider</a></p>}
         {!exerciseBlocking && <form className="tutor-composer" onSubmit={submit}><fieldset className="tutor-composer-fields" disabled={away !== null}>
           {replyTo && <p className="tutor-reply-to" aria-label="Domanda a cui rispondi"><Icon name="chat" /><span className="tutor-reply-text">Rispondi a: «{replyTo.text}»</span> <button type="button" className="ghost small" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}

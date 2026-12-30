@@ -1654,6 +1654,9 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
     artifactId: UuidSchema,
     /** A chart's complete control set or the last states of a simulation, checked against its stored type. */
     values: ArtifactControlValuesSchema,
+    /** Required for a lab. Zero means no choices in this session, even after a display event. */
+    sessionId: Type.Optional(UuidSchema),
+    expectedVersion: Type.Optional(Type.Integer({ minimum: 0 })),
   }, { additionalProperties: false }),
   Type.Object({
     commandId: UuidV7Schema,
@@ -1661,7 +1664,7 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
     /** The option chosen in a prediction, counted from 1. The first confirmed choice is final. */
     choice: Type.Integer({ minimum: 1, maximum: 5 }),
   }, { additionalProperties: false }),
-  Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('displayed') }, { additionalProperties: false }),
+  Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('displayed'), sessionId: Type.Optional(UuidSchema) }, { additionalProperties: false }),
   Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('browser_failure') }, { additionalProperties: false }),
   Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('report'),
     value: Type.Object({ reason: ArtifactReportReasonSchema, text: Type.Optional(Type.String({ maxLength: 2_000 })) }, { additionalProperties: false }),
@@ -1719,6 +1722,9 @@ export const StaticArtifactSchema = Type.Object({
   /** Latest confirmed values and event version in this presentation session. */
   values: Type.Optional(ArtifactControlValuesSchema),
   version: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Browser-only. A successful opening says nothing about an answer or the time spent watching. */
+  labSessionId: Type.Optional(UuidSchema),
+  labOpened: Type.Optional(Type.Boolean()),
   /** Charts whose data the worker downloaded from `dataSource`: address and day of the copy shown, «Dati del … · Fonte». */
   dataSource: Type.Optional(ArtifactDataSourceSchema),
   /** The latest «Aggiorna dati»: `running` until the worker has published or refused the new version. */

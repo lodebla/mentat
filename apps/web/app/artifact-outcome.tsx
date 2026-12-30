@@ -5,18 +5,18 @@ import type { ArtifactReportReason } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { ArtifactsReadOnly } from './artifact-read-only';
 
-export function useArtifactDisplayOutcome(projectId: string | undefined, artifactId: string, version: number | undefined, outcome: 'displayed' | 'browser_failure' | undefined) {
+export function useArtifactDisplayOutcome(projectId: string | undefined, artifactId: string, version: number | undefined, outcome: 'displayed' | 'browser_failure' | undefined, sessionId?: string) {
   const readOnly = useContext(ArtifactsReadOnly);
   const client = useMemo(() => new MentatClient(), []);
   const last = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (readOnly || !projectId || version === undefined || !outcome) return;
-    const key = `${projectId}:${artifactId}:${version}:${outcome}`;
+    const key = `${projectId}:${sessionId ?? ''}:${artifactId}:${version}:${outcome}`;
     if (last.current === key) return;
     last.current = key;
-    void client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId, version, kind: outcome })
+    void client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId, version, kind: outcome, ...(sessionId ? { sessionId } : {}) })
       .catch(() => { if (last.current === key) last.current = undefined; });
-  }, [artifactId, client, outcome, projectId, readOnly, version]);
+  }, [artifactId, client, outcome, projectId, readOnly, sessionId, version]);
 }
 
 export function ArtifactReport({ artifactId, version, projectId }: { artifactId: string; version: number | undefined; projectId: string | undefined }) {
