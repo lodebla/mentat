@@ -137,22 +137,25 @@ const linked = `FROM artifact_library_bindings b
     AND NOT EXISTS (SELECT 1 FROM failed_library_copies f WHERE f.project_id=$2 AND f.fingerprint=l.fingerprint)
     AND ($4 OR l.material_type NOT IN ('animation','interactive','coding'))`;
 
-/** No origin ids, project names, source targets or learner events are sent to the model. */
-export async function listLibraryArtifacts(db: Db, scope: Lookup) {
-  const result = await db.query<Row & { destination: string; target_id: string }>(
-    `SELECT l.*,b.target_id,target->>'statement' AS destination ${linked} ORDER BY b.linked_at DESC,l.id,b.target_id LIMIT 30`,
-    [scope.accountId,scope.projectId,scope.conceptId,scope.labsEnabled]);
-  return result.rows.map((row) => ({ artifactId: row.id, version: row.content_version, type: row.material_type,
-    targetId: row.target_id, semanticSummary: row.summary.slice(0,480), objective: row.destination.slice(0,256), level: row.level, language: row.language }));
+/** Only `artifact` may leave the server. An automatic retry can narrow, never renew, the original grants. */
+export async function listLibraryArtifacts(db: Db, scope: Lookup, grantIds?: readonly string[]) {
+  const result = await db.query<Pick<Row, 'id' | 'content_version' | 'material_type' | 'summary' | 'level' | 'language'> & { grant_id: string; destination: string; target_id: string }>(
+    `SELECT l.id,l.content_version,l.material_type,l.summary,l.level,l.language,b.grant_id,b.target_id,target->>'statement' AS destination ${linked}
+       AND ($5::uuid[] IS NULL OR b.grant_id=ANY($5)) ORDER BY b.linked_at DESC,l.id,b.target_id LIMIT 30`,
+    [scope.accountId,scope.projectId,scope.conceptId,scope.labsEnabled,grantIds ?? null]);
+  return result.rows.map((row) => ({ grantId: row.grant_id, artifact: {
+    artifactId: row.id, version: row.content_version, type: row.material_type, targetId: row.target_id,
+    semanticSummary: row.summary.slice(0,480), objective: row.destination.slice(0,256), level: row.level, language: row.language,
+  } }));
 }
 
-type ReuseScope = Lookup & { targetIds: readonly string[] };
+type ReuseScope = Lookup & { targetIds: readonly string[]; grantIds: readonly string[] };
 
 async function findPin(db: Db, scope: ReuseScope, reference: Reference) {
   // Even an unscored presentation needs a live binding. Every claimed target must belong to this same pin.
   const pin = (await db.query<Row & { covers: boolean }>(
-    `SELECT l.*, $7::text[] <@ array_agg(b.target_id) OVER () AS covers ${linked} AND l.id=$5 AND l.content_version=$6 LIMIT 1`,
-    [scope.accountId,scope.projectId,scope.conceptId,scope.labsEnabled,reference.artifactId,reference.version,scope.targetIds])).rows[0];
+    `SELECT l.*, $7::text[] <@ array_agg(b.target_id) OVER () AS covers ${linked} AND l.id=$5 AND l.content_version=$6 AND b.grant_id=ANY($8::uuid[]) LIMIT 1`,
+    [scope.accountId,scope.projectId,scope.conceptId,scope.labsEnabled,reference.artifactId,reference.version,scope.targetIds,scope.grantIds])).rows[0];
   return pin?.covers ? pin : undefined;
 }
 export async function canReuseLibraryArtifact(db: Db, scope: ReuseScope, reference: Reference): Promise<boolean> {

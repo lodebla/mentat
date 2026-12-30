@@ -294,6 +294,60 @@ describe('Libreria privata degli artefatti', () => {
     } finally { await pool.end(); }
   }, 120_000);
 
+  it.each(['spiegazione', 'copia', 'lettura'])('interrompe il vecchio turno anche dopo aver ricollegato la stessa voce: %s', async (kind) => {
+    const { item } = await savedBlock(stepsWith('RIFERIMENTO-RITIRATO'), 'Da riconsiderare');
+    const expired = 'Risposta preparata prima della revoca.';
+    await change(p2.projectId, link(item));
+    const held = Promise.withResolvers<void>();
+    const start = study.requests.length;
+    try {
+      const answer = kind === 'lettura' ? listArtifacts('a') : kind === 'copia' ? reuse(expired, item) : explainAnswer(expired);
+      await p2.begin('Riprendi la regola.', { ...answer, hold: held.promise });
+      await expect.poll(() => study.requests[start]).toContain(item.id);
+      await change(p2.projectId, link(item, 'unlink'));
+      await change(p2.projectId, link(item));
+    } finally { held.resolve(); }
+    const chat = async () => (await study.client.getProject(p2.projectId)).conversation!;
+    await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('failed');
+    const failed = await chat();
+    expect(failed.message).toContain('libreria');
+    expect(failed.entries.some((e) => e.text === expired)).toBe(false);
+    expect(study.requests).toHaveLength(start + 1);
+    expect((await entry(p2.projectId, item.id))!.uses).toBe(0);
+    const pool = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      const rows = await pool.query('SELECT raw_output,partial_text,trace FROM provider_attempts WHERE tutor_turn_id=$1', [failed.turnId]);
+      expect(JSON.stringify(rows.rows)).not.toContain(expired);
+    } finally { await pool.end(); }
+    expect(blockOf(await p2.send('Riproviamo.', reuse('Ecco una nuova copia.', item)))).toMatchObject({ libraryCopy: true });
+  }, 120_000);
+
+  it('dopo un 429 conserva solo il collegamento ininterrotto e non accredita quello ricreato', async () => {
+    const { item } = await savedBlock(stepsWith('REPLICA-CONFERMATA'), 'Regola di conferma');
+    await change(p2.projectId, link(item));
+    await change(p2.projectId, link(item, 'link', { targetId: 'a2', targetRevision: '1' }));
+    const claim = (target: string) => {
+      const copy = reuse(`Esempio per ${target}.`, item);
+      return { ...copy, args: { ...copy.args, targetIds: [target] } };
+    };
+    const held = Promise.withResolvers<void>();
+    const start = study.requests.length;
+    const pending = p2.send('Quale regola?', { ...explainAnswer('Non inviata.'), rateLimited: true, hold: held.promise }, claim('a1'), claim('a2'));
+    try {
+      await expect.poll(() => study.requests[start]).toContain(item.id);
+      await change(p2.projectId, link(item, 'unlink'));
+      await change(p2.projectId, link(item));
+    } finally { held.resolve(); }
+    const answer = await pending;
+    expect(answer.text).toBe('Esempio per a2.');
+    expect(blockOf(answer)).toMatchObject({ libraryCopy: true });
+    const retry = study.requests[start + 1]!.replaceAll('\\"', '"');
+    expect(retry).toContain('REPLICA-CONFERMATA');
+    expect(retry).not.toContain('"objective":"Alfa 1"');
+    expect(retry).toContain('"objective":"Alfa 2"');
+    expect((await entry(p2.projectId, item.id))!.uses).toBe(1);
+  }, 120_000);
+
   it('non offre una previsione se si cancella la chat con la sola scelta; le revisioni restano distinte', async () => {
     const block = blockOf(await p1.send('Proviamo.', artifactAnswer('Prevedi la risposta.', {
       type: 'predict', question: 'Quando risponde la replica?', options: ['Prima', 'Dopo'], reveal: { text: 'Dopo la scrittura.' },

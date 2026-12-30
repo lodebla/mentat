@@ -105,7 +105,7 @@ it('recovers a durable exercise action once without replaying the provider or ad
     await lock.query('BEGIN');
     await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
     release.resolve();
-    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'exercise', args: exerciseArgs, studySuggestion });
+    await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'exercise', args: exerciseArgs, studySuggestion, libraryGrants: [] });
     await environment.killWeb();
     await lock.query('COMMIT');
     await environment.restart();

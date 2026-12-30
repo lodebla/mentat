@@ -167,7 +167,7 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
       <p className="artifact-library-hint">Puoi collegarlo solo da un altro tuo progetto.</p>
       {confirming
         ? <div className="artifact-library-confirm" role="group" aria-label="Conferma rimozione">
-            <p>Rimuovere «{item.title}» dalla libreria privata? L’artefatto originale in questo progetto resta com’è.</p>
+            <p>Rimuovere «{item.title}» dalla libreria privata? Il Tutor non potrà più riusarlo dalla libreria. L’originale e le copie già in chat restano.</p>
             <button type="button" className="danger small" disabled={busy} onClick={() => void run({ type: 'remove', ...ref }, 'Rimosso dalla libreria.')}>Rimuovi</button>
             <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(false)}>Annulla</button>
           </div>
@@ -179,7 +179,7 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
         return <p key={JSON.stringify([binding.targetId,binding.targetRevision])} className="artifact-library-binding">
           <span>{current ? `Collegato a ${name}` : `${name}. Il Tutor non usa questo collegamento.`}</span>
           <button type="button" className="ghost small" disabled={busy} aria-label={`Scollega: ${name}`}
-            onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
+            onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso. Le copie già in chat restano.')}>Scollega</button>
         </p>;
       })}
       {item.available && (linkable.length > 0

@@ -444,7 +444,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
     fields: [['projectId', 'progetto'], ['kind', 'tipo di informazione'], ['data', 'dati della scelta o del riuso']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId',project_id,'kind',kind,'data',data) AS record FROM (
         SELECT l.source_project_id AS project_id,'saved' AS kind,to_jsonb(l)-'account_id'-'source_project_id' AS data FROM artifact_library l
-        UNION ALL SELECT b.project_id,'binding',to_jsonb(b)-'project_id' FROM artifact_library_bindings b
+        UNION ALL SELECT b.project_id,'binding',to_jsonb(b)-'project_id'-'grant_id' FROM artifact_library_bindings b
         UNION ALL SELECT u.project_id,'presentation',to_jsonb(u)-'project_id' FROM artifact_library_uses u
         UNION ALL SELECT f.project_id,'feedback',to_jsonb(f)-'project_id' FROM artifact_library_feedback f
       ) entries WHERE project_id IN (${ACCOUNT_PROJECTS}) ORDER BY project_id,kind,data`),
