@@ -514,7 +514,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
-    if (event.type === 'study_coach_changed' || event.type === 'waiting_practice_changed') {
+    if (event.type === 'study_coach_changed' || event.type === 'waiting_practice_changed'
+      || event.type === 'exercise_item_retired' || event.type === 'exercise_target_review_required') {
       window.dispatchEvent(new CustomEvent('mentat:study-preferences', { detail: event.projectId }));
     }
     if (event.type === 'notebook_changed') {

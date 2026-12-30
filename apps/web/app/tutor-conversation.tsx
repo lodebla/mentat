@@ -64,6 +64,19 @@ function showEnd(log: HTMLElement | null, conversation: HTMLElement | null): voi
   else conversation?.scrollIntoView({ block: 'end' });
 }
 
+function focusPassage(target: HTMLElement): void {
+  // When the recovery button gets focus, keep the reason for retrying in view too.
+  const heading = target.closest<HTMLElement>('[role="alert"]') ?? target;
+  heading.scrollIntoView({ block: 'start' });
+  // Under a sticky session header (the page scrolls, as on a phone) the heading stays visible just below it.
+  const header = heading.closest('.roadmap-study-view')?.querySelector('.roadmap-session-header');
+  if (header && header.getBoundingClientRect().bottom > heading.getBoundingClientRect().top) {
+    heading.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 8}px`;
+    heading.scrollIntoView({ block: 'start' });
+  }
+  target.focus({ preventScroll: true });
+}
+
 /** The phone layout, as in the stylesheet: the chat's nodes control moves into the session header. */
 const PHONE = '(max-width: 700px)';
 function subscribePhone(notify: () => void): () => void {
@@ -407,14 +420,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const heading = document.getElementById(`tutor-${jumpTo.kind === 'section' ? 'section' : 'entry'}-${sessionId ?? ''}-${jumpTo.seq}`);
     if (!heading) return;
     if ('requestSeq' in jumpTo) rephrases.navigate(jumpTo.requestSeq, jumpTo.kind);
-    heading.scrollIntoView({ block: 'start' });
-    // Under a sticky session header (the page scrolls, as on a phone) the heading stays visible just below it.
-    const header = heading.closest('.roadmap-study-view')?.querySelector('.roadmap-session-header');
-    if (header && header.getBoundingClientRect().bottom > heading.getBoundingClientRect().top) {
-      heading.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 8}px`;
-      heading.scrollIntoView({ block: 'start' });
-    }
-    heading.focus({ preventScroll: true });
+    focusPassage(heading);
   }, [jumpTo, sessionId, showReturn, clarification, rephrases]);
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
@@ -654,6 +660,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }, [active, composerId]);
   const fileInputId = `tutor-attachments-${snapshot.projectId}`;
   const lastEntry = items.at(-1)?.entry;
+  // A stopped turn is idle too. Do not send the learner back to an interruption marker or an older explanation.
+  const reply = !responding && shown?.status === 'idle' && lastEntry?.author === 'tutor' && !lastEntry.interrupted ? lastEntry : undefined;
   const followKey = `${items.length}:${lastEntry?.entryId ?? ''}:${lastEntry?.text.length ?? 0}:${responding}:${provisionals.map((provisional) => `${provisional.state}:${provisional.text.length}`).join()}:${exercise?.exerciseId ?? ''}:${exercise?.phase ?? ''}`;
   useLayoutEffect(() => {
     if (atEnd.current) showEnd(scroller.current, conversationRef.current);
@@ -892,7 +900,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
         {study && practiceTopic === undefined && (reserving || practice.recovery || practice.busy || practice.refusal) && <PracticeNotice practice={practice} />}
         {!away && !exerciseBlocking && sessionId && activeSession?.kind === 'study' && <WaitingPracticePanel key={sessionId} projectId={snapshot.projectId} sessionId={sessionId}
-          turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} requested={practice.refresh} onQuestion={practice.setTraining} />}
+          turnId={shown?.turnId ?? undefined} waiting={shown?.status === 'responding'} client={client} requested={practice.refresh} onQuestion={practice.setTraining}
+          focusPractice={(target) => { atEnd.current = false; focusPassage(target); }}
+          focusComposer={() => composer.current?.focus()} onReply={reply ? () => void showLocation({ kind: 'entry', seq: reply.seq }) : undefined} />}
         {itemsAfter.length === 0 && exerciseBlock}
         {!away && !exerciseBlocking && shown?.turnId && snapshot.preparationStops?.some((stop) => stop.tutorTurnId === shown.turnId) &&
           <p role="status" className="tutor-note">Mentat non è riuscito a preparare l’esercizio. Puoi continuare la chat o scegliere «Prepara un nuovo esercizio» nel pannello degli esercizi.</p>}

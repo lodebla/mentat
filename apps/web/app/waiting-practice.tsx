@@ -9,10 +9,12 @@ import type { StudyPracticeActions } from './study-practice';
 
 type Props = {
   projectId: string; sessionId: string; turnId?: string; waiting: boolean; client: MentatClient;
+  focusPractice(target: HTMLElement): void; focusComposer(): void; onReply?(): void;
   requested: StudyPracticeActions['refresh']; onQuestion(open: boolean): void;
 };
 type Question = Extract<WaitingPractice, { state: 'question' }>;
-const readError = 'Non riesco ad aggiornare l’allenamento.';
+type Change = Exclude<WaitingPracticeRequest, { action: 'practice' }>;
+const readError = 'Stato incerto. Aggiorna senza reinviare.';
 
 function Exercise({ question, busy, onAnswer, skip }: {
   question: Question; busy: boolean; onAnswer(response: Record<string, unknown>): void; skip(): void;
@@ -46,38 +48,58 @@ function Exercise({ question, busy, onAnswer, skip }: {
       {options ? <select data-testid={`practice-space-${id}`} value={values[id] ?? ''} onChange={(e) => select(id, e.target.value)}><option value="">Completa…</option>
         {options.map((one) => <option key={one.id} value={one.id}>{one.text}</option>)}</select>
         : <input data-testid={`practice-space-${id}`} value={values[id] ?? ''} maxLength={1000} onChange={(e) => select(id, e.target.value)} />}</label>)}
-    <div><button data-testid="practice-check" type="button" className="primary small" onClick={answer} disabled={!complete}>Controlla</button>
+    <div className="practice-actions"><button data-testid="practice-check" type="button" className="primary small" onClick={answer} disabled={!complete}>Controlla</button>
       <button data-testid="practice-skip" type="button" className="ghost small" onClick={skip}>Salta</button></div>
   </fieldset>;
 }
 
 /** A message arriving never unmounts the question, moves keyboard focus to the Tutor or clears a partially selected answer. */
-export function WaitingPracticePanel({ projectId, sessionId, turnId, waiting, client, requested, onQuestion }: Props) {
+export function WaitingPracticePanel({ projectId, sessionId, turnId, waiting, client, requested, onQuestion, focusPractice, focusComposer, onReply }: Props) {
   const [current, setCurrent] = useState<WaitingPractice>();
   const [dismissed, setDismissed] = useState<string>();
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'write' | 'read'>();
   const [refresh, setRefresh] = useState(0);
-  const [answeredTurn, setAnsweredTurn] = useState<string>();
+  // An older question may be finished during another turn. Request its feedback only until the conversation moves on again.
+  const [feedback, setFeedback] = useState<{ turn: string; during?: string }>();
+  const queryTurn = feedback && feedback.during === turnId ? feedback.turn : turnId;
+  const writing = pending === 'write';
+  const busy = pending !== undefined || error === readError;
   const sequence = useRef(0);
+  const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLParagraphElement>(null);
   const focused = useRef(requested);
-  const submitted = useRef<string>(undefined);
+  const after = useRef<{ action: Change['action']; practiceId?: string; returnTurn?: string }>(undefined);
   const correction = useRef<HTMLParagraphElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
   const goal = current?.state === 'question' ? current.practiceTarget : undefined;
   const requestedHere = requested?.focus && current?.state === 'question' && current.turnId === requested.focus.turnId
     && goal?.targetId === requested.focus.targetId;
   useEffect(() => {
     if (!requestedHere || requested === focused.current || !heading.current) return;
     focused.current = requested;
-    heading.current.focus({ preventScroll: true });
-    heading.current.scrollIntoView({ block: 'start' });
-  }, [requestedHere, requested]);
+    focusPractice(heading.current);
+  }, [requestedHere, requested, focusPractice]);
   useEffect(() => {
-    if (current?.state !== 'checked' || current.practiceId !== submitted.current) return;
-    submitted.current = undefined;
-    correction.current?.focus();
-  }, [current]);
+    // Only the tab that acted moves focus, and not if the learner has already moved on to the editor.
+    const step = after.current;
+    if (!step || pending === 'write') return;
+    const here = document.activeElement === document.body || section.current?.contains(document.activeElement);
+    if (pending) {
+      if (here && error && retry.current && document.activeElement !== retry.current) focusPractice(retry.current);
+      return;
+    }
+    after.current = undefined;
+    if (!here) return;
+    if (step.action === 'open' && current?.state === 'question' && heading.current) focusPractice(heading.current);
+    if (step.action === 'answer' && current?.state === 'checked' && current.practiceId === step.practiceId && correction.current) {
+      focusPractice(correction.current);
+    }
+    if (step.action === 'skip' && current?.state === 'idle') {
+      if (onReply && step.returnTurn === turnId) onReply();
+      else focusComposer();
+    }
+  }, [pending, error, current, onReply, turnId, focusComposer, focusPractice]);
   useEffect(() => () => onQuestion(false), [onQuestion]);
   useEffect(() => {
     const refreshPreferences = (event: Event) => {
@@ -87,60 +109,72 @@ export function WaitingPracticePanel({ projectId, sessionId, turnId, waiting, cl
     return () => window.removeEventListener('mentat:study-preferences', refreshPreferences);
   }, [projectId]);
   useEffect(() => {
-    if (busy) return;
+    if (writing) return;
     const id = ++sequence.current;
-    const queryTurn = waiting && turnId ? turnId : answeredTurn ?? turnId;
     client.getWaitingPractice(projectId, { sessionId, turnId: queryTurn }).then((view) => {
       if (id !== sequence.current) return;
-      setError((message) => message === readError ? '' : message);
+      const step = after.current;
+      const unchanged = step && (step.action === 'open' ? view.state === 'idle' && view.available
+        : view.state === 'question' && view.practiceId === step.practiceId);
+      setError(unchanged ? 'La modifica non risulta salvata. Puoi riprovare.' : '');
       setCurrent(view);
+      setPending(undefined);
       onQuestion(view.state === 'question');
     }, () => {
-      if (id === sequence.current && (refresh > 0 || requested)) setError(readError);
+      if (id === sequence.current && (refresh > 0 || requested || waiting)) setError(readError);
     });
     return () => { sequence.current++; };
-  }, [client, projectId, sessionId, turnId, answeredTurn, waiting, busy, refresh, requested, onQuestion]);
-  async function perform(command: WaitingPracticeRequest) {
+  }, [client, projectId, sessionId, queryTurn, waiting, writing, refresh, requested, onQuestion]);
+  async function perform(command: Change) {
     ++sequence.current;
-    setBusy(true); setError('');
+    setPending('write'); setError('');
+    after.current = { action: command.action, practiceId: command.action === 'open' ? undefined : command.practiceId,
+      returnTurn: goal ? undefined : command.turnId };
     try {
       await client.waitingPractice(projectId, command);
-      if (command.action === 'answer') submitted.current = command.practiceId;
-      setAnsweredTurn(command.turnId);
-      setRefresh((n) => n + 1);
     } catch (problem) {
-      if (problem instanceof MentatApiError && problem.status === 409) {
-        setError(command.action === 'open' ? '' : 'La domanda è già cambiata.');
-      } else setError('Non riesco a confermare l’operazione. Aggiorna l’allenamento.');
-    } finally { setBusy(false); }
+      if (problem instanceof MentatApiError && problem.status === 409) after.current = undefined;
+      else setError('Conferma non ricevuta. Verifico lo stato dell’allenamento.');
+    } finally {
+      // Even if the acknowledgement was lost, read before allowing another command. Never send the answer twice.
+      setFeedback(command.action === 'answer' ? { turn: command.turnId, during: turnId } : undefined);
+      setPending('read');
+      setRefresh((n) => n + 1);
+    }
   }
   const open = (title: string) => waiting && turnId && <button data-testid="practice-open" className="secondary small" type="button" disabled={busy}
     onClick={() => perform({ action: 'open', commandId: newCommandId(), sessionId, turnId })}>{title}</button>;
-  if (!error && (!current || (current.state === 'idle' && (!current.available || !waiting || !turnId)) || (current.state === 'checked' && current.practiceId === dismissed && !(waiting && turnId && current.available)))) return null;
-  return <section className="waiting-practice" aria-label="Allenamento facoltativo">
-    {error && <p role="alert">{error} <button data-testid="practice-refresh" type="button" onClick={() => { setError(''); setRefresh((n) => n + 1); }}>Aggiorna</button></p>}
-    {current?.state === 'idle' && current.available && <>{open('Allenati mentre aspetti')} <small>Nessun voto. Non cambia i progressi o la memoria.</small></>}
+  const offer = current?.state === 'idle' && current.available && waiting && turnId;
+  const checked = current?.state === 'checked' && current.turnId === queryTurn && current.practiceId !== dismissed && error !== readError;
+  const returnToReply = checked && !current.practiceTarget && current.turnId === turnId ? onReply : undefined;
+  if (!error && !offer && !checked && current?.state !== 'question') return null;
+  return <section className="waiting-practice" aria-label="Allenamento facoltativo" ref={section}>
+    {error && <p role="alert">{error} {error === readError && <button ref={retry} data-testid="practice-refresh" type="button" className="small" onClick={() => setRefresh((n) => n + 1)}>Aggiorna</button>}</p>}
+    {offer && <>{open('Allenati mentre aspetti')} <small>Nessun voto. Non cambia i progressi o la memoria.</small></>}
     {current?.state === 'question' && <>
-      {goal ? <p ref={heading} tabIndex={-1}><strong>Allenamento senza voto</strong> · {goal.statement}
-        <small>Non cambia i progressi o la memoria. Quale indizio ti fa scegliere la risposta?</small></p>
-        : <small role="status">{waiting ? 'Allenamento senza voto' : 'Il Tutor ha risposto. Puoi finire o saltare.'}</small>}
+      <p ref={heading} tabIndex={-1}><strong>Allenamento senza voto</strong>{goal ? <> · {goal.statement}
+        <small>Non cambia i progressi o la memoria. Quale indizio ti fa scegliere la risposta?</small></>
+        : <small role="status">{!waiting && (onReply && current.turnId === turnId ? 'Il Tutor ha risposto. Puoi finire o saltare.' : 'Puoi finire o saltare.')}</small>}</p>
       <Exercise key={current.practiceId} question={current} busy={busy}
         onAnswer={(response) => perform({ commandId: newCommandId(), sessionId, turnId: current.turnId, practiceId: current.practiceId, action: 'answer', answer: { kind: 'answer', response } })}
         skip={() => perform({ commandId: newCommandId(), sessionId, turnId: current.turnId, practiceId: current.practiceId, action: 'skip' })} />
     </>}
-    {current?.state === 'checked' && <>
-      {current.practiceTarget && current.practiceId !== dismissed && <>
-        <p><strong>Allenamento senza voto</strong> · {current.practiceTarget.statement}</p>
-        <TutorMarkdown text={current.item.prompt} />
-        <ExerciseMaterial item={current.item} />
-      </>}
-      {current.practiceId !== dismissed && <><p role="status" ref={current.practiceTarget ? correction : undefined} tabIndex={current.practiceTarget ? -1 : undefined}>
+    {checked && <>
+      <p><strong>Allenamento senza voto</strong>{current.practiceTarget && ` · ${current.practiceTarget.statement}`}</p>
+      <TutorMarkdown text={current.item.prompt} />
+      <ExerciseMaterial item={current.item} />
+      <p role="status" ref={correction} tabIndex={-1}>
         <span><InlineMarkdown text={current.explanation} />
           {current.practiceTarget && current.outcome !== 'pass' && <small>Quale indizio nella domanda ti aiuta a capire la correzione?</small>}
         </span>
       </p>
-        <button data-testid="practice-close" type="button" className="ghost small" onClick={() => setDismissed(current.practiceId)}>Chiudi allenamento</button></>}
-      {current.available && open('Un’altra domanda')}
+      <div className="practice-actions">
+        <button data-testid="practice-close" type="button" className="ghost small" onClick={() => {
+          setDismissed(current.practiceId);
+          (returnToReply ?? focusComposer)();
+        }}>{returnToReply ? 'Torna alla risposta del Tutor' : 'Chiudi allenamento'}</button>
+        {current.available && open('Un’altra domanda')}
+      </div>
     </>}
   </section>;
 }
