@@ -72,10 +72,15 @@ export type RetentionCounts = {
   readonly minDays: number;
   readonly maxDays: number;
   readonly sampleSize: number;
+  /** Distinct targets behind the counted attempts, across their revisions. */
+  readonly observedTargets: number;
   /** The real delays of the counted recalls, in answer order. */
   readonly observedDelaysDays: readonly number[];
   /** Targets whose last valid observation is still too recent for the window at the end of the range: not yet observable, not missing. */
   readonly notYetObservable: number;
+  /** Since the last valid observation of each current revision, with no newer measurement by the end of the range. */
+  readonly inWindow: number;
+  readonly pastWindow: number;
   /** Answers at the window's delay kept out of the rate. */
   readonly excluded: { readonly differentRevision: number; readonly ineligible: number; readonly notActive: number };
 } & (
@@ -87,30 +92,44 @@ export type RetentionCounts = {
 const answeredIn = (step: MemoryStep, range: { readonly from: string; readonly to: string }) => step.observation.answeredAt >= range.from && step.observation.answeredAt <= range.to;
 const fits = (bounds: RetentionWindowBounds, delayDays: number) => delayDays >= bounds.minDays && delayDays <= bounds.maxDays;
 
-/** The eligible recalls answered in `range` at the delay of the window: what its rate counts. */
-export function windowRecalls(steps: readonly MemoryStep[], bounds: RetentionWindowBounds, range: { readonly from: string; readonly to: string }): Extract<MemoryStep, { kind: 'recall' }>[] {
-  return steps.flatMap((step) => step.kind === 'recall' && fits(bounds, step.delayDays) && answeredIn(step, range) ? [step] : []);
-}
-
-/**
- * One retention window over the steps answered in `range`. `sinceLastObservationDays` holds, for each target that can still be recalled on
- * its revision, the days from its last valid observation to the end of the range: the passing of time alone never creates an observation.
- */
-export function retentionWindow(steps: readonly MemoryStep[], bounds: RetentionWindowBounds, range: { readonly from: string; readonly to: string }, sinceLastObservationDays: readonly number[]): RetentionCounts {
-  const atDelay = steps.filter((step) => step.delayDays !== null && fits(bounds, step.delayDays) && answeredIn(step, range));
-  const recalls = windowRecalls(steps, bounds, range);
-  const successes = recalls.filter(({ success }) => success).length;
-  const count = (kind: MemoryStep['kind']) => atDelay.filter((step) => step.kind === kind).length;
-  return {
+/** One pass supplies both the measure and the exact observations needed for its revision history.
+ * Ages at the end of the range describe current targets, never attempts in the denominator. */
+export function retentionWindow(steps: readonly MemoryStep[], bounds: RetentionWindowBounds, range: { readonly from: string; readonly to: string }, sinceLastObservationDays: readonly number[]): { counts: RetentionCounts; recalls: MemoryEvidence[] } {
+  const recalls: MemoryEvidence[] = [];
+  const targets = new Set<string>();
+  const observedDelaysDays: number[] = [];
+  const excluded = { differentRevision: 0, ineligible: 0, notActive: 0 };
+  let successes = 0;
+  for (const step of steps) {
+    if (step.delayDays === null || !fits(bounds, step.delayDays) || !answeredIn(step, range)) continue;
+    switch (step.kind) {
+      case 'recall':
+        recalls.push(step.observation);
+        targets.add(step.observation.targetId);
+        observedDelaysDays.push(step.delayDays);
+        if (step.success) successes++;
+        break;
+      case 'different_revision': excluded.differentRevision++; break;
+      case 'ineligible': excluded.ineligible++; break;
+      case 'not_active': excluded.notActive++; break;
+    }
+  }
+  let notYetObservable = 0;
+  let inWindow = 0;
+  for (const days of sinceLastObservationDays) {
+    if (days < bounds.minDays) notYetObservable++;
+    else if (days <= bounds.maxDays) inWindow++;
+  }
+  const sampleSize = recalls.length;
+  const counts: RetentionCounts = {
     days: bounds.days, minDays: bounds.minDays, maxDays: bounds.maxDays,
-    ...(recalls.length > 0
-      ? { status: 'assessable' as const, successes, failures: recalls.length - successes, rate: successes / recalls.length }
+    ...(sampleSize > 0
+      ? { status: 'assessable' as const, successes, failures: sampleSize - successes, rate: successes / sampleSize }
       : { status: 'not_assessable' as const, successes: null, failures: null, rate: null }),
-    sampleSize: recalls.length,
-    observedDelaysDays: recalls.map(({ delayDays }) => delayDays),
-    notYetObservable: sinceLastObservationDays.filter((days) => days < bounds.minDays).length,
-    excluded: { differentRevision: count('different_revision'), ineligible: count('ineligible'), notActive: count('not_active') },
+    sampleSize, observedTargets: targets.size, observedDelaysDays, excluded,
+    notYetObservable, inWindow, pastWindow: sinceLastObservationDays.length - notYetObservable - inWindow,
   };
+  return { counts, recalls };
 }
 
 /** The real delays of the eligible recalls answered in `range` that fit no retention window: reported apart, never as failures. */

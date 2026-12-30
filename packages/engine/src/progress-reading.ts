@@ -1,9 +1,9 @@
 import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
-import { delaysOutsideRetentionWindows, memoryChronology, RETENTION_WINDOWS, retentionWindow, windowRecalls, type MemoryEvidence, type RetentionCounts } from './retention';
+import { delaysOutsideRetentionWindows, memoryChronology, RETENTION_WINDOWS, retentionWindow, type MemoryEvidence, type RetentionCounts } from './retention';
 
 /**
  * First personal reading (Iterazione spec, «Misure dal primo giorno», I03): historical progress, current mastery, observed recall and the
- * FSRS estimate kept apart, and retention at about 7 and 30 days (I07). Pure and deterministic: every value comes from persisted pedagogical
+ * FSRS estimate kept apart, and retention at about 7, 30 and 90 days (I07). Pure and deterministic: every value comes from persisted pedagogical
  * facts and the injected `now`.
  */
 
@@ -256,9 +256,10 @@ export interface ProgressReading {
     /** Recalls on earlier revisions: kept in the history, not in the current count. */
     readonly earlierRevisions: readonly RecallObservation[];
   };
-  /** Retention at about 7 and 30 days: every eligible recall of the period by its real delay; recalls outside both windows apart. */
+  /** Eligible recalls by their actual delay, separate from the state of the roadmap at the end of the period. */
   readonly retention: {
     readonly windows: readonly RetentionWindowReading[];
+    readonly withoutObservation: number;
     readonly outsideWindows: { readonly observedDelaysDays: readonly number[] };
   };
   /** Learning speed: first milestones by week, attempts and calendar days to them, and the targets still in progress. */
@@ -578,8 +579,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     const bounds = retentionBounds.get(definition.id);
     if (!bounds) return [];
     const range = { from: measurableFrom(definition), to: period.to };
-    const counts = retentionWindow(chronology, bounds, range, sinceLastObservationDays);
-    const recalls = windowRecalls(chronology, bounds, range).map(({ observation }) => observation);
+    const { counts, recalls } = retentionWindow(chronology, bounds, range, sinceLastObservationDays);
     return [{ ...declaration(definition), context: { ...context, targetRevisions: revisionsIncluding(recalls) }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
   });
   const speedDefinition = definitions.find(({ id }) => id === 'learning_speed') ?? MEASURE_DEFINITIONS.find(({ id }) => id === 'learning_speed')!;
@@ -617,7 +617,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       notLearned: [...periodRecalls.values()].filter(({ targetId }) => !learnedTarget.has(targetId)).map(outcome).sort((left, right) => left.targetId.localeCompare(right.targetId)),
       earlierRevisions: recalls.filter((recall) => !onEndRevision(recall)),
     },
-    retention: { windows: retentionWindows, outsideWindows: { observedDelaysDays: delaysOutsideRetentionWindows(chronology, { from: retentionFrom, to: period.to }) } },
+    retention: { windows: retentionWindows, withoutObservation: atEnd.targets.length - sinceLastObservationDays.length, outsideWindows: { observedDelaysDays: delaysOutsideRetentionWindows(chronology, { from: retentionFrom, to: period.to }) } },
     velocity,
     fsrs: input.fsrs,
   };

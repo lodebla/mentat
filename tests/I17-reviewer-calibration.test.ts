@@ -80,7 +80,7 @@ describe('I17: Reviewer calibration, access and stored history', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       reviewerStatus: 'experimental', independentVerification: 'incomplete', rerunRequired: false, rerunReasons: [], results: [],
-      current: { setId: null, setVersion: null, promptVersion: 'reviewer-prompt-v2', modelConfigId, reviewerVersion: `reviewer-prompt-v2/${modelConfigId.slice(0, 12)}` },
+      current: { setId: null, setVersion: null, humanCasesByDomain: {}, promptVersion: 'reviewer-prompt-v2', modelConfigId, reviewerVersion: `reviewer-prompt-v2/${modelConfigId.slice(0, 12)}` },
       evaluability: { minimumCases: 2 },
     });
     expect([404, 405]).toContain((await fetch(url(), { method: 'POST', headers: { cookie } })).status);
@@ -96,9 +96,13 @@ describe('I17: Reviewer calibration, access and stored history', () => {
       await referenceCase('MARCA-F', 'pass_partial_boundary', 'partial'),
     ];
     await database.pool.query(`UPDATE reference_cases SET domain='programming' WHERE id=ANY($1::uuid[])`, [cases.slice(0, 2).map((row) => row.caseId)]);
+    await database.pool.query(`UPDATE reference_cases SET domain='health' WHERE id=ANY($1::uuid[])`, [cases.slice(4).map((row) => row.caseId)]);
     const setId = randomUUID();
     await database.pool.query(`INSERT INTO reference_sets (id, version, composition, published_at) VALUES ($1, 1, '{}', now())`, [setId]);
     for (const { caseId, labelId } of cases) await database.pool.query('INSERT INTO reference_set_cases (set_id, case_id, label_id) VALUES ($1, $2, $3)', [setId, caseId, labelId]);
+    const pending = await client.getTesterReviewerCalibration();
+    expect(pending.results).toEqual([]);
+    expect(pending.current.humanCasesByDomain).toEqual({ programming: 2, health: 2, unclassified: 2 });
     // Seven cases pinned: one was erased before its run (no trace left); the last one in the set was never run.
     const older = await verification(setId, 7, 'reviewer-prompt-v1');
     const result = (index: number, status: string, reviewer: string | null, reason: string | null = null) => database.pool.query(
@@ -132,12 +136,32 @@ describe('I17: Reviewer calibration, access and stored history', () => {
     expect(view.results[0]).toMatchObject({ stale: false, staleReasons: [], sample: { caseCount: 6, evaluableCases: 0, technicalFailures: { notRun: 6 } }, evaluation: { status: 'not_evaluable', reason: 'too_few_cases' } });
     expect(JSON.stringify(view)).not.toMatch(/MARCA|Domanda|Risposta|Riferimento MARCA|Criterio/);
     expect(view.results[1]!.audit).toMatchObject({ inflated: 1, comparable: 0, changed: 0 });
-    expect(view.results[1]!.audit!.groups).toContainEqual({ dimension: 'domain', key: 'programming', cases: 2, inflated: 1, evaluation: view.results[1]!.evaluation });
+    const ungraded = { cases: 0, inflated: 0, evaluation: { status: 'not_evaluable', reason: 'too_few_cases' } };
+    expect(view.results[1]!.audit.groups).toEqual(expect.arrayContaining([
+      expect.objectContaining({ dimension: 'domain', key: 'programming', humanCases: 2, cases: 2, inflated: 1, evaluation: view.results[1]!.evaluation }),
+      expect.objectContaining({ dimension: 'domain', key: 'health', humanCases: 2, ...ungraded }),
+      expect.objectContaining({ dimension: 'domain', key: 'unclassified', humanCases: 2, ...ungraded }),
+      expect.objectContaining({ dimension: 'category', key: 'pass_partial_boundary', humanCases: 1, ...ungraded }),
+    ]));
+    expect(view.results[0]!.audit.groups.find(({ key }) => key === 'programming')).toMatchObject({ humanCases: 2, ...ungraded });
     const same = await verification(setId, 6, 'reviewer-prompt-v1');
     await database.pool.query(`INSERT INTO reviewer_reference_results (verification_id,case_id,category,human_outcome,reviewer_outcome,status,completed_at)
       SELECT $1,case_id,category,human_outcome,human_outcome,'evaluated',now() FROM reviewer_reference_results WHERE verification_id=$2 AND status='evaluated'`, [same,older]);
     const replay = await (await read(cookie)).json() as TesterReviewerCalibrationView;
     expect(replay.results[0]!.audit).toMatchObject({ comparable: 2, changed: 1, inflated: 0 });
     expect(replay.results[1]!.audit).toMatchObject({ comparable: 0, changed: 0 });
+    expect(replay.results[0]!.audit.groups.find(({ key }) => key === 'programming')).toMatchObject({ comparable: 2, changed: 1 });
+
+    // At the next run only one grade is recorded. The following comparison may not skip over the missing case.
+    const interrupted = await verification(setId, 6, 'reviewer-prompt-v1');
+    await database.pool.query(`INSERT INTO reviewer_reference_results (verification_id,case_id,category,human_outcome,reviewer_outcome,status,completed_at)
+      SELECT $1,case_id,category,human_outcome,'pass','evaluated',now() FROM reviewer_reference_results WHERE verification_id=$2 AND case_id=$3`, [interrupted, same, cases[1]!.caseId]);
+    const last = await verification(setId, 6, 'reviewer-prompt-v1');
+    await database.pool.query(`INSERT INTO reviewer_reference_results (verification_id,case_id,category,human_outcome,reviewer_outcome,status,completed_at)
+      SELECT $1,case_id,category,human_outcome,'fail','evaluated',now() FROM reviewer_reference_results WHERE verification_id=$2`, [last, same]);
+    const latest = (await client.getTesterReviewerCalibration()).results[0]!.audit;
+    expect(latest).toMatchObject({ comparable: 1, changed: 1 });
+    expect(latest.groups.find(({ key }) => key === 'programming')).toMatchObject({ comparable: 1, changed: 1, cases: 2 });
+    expect(latest.groups.find(({ key }) => key === 'concise_correct')).toMatchObject({ comparable: 0, changed: 0 });
   });
 });

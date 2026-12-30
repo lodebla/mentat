@@ -44,7 +44,8 @@ personale («In parole» e «In tabella», V10) restano entrambe disponibili e m
   «padroneggiato» per eredità.
 - **Ricordo osservato e FSRS:** il ricordo osservato (richiami reali) ha la sua sezione; la «Stima FSRS» è separata e dichiara di essere
   una stima del modello di memoria, non un ricordo osservato.
-- **Finestre vuote:** le finestre di ritenzione a circa 7 e 30 giorni senza richiami sono «non valutabile, né zero né superata».
+- **Ritenzione:** per circa 7, 30 e 90 giorni valgono rispettivamente 5–9, 25–35 e 80–100 giorni reali inclusi dall’ultima prova di memoria valida dello stesso obiettivo e revisione. Conta i richiami e gli obiettivi distinti: due tentativi sullo stesso obiettivo non sono due obiettivi verificati. Senza richiami idonei la quota non è valutabile, non è 0%.
+- **A fine periodo:** per ogni obiettivo nella versione corrente, distingui prima misura assente, troppo presto, finestra aperta e finestra chiusa senza una nuova prova valida. È una fotografia separata dalla quota: ogni nuova misura fa ripartire il tempo. Non rinviare i ripassi per arrivare a tre mesi.
 - **Denominatori:** ogni misura dice «N su D (che cosa conta D)», i casi non misurati, la numerosità e la versione della definizione.
 - **Prior e ricalcoli (vista tester):** un target mai somministrato ha la «stima iniziale (prior)»; un aggiornamento Elo rifatto dopo una
   contestazione è «ricalcolato», distinto da un nuovo tentativo.

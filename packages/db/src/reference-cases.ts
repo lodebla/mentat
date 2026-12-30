@@ -44,6 +44,7 @@ export interface ReferenceCandidate {
   readonly status: ReferenceStatus;
   readonly exclusion: ReferenceExclusion | null;
   readonly category: string | null;
+  readonly domain: string | null;
   /** The human outcome of a validated label; never a verdict of the product or of the learner. */
   readonly expectedOutcome: ExerciseScoringOutcome | null;
   readonly label: { readonly labeler: string; readonly humanOutcome: ExerciseScoringOutcome; readonly validated: boolean; readonly labeledAt: string } | null;
@@ -93,7 +94,7 @@ const REAL_JOINS = `JOIN exercise_administrations x ON x.id = v.exercise_id JOIN
   LEFT JOIN evidence_contestations k ON k.evidence_id = v.id`;
 
 interface CaseRow {
-  id: string; source: ReferenceSource; prepared: PreparedCase | null; sample_seed: string | null; admitted_at: Date;
+  id: string; source: ReferenceSource; domain: string | null; prepared: PreparedCase | null; sample_seed: string | null; admitted_at: Date;
   exercise_id: string | null; evidence_id: string | null; contestation_event_id: string | null; account_id: string | null;
   item: ({ prompt?: string; referenceAnswer?: string; evaluation?: { criteria?: { id: string; text: string }[] } } & ExerciseExtras) | null;
   answer: { kind?: string; response?: { text?: unknown } } | null; target_statement: string | null;
@@ -102,7 +103,7 @@ interface CaseRow {
   label_id: string | null; labeler: string | null; category: string | null; human_outcome: ExerciseScoringOutcome | null; validated: boolean | null; labeled_at: Date | null;
 }
 
-const CASE_SELECT = `SELECT rc.id, rc.source, rc.prepared, rc.sample_seed, rc.admitted_at, rc.exercise_id, rc.evidence_id, rc.contestation_event_id,
+const CASE_SELECT = `SELECT rc.id, rc.source, rc.domain, rc.prepared, rc.sample_seed, rc.admitted_at, rc.exercise_id, rc.evidence_id, rc.contestation_event_id,
     v.account_id, x.item, x.answer, x.target_statement, v.outcome, v.criteria AS verdict_criteria, v.detail, k.reason,
     ${EXCLUSION} AS exclusion, copy.id AS content_copy_id, copy.expires_at AS content_copy_expires_at,
     lb.id AS label_id, lb.labeler, COALESCE(lb.category, rc.prepared->>'category') AS category, lb.human_outcome, lb.validated, lb.labeled_at
@@ -163,6 +164,7 @@ function candidateOf(row: CaseRow, access: ResolvedAccess): ReferenceCandidate {
     status,
     exclusion: row.exclusion,
     category: row.category,
+    domain: row.domain,
     expectedOutcome: status === 'validated' ? row.human_outcome : null,
     label: row.label_id === null ? null : { labeler: row.labeler!, humanOutcome: row.human_outcome!, validated: row.validated!, labeledAt: row.labeled_at!.toISOString() },
     provenance: {

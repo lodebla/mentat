@@ -8,7 +8,7 @@ import { seedStudyPass } from '../../packages/testing/src/exercises';
 
 // I07: both presentations of the personal reading show each retention window with successes, failures, sample size, denominator and real
 // delays, and a window without recalls as «non valutabile», never zero. The browser environment runs on a fixed clock, so the fixture moves
-// the first answer on each target back in time: the recalls answered now fall at 7 and 30 days. FIXI07: the table names the definition of
+// the first answer on each target back in time: the recalls answered now fall at 7, 30 and 90 days. FIXI07: the table names the definition of
 // each window too, and a delay just past a bound never reads as the bound itself.
 let generated = 0;
 const itemFor = (targetId: string, level: number, itemId: string) => level === 1
@@ -31,6 +31,7 @@ test('words and table show each retention window with its counts and real delays
         { id: 't2', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 2 },
         { id: 't3', conceptId: 'joins', revision: '1', statement: 'Leggere una join', requiredLevel: 2 },
         { id: 't4', conceptId: 'joins', revision: '1', statement: 'Scrivere una join', requiredLevel: 2 },
+        { id: 't5', conceptId: 'joins', revision: '1', statement: 'Controllare una join', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
         : name === 'submit_exercise_draft' ? { item: itemFor(preparation.targetId ?? 't1', preparation.level ?? 2, preparation.itemId ?? `i07-${++generated}`) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
@@ -77,24 +78,28 @@ test('words and table show each retention window with its counts and real delays
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     // Two recall items per target: a first answer and a recall on each.
-    for (const targetId of ['t1', 't1', 't2', 't2', 't3', 't3', 't4', 't4']) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
-    // Eight preparations pass through the generator and the solver: on a loaded machine they take longer than one default wait.
+    const targets = ['t1', 't2', 't3', 't4', 't5'];
+    for (const targetId of targets) {
+      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    }
     await expect.poll(async () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-      return ['t1', 't2', 't3', 't4'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
+      return targets.every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
     }, { timeout: 30_000 }).toBe(true);
     await page.reload();
     await openProject(page, 'SQL ritenzione', 'Progressi');
 
-    // Without any recall both windows are «non valutabile», never a 0% retention and never passed.
+    // Without any recall all windows are «non valutabile», never a 0% retention and never passed.
     const reading = page.getByRole('region', { name: 'Lettura personale per SQL ritenzione' });
     const windows = reading.getByRole('list', { name: 'Ritenzione' });
-    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra 5 e 9 giorni. Obiettivi osservati da meno di 5 giorni, non ancora osservabili: 0.');
-    await expect(windows.getByTestId('retention-30')).toContainText('Ritenzione a circa 30 giorni (ritardo fra 25 e 35 giorni): non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra 25 e 35 giorni.');
+    for (const days of [7, 30, 90]) await expect(windows.getByTestId(`retention-${days}`)).toContainText('non valutabile, né zero né superata');
+    await expect(reading).toContainText('Obiettivi senza una prima misura: 5');
     await reading.getByLabel('In tabella').check();
     const table = reading.getByRole('table', { name: 'Ritenzione' });
-    await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) non valutabile — — — 0 0 nessuno 0' })).toBeVisible();
-    await expect(table.getByRole('row', { name: 'Circa 30 giorni (25–35) non valutabile — — — 0 0 nessuno 0' })).toBeVisible();
+    for (const days of [7, 30, 90]) {
+      await expect(table.getByRole('row', { name: `Circa ${days} giorni` })).toContainText('non valutabile');
+    }
 
     /** Answers a recall exercise on the target now and waits for its evaluation; returns its evidence. */
     const answer = async (targetId: string, value: string) => {
@@ -141,16 +146,24 @@ test('words and table show each retention window with its counts and real delays
     await answer('t2', 'INNER JOIN'); // 30 days later: not remembered
     await page.reload();
 
-    await expect(windows.getByTestId('retention-7')).toContainText('Ritenzione a circa 7 giorni (ritardo fra 5 e 9 giorni): riusciti 1 e non riusciti 0 su 1 (richiami idonei con un ritardo fra 5 e 9 giorni nel periodo), quota 100%. Ritardi effettivi: 7 giorni. Obiettivi osservati da meno di 5 giorni, non ancora osservabili: 2. Fuori dal conteggio a questo ritardo: 0 su una revisione diversa, 0 non idonee (non misurano il ricordo o dopo un chiarimento), 0 contestate o invalidate. Numerosità: 1. Definizione retention-7d-v1');
-    await expect(windows.getByTestId('retention-30')).toContainText('Ritenzione a circa 30 giorni (ritardo fra 25 e 35 giorni): riusciti 0 e non riusciti 1 su 1 (richiami idonei con un ritardo fra 25 e 35 giorni nel periodo), quota 0%. Ritardi effettivi: 30 giorni. Obiettivi osservati da meno di 25 giorni, non ancora osservabili: 2.');
-    await expect(reading.getByTestId('retention-outside')).toHaveText('Richiami fuori da entrambe le finestre, riportati a parte: 0 (ritardi: nessuno).');
+    await expect(windows.getByTestId('retention-7')).toContainText('riusciti 1 e non riusciti 0 su 1');
+    const week = windows.getByTestId('retention-7');
+    await expect(week).toContainText('Ritardi effettivi: 7 giorni.');
+    await expect(week).toContainText('Troppo presto: 2');
+    await expect(week).toContainText('0 su una revisione diversa, 0 non idonee');
+    await expect(week).toContainText('0 contestate o invalidate');
+    await expect(week).toContainText('Numerosità: 1. Definizione retention-7d-v1');
+    await expect(windows.getByTestId('retention-30')).toContainText('riusciti 0 e non riusciti 1 su 1');
+    await expect(windows.getByTestId('retention-30')).toContainText('Ritardi effettivi: 30 giorni.');
+    await expect(windows.getByTestId('retention-30')).toContainText('Troppo presto: 2');
+    await expect(reading.getByTestId('retention-outside')).toContainText('0 (ritardi: nessuno)');
 
     await reading.getByLabel('In tabella').check();
     for (const header of ['Riusciti', 'Non riusciti', 'Numerosità', 'Denominatore', 'Ritardi effettivi']) await expect(table.getByRole('columnheader', { name: header, exact: true })).toBeVisible();
-    await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) valutabile 1 0 100% 1 1 7 giorni 2 0 su una revisione diversa' })).toBeVisible();
-    await expect(table.getByRole('row', { name: 'Circa 30 giorni (25–35) valutabile 0 1 0% 1 1 30 giorni 2 0 su una revisione diversa' })).toBeVisible();
+    await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) valutabile 1 0 100% 1 1 7 giorni' })).toBeVisible();
+    await expect(table.getByRole('row', { name: 'Circa 30 giorni (25–35) valutabile 0 1 0% 1 1 30 giorni' })).toBeVisible();
 
-    // FIXI07: a recall exactly 9 days after its anchor is inside the 7-day window, one 9 days and 5 minutes after is outside both windows,
+    // FIXI07: a recall exactly 9 days after its anchor is inside the 7-day window, one 9 days and 5 minutes after is outside all windows,
     // and their labels say on which side of the bound each one falls.
     for (const targetId of ['t3', 't4']) await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date(serverNow - 217 * 3_600_000) });
     const firstOnT3 = await answer('t3', 'LEFT JOIN');
@@ -159,7 +172,7 @@ test('words and table show each retention window with its counts and real delays
     await answer('t3', 'LEFT JOIN');
     await answer('t4', 'LEFT JOIN');
     await page.reload();
-    await expect(reading.getByTestId('retention-outside')).toHaveText('Richiami fuori da entrambe le finestre, riportati a parte: 1 (ritardi: 9 giorni e 5 minuti).');
+    await expect(reading.getByTestId('retention-outside')).toContainText('1 (ritardi: 9 giorni e 5 minuti)');
     await expect(windows.getByTestId('retention-7')).toContainText('Ritardi effettivi: 7 giorni; 9 giorni.');
     await reading.getByLabel('In tabella').check();
     await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) valutabile 2 0 100% 2 2 7 giorni; 9 giorni' })).toBeVisible();
@@ -169,6 +182,23 @@ test('words and table show each retention window with its counts and real delays
     for (const [days, bounds] of [[7, 'fra 5 e 9 giorni'], [30, 'fra 25 e 35 giorni']] as const) {
       await expect(table.getByRole('row', { name: `Circa ${days} giorni` }).getByRole('cell', { name: `Quota di richiami idonei a FSRS riusciti ${bounds} reali, bordi inclusi` })).toBeVisible();
     }
+
+    await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId: 't5', at: new Date(serverNow - 2161 * 3_600_000) });
+    const firstOnT5 = await answer('t5', 'LEFT JOIN');
+    await moveBack([[firstOnT5, '2160 hours']], '1440 hours');
+    await page.reload();
+    const long = windows.getByTestId('retention-90');
+    await expect(long).toContainText('Finestra aperta: 1');
+    await expect(long).toContainText('non valutabile');
+    await answer('t5', 'INNER JOIN');
+    await page.reload();
+    await expect(long).toContainText('riusciti 0 e non riusciti 1 su 1');
+    await expect(long).toContainText('Obiettivi distinti: 1');
+    await expect(long).toContainText('Finestra aperta: 0');
+    await reading.getByLabel('In tabella').check();
+    const longRow = table.getByRole('row', { name: 'Circa 90 giorni (80–100) valutabile 0 1 0% 1 1 90 giorni' });
+    await expect(longRow).toContainText('Obiettivi distinti: 1');
+    await expect(longRow).toContainText('Finestra chiusa: 0');
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;
   }

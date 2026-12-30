@@ -237,7 +237,11 @@ Su un’istanza personale, l’amministratore può esaminare le proprie prove L3
 
 `mentat target-links confirmed ID-PROGETTO` elenca anche le relazioni già usate. Con `mentat target-links revoke ID-PROGETTO ID-LAVORO ID-OBIETTIVO` ritiri solo la relazione errata. L’operazione toglie il sostegno secondario e l’eventuale rinvio, non il voto primario, gli accessi già acquisiti o i richiami misurati.
 
-`mentat reference-cases add-prepared --input-json` accetta anche `domain` (`mathematics`, `science`, `engineering`, `programming`, `languages`, `humanities`, `social_sciences`, `health`, `other`). La disciplina non arriva al Reviewer. Non duplicare lo stesso caso per assegnargli un’altra disciplina. Ripeti la verifica con lo stesso set di esempi etichettati da persone indipendenti, lo stesso modello e lo stesso prompt. La vista tester mostra i voti cambiati e quelli superiori al riferimento, anche per disciplina e categoria. Un campione troppo piccolo non equivale a una verifica riuscita.
+`mentat reference-cases add-prepared --input-json` accetta anche `domain` (`mathematics`, `science`, `engineering`, `programming`, `languages`, `humanities`, `social_sciences`, `health`, `other`). Controlla la disciplina nella risposta o con `mentat reference-cases candidates`. Se manca, resta `null`: non dedurla dal testo e non duplicare il caso per assegnargliene un’altra. La disciplina non arriva al Reviewer. Un candidato senza giudizio umano indipendente non è un riferimento.
+
+In **Oggi → Vista tester → Calibrazione del Reviewer** controlla prima quali discipline hanno casi umani nel set pubblicato. Un set può esistere senza alcuna verifica. Per ogni verifica leggi i voti confrontabili sul totale dei riferimenti noti del gruppo. I guasti tecnici non sono risposte sbagliate. Senza abbastanza voti validi o con un solo esito umano tra quelli confrontabili, l’accordo non è valutabile. Non estendere il risultato complessivo a una disciplina scoperta.
+
+Ripeti la verifica con gli stessi set, modello e prompt. I voti cambiati si riferiscono solo ai casi con un voto in entrambe le esecuzioni consecutive di quella configurazione. Se manca un voto, Mentat non ne recupera uno più vecchio. «Aggiorna» rilegge i risultati senza avviare verifiche.
 
 ## Comandi e seam di test
 

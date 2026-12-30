@@ -109,8 +109,9 @@ function pureReading(period: ProgressReading['period'], contested: ReadonlySet<s
 
 /** What a retention window counts: every field but the shared declaration of definition, period and context. */
 const counted = ({ retention }: ProgressReading) => ({
-  windows: retention.windows.map(({ id, version, days, minDays, maxDays, status, successes, failures, rate, sampleSize, denominator, observedDelaysDays, notYetObservable, excluded }) =>
-    ({ id, version, days, minDays, maxDays, status, successes, failures, rate, sampleSize, denominator, observedDelaysDays, notYetObservable, excluded })),
+  windows: retention.windows.map(({ id, version, days, minDays, maxDays, status, successes, failures, rate, sampleSize, denominator, observedDelaysDays, observedTargets, notYetObservable, inWindow, pastWindow, excluded }) =>
+    ({ id, version, days, minDays, maxDays, status, successes, failures, rate, sampleSize, denominator, observedDelaysDays, observedTargets, notYetObservable, inWindow, pastWindow, excluded })),
+  withoutObservation: retention.withoutObservation,
   outsideWindows: retention.outsideWindows,
 });
 const windowOf = (value: ProgressReading, days: number) => value.retention.windows.find((entry) => entry.days === days)!;
@@ -242,6 +243,16 @@ describe('I07: retention through the API with the real worker gives the windows 
     // The next recall is measured from the last valid observation before the contested one.
     expect(windowOf(value, 30)).toMatchObject({ successes: 1, failures: 1, observedDelaysDays: [34, 35] });
     expect(counted(value)).toEqual(counted(pureReading(value.period, new Set([contested.evidence.evidenceId]))));
+  }, 120_000);
+
+  it('uses the 90-day gap even when the previous answer precedes the requested period', async () => {
+    await travel(85); // Five days have already elapsed since the last answer.
+    const open = await reading();
+    expect(windowOf(open, 90)).toMatchObject({ inWindow: 1, pastWindow: 0, sampleSize: 0, rate: null });
+    await answer(2, false);
+    const recent = await client.getProgressReading(projectId, { from: open.period.to });
+    expect(recent.retention.windows.find(({ days }) => days === 90)).toMatchObject({ observedTargets: 1, notYetObservable: 1,
+      inWindow: 0, pastWindow: 0, successes: 0, failures: 1, rate: 0, observedDelaysDays: [90] });
   }, 120_000);
 
   describe('FIXI07: a recall evaluated while the reading runs is never read without its outcome', () => {

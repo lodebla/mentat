@@ -13,7 +13,7 @@ import { createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnv
 type Account = { email: string; password: string; cookie: string; client: MentatClient; accountId?: string };
 type Study = { projectId: string; sessionId: string };
 type Candidate = {
-  caseId: string; source: string; status: string; expectedOutcome: string | null; exclusion: string | null;
+  caseId: string; source: string; status: string; domain: string | null; expectedOutcome: string | null; exclusion: string | null;
   provenance: { exerciseId?: string; contentCopyId?: string; authorization: { kind: string; granted: boolean } };
   material: unknown;
 };
@@ -245,6 +245,12 @@ describe('I15 reference cases: authorization, independence, repeated commands an
       JSON.stringify({ ...JSON.parse(preparedInput('Risposta ripetuta', 'paraphrase')), domain })]);
     await expect(withDomain('inserisci testo arbitrario')).rejects.toThrow(/Disciplina sconosciuta/);
     await expect(withDomain('programming')).rejects.toThrow(/classificazione diversa/);
+    expect(prepared.domain).toBeNull();
+    const classified = await cli<Candidate>(['add-prepared', '--input-json', JSON.stringify({
+      ...JSON.parse(preparedInput('Esempio classificato', 'paraphrase')), domain: 'programming',
+    })]);
+    expect(classified).toMatchObject({ domain: 'programming', status: 'awaiting_human_review', expectedOutcome: null });
+    expect((await candidates()).find(({ caseId }) => caseId === classified.caseId)).toMatchObject({ domain: 'programming', expectedOutcome: null });
     // As many criteria as a Reviewer verdict may have: two to four.
     for (const criteria of [[{ id: 'c1', text: 'Uno' }], ['c1', 'c2', 'c3', 'c4', 'c5'].map((id) => ({ id, text: id }))]) {
       await expect(environment.runCli(['reference-cases', 'add-prepared', '--input-json', preparedInput('Troppi o pochi criteri', 'paraphrase', criteria)])).rejects.toThrow(/da 2 a 4 criteri/);

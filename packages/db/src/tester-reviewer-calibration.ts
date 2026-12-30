@@ -18,30 +18,61 @@ interface VerificationRow {
 interface CaseCountRow { verification_id: string; status: string; category: string; human_outcome: Outcome; reviewer_outcome: Outcome | null;
   domain: string; comparable: number; changed: number; n: number }
 
-/** Use only the same blinded cases as the overall score. Agreement is not reported for too few or one-sided examples. */
-function audit(rows: CaseCountRow[], minimumCases: number): Required<ReviewerCalibrationResult>['audit'] {
-  const groups = new Map<string, { dimension: 'category' | 'domain'; key: string; pairs: ReviewerCalibrationPair[]; inflated: number }>();
+/** Participation and paired judgments have different denominators. A technical failure still has a human reference. */
+function summarize(rows: CaseCountRow[], accepted: number | null, minimumCases: number): Pick<ReviewerCalibrationResult, 'sample' | 'audit' | 'evaluation'> {
+  const composition: Record<string, number> = {};
+  const humanOutcomes = { pass: 0, partial: 0, fail: 0 };
+  const reviewerOutcomes = { pass: 0, partial: 0, fail: 0 };
+  const technicalFailures = { unevaluable: 0, notRun: 0, unavailable: 0, invalidVerdict: 0 };
+  const pairs: ReviewerCalibrationPair[] = [];
+  type Group = Omit<ReviewerCalibrationResult['audit']['groups'][number], 'cases' | 'evaluation'> & { pairs: ReviewerCalibrationPair[] };
+  const groups = new Map<string, Group>();
+  let known = 0;
   let inflated = 0;
   let comparable = 0;
   let changed = 0;
   for (const row of rows) {
-    if (row.status !== 'evaluated' || !row.reviewer_outcome) continue;
-    comparable += row.comparable;
-    changed += row.changed;
-    const higher = REVIEWER_OUTCOME_SCORE[row.reviewer_outcome] > REVIEWER_OUTCOME_SCORE[row.human_outcome] ? row.n : 0;
-    inflated += higher;
+    known += row.n;
+    composition[row.category] = (composition[row.category] ?? 0) + row.n;
+    humanOutcomes[row.human_outcome] += row.n;
+    const pair = row.status === 'evaluated' && row.reviewer_outcome ? { human: row.human_outcome, reviewer: row.reviewer_outcome } : null;
+    const higher = pair && REVIEWER_OUTCOME_SCORE[pair.reviewer] > REVIEWER_OUTCOME_SCORE[pair.human] ? row.n : 0;
+    if (pair) {
+      reviewerOutcomes[pair.reviewer] += row.n;
+      for (let i = 0; i < row.n; i++) pairs.push(pair);
+      inflated += higher;
+      comparable += row.comparable;
+      changed += row.changed;
+    } else if (row.status === 'unevaluable') technicalFailures.unevaluable += row.n;
+    else if (row.status === 'unavailable') technicalFailures.unavailable += row.n;
+    else if (row.status === 'invalid_verdict') technicalFailures.invalidVerdict += row.n;
+    else technicalFailures.notRun += row.n;
     for (const dimension of ['domain', 'category'] as const) {
       const key = row[dimension];
       const id = `${dimension}:${key}`;
-      const group = groups.get(id) ?? { dimension, key, pairs: [] as ReviewerCalibrationPair[], inflated: 0 };
-      for (let i = 0; i < row.n; i++) group.pairs.push({ human: row.human_outcome, reviewer: row.reviewer_outcome });
+      let group = groups.get(id);
+      if (!group) {
+        group = { dimension, key, pairs: [], humanCases: 0, inflated: 0, comparable: 0, changed: 0 };
+        groups.set(id, group);
+      }
+      group.humanCases += row.n;
+      if (!pair) continue;
+      for (let i = 0; i < row.n; i++) group.pairs.push(pair);
       group.inflated += higher;
-      groups.set(id, group);
+      group.comparable += row.comparable;
+      group.changed += row.changed;
     }
   }
-  return { inflated, comparable, changed, groups: [...groups.values()].map(({ dimension, key, pairs, inflated }) =>
-    ({ dimension, key, cases: pairs.length, inflated, evaluation: reviewerCalibration(pairs, { minimumCases }) }))
-    .sort((a, b) => a.dimension.localeCompare(b.dimension) || a.key.localeCompare(b.key)) };
+  const caseCount = accepted ?? known;
+  return {
+    sample: { caseCount, evaluableCases: pairs.length, composition, humanOutcomes, reviewerOutcomes, technicalFailures, erasedCases: Math.max(0, caseCount - known) },
+    evaluation: reviewerCalibration(pairs, { minimumCases }),
+    audit: {
+      inflated, comparable, changed,
+      groups: [...groups.values()].map(({ pairs: graded, ...group }) => ({ ...group, cases: graded.length, evaluation: reviewerCalibration(graded, { minimumCases }) }))
+        .sort((a, b) => a.dimension.localeCompare(b.dimension) || a.key.localeCompare(b.key)),
+    },
+  };
 }
 
 /**
@@ -61,6 +92,10 @@ export async function readTesterReviewerCalibration(
     if (!account.rows[0]?.tester_view_enabled || !account.rows[0].tester_view_active) return { kind: 'forbidden' };
 
     const set = (await client.query<{ id: string; version: number }>('SELECT id, version FROM reference_sets ORDER BY version DESC LIMIT 1')).rows[0] ?? null;
+    const domains = set ? (await client.query<{ domain: string; n: number }>(
+      `SELECT COALESCE(c.domain, 'unclassified') AS domain, count(*)::int AS n
+       FROM reference_set_cases s JOIN reference_cases c ON c.id = s.case_id WHERE s.set_id = $1 GROUP BY c.domain`, [set.id],
+    )).rows : [];
     const modelConfigId = (await client.query<{ model_config_id: string }>(`SELECT model_config_id FROM model_role_configurations WHERE role = 'reviewer'`)).rows[0]?.model_config_id ?? null;
     // Concluded Reviewer verifications that ran a set; each was started by a worker, which recorded its prompt version.
     const verifications = (await client.query<VerificationRow>(
@@ -71,45 +106,32 @@ export async function readTesterReviewerCalibration(
       [REVIEWER_CALIBRATION_HISTORY_LIMIT],
     )).rows;
     const ids = verifications.map(({ id }) => id);
-    // Recorded outcomes, then the cases of the pinned set without one: not run (the verification is concluded).
+    // Find the previous run before joining grades: a case can be missing entirely from the intervening run.
+    // Include the predecessor of the oldest displayed run, even if it is outside the history limit.
     const counts = ids.length === 0 ? [] : (await client.query<CaseCountRow>(
-      `WITH measured AS (
-         SELECT r.*, COALESCE(c.domain, 'unclassified') AS domain,
-           lag(r.reviewer_outcome) OVER (PARTITION BY v.reference_set_id,v.reviewer_prompt_version,v.model_config_id,r.case_id ORDER BY v.completion_seq) AS preceding
-         FROM reviewer_reference_results r JOIN model_verifications v ON v.id=r.verification_id
-         LEFT JOIN reference_cases c ON c.id=r.case_id WHERE r.verification_id=ANY($1::uuid[])
+      `WITH runs AS (
+         SELECT id, lag(id) OVER (PARTITION BY reference_set_id, reviewer_prompt_version, model_config_id ORDER BY completion_seq) AS previous_id
+         FROM model_verifications
+         WHERE role = 'reviewer' AND reference_set_id IS NOT NULL AND completion_seq IS NOT NULL AND reviewer_prompt_version IS NOT NULL
+       ), measured AS (
+         SELECT r.*, COALESCE(c.domain, 'unclassified') AS domain, p.reviewer_outcome AS preceding
+         FROM runs v JOIN reviewer_reference_results r ON r.verification_id = v.id
+         LEFT JOIN reviewer_reference_results p ON p.verification_id = v.previous_id AND p.case_id = r.case_id
+         LEFT JOIN reference_cases c ON c.id = r.case_id WHERE v.id = ANY($1::uuid[])
        ) SELECT verification_id,status,category,human_outcome,reviewer_outcome,count(*)::int AS n,domain,
            count(preceding)::int AS comparable,count(*) FILTER (WHERE reviewer_outcome <> preceding)::int AS changed
        FROM measured GROUP BY verification_id,status,category,human_outcome,reviewer_outcome,domain
        UNION ALL
-       SELECT m.id, 'not_run', l.category, l.human_outcome, NULL, count(*)::int, 'unclassified', 0, 0
+       SELECT m.id, 'not_run', l.category, l.human_outcome, NULL, count(*)::int, COALESCE(rc.domain, 'unclassified'), 0, 0
        FROM model_verifications m JOIN reference_set_cases c ON c.set_id = m.reference_set_id JOIN reference_case_labels l ON l.id = c.label_id
+       JOIN reference_cases rc ON rc.id = c.case_id
        WHERE m.id = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM reviewer_reference_results r WHERE r.verification_id = m.id AND r.case_id = c.case_id)
-       GROUP BY m.id, l.category, l.human_outcome`,
+       GROUP BY m.id, l.category, l.human_outcome, rc.domain`,
       [ids],
     )).rows;
 
+    const byVerification = Map.groupBy(counts, (row) => row.verification_id);
     const results = verifications.map((verification): ReviewerCalibrationResult => {
-      const own = counts.filter((row) => row.verification_id === verification.id);
-      const composition: Record<string, number> = {};
-      const humanOutcomes: Record<Outcome, number> = { pass: 0, partial: 0, fail: 0 };
-      const reviewerOutcomes: Record<Outcome, number> = { pass: 0, partial: 0, fail: 0 };
-      const technicalFailures = { unevaluable: 0, notRun: 0, unavailable: 0, invalidVerdict: 0 };
-      const pairs: ReviewerCalibrationPair[] = [];
-      let known = 0;
-      for (const row of own) {
-        known += row.n;
-        composition[row.category] = (composition[row.category] ?? 0) + row.n;
-        humanOutcomes[row.human_outcome] += row.n;
-        if (row.status === 'evaluated' && row.reviewer_outcome) {
-          reviewerOutcomes[row.reviewer_outcome] += row.n;
-          for (let index = 0; index < row.n; index += 1) pairs.push({ human: row.human_outcome, reviewer: row.reviewer_outcome });
-        } else if (row.status === 'unevaluable') technicalFailures.unevaluable += row.n;
-        else if (row.status === 'unavailable') technicalFailures.unavailable += row.n;
-        else if (row.status === 'invalid_verdict') technicalFailures.invalidVerdict += row.n;
-        else technicalFailures.notRun += row.n;
-      }
-      const caseCount = verification.reference_case_count ?? known;
       const promptVersion = verification.reviewer_prompt_version;
       const staleReasons: ReviewerCalibrationResult['staleReasons'] = [];
       if (verification.reference_set_id !== set?.id) staleReasons.push('set');
@@ -123,9 +145,7 @@ export async function readTesterReviewerCalibration(
         promptVersion,
         modelConfigId: verification.model_config_id,
         completedAt: verification.completed_at.toISOString(),
-        sample: { caseCount, evaluableCases: pairs.length, composition, humanOutcomes, reviewerOutcomes, technicalFailures, erasedCases: Math.max(0, caseCount - known) },
-        evaluation: reviewerCalibration(pairs, { minimumCases: settings.minimumCases }),
-        audit: audit(own, settings.minimumCases),
+        ...summarize(byVerification.get(verification.id) ?? [], verification.reference_case_count, settings.minimumCases),
         stale: staleReasons.length > 0,
         staleReasons,
       };
@@ -144,6 +164,7 @@ export async function readTesterReviewerCalibration(
             + 'e almeno due esiti umani diversi fra quei casi; altrimenti è «non valutabile», senza accordo né indulgenza.',
         },
         current: {
+          humanCasesByDomain: Object.fromEntries(domains.map(({ domain, n }) => [domain, n])),
           setId: set?.id ?? null,
           setVersion: set?.version ?? null,
           reviewerVersion: modelConfigId === null ? null : reviewerVersionOf(settings.promptVersion, modelConfigId),

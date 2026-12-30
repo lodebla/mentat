@@ -21,11 +21,12 @@ export const ReviewerCalibrationResultSchema = Type.Object(
     promptVersion: Type.String(),
     modelConfigId: Type.String(),
     completedAt: Type.String({ format: 'date-time' }),
-    audit: Type.Optional(Type.Object({
+    audit: Type.Object({
       inflated: Count, comparable: Count, changed: Count,
       groups: Type.Array(Type.Object({ dimension: Type.Union([Type.Literal('domain'), Type.Literal('category')]), key: Type.String(),
-        cases: Count, inflated: Count, evaluation: ReviewerCalibrationEvaluationSchema }, { additionalProperties: false })),
-    }, { additionalProperties: false })),
+        humanCases: Count, cases: Count, inflated: Count, comparable: Count, changed: Count,
+        evaluation: ReviewerCalibrationEvaluationSchema }, { additionalProperties: false })),
+    }, { additionalProperties: false }),
     sample: Type.Object(
       {
         /** Cases of the set pinned at acceptance. */
@@ -71,6 +72,8 @@ export const TesterReviewerCalibrationViewSchema = Type.Object(
     /** What a result run now would be bound to; null parts are not there yet (no set published, no Reviewer configured). */
     current: Type.Object(
       {
+        /** Cases still present in the published set, independent of any run. No pending candidates. */
+        humanCasesByDomain: Type.Record(Type.String(), Count),
         setId: Type.Union([Type.String({ format: 'uuid' }), Type.Null()]),
         setVersion: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
         reviewerVersion: Type.Union([Type.String(), Type.Null()]),
