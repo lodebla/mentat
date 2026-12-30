@@ -227,6 +227,51 @@ describe('Libreria privata degli artefatti', () => {
     expect((await library(p1.projectId)).entries.some((candidate) => candidate.id === item.id)).toBe(false);
   }, 120_000);
 
+  it('limita la copertura agli obiettivi collegati alla stessa voce e i giudizi al progetto che ha ricevuto la copia', async () => {
+    const { item } = await savedBlock(stepsWith('Conferma'), 'Decisione a quorum');
+    const other = await savedBlock(compareWith('Tempi'), 'Tempi di risposta');
+    const target = { targetId: 'a2', targetRevision: '1' };
+    const vote = { type: 'feedback', id: item.id, version: item.version, useful: true } as const;
+    await rejected(change(p1.projectId, vote), 409);
+    await rejected(change(p2.projectId, vote), 409);
+    await change(p2.projectId, link(item));
+    await change(p2.projectId, link(other.item, 'link', target));
+    await rejected(change(p2.projectId, vote), 409);
+    const claim = (targetIds: string[]) => {
+      const answer = reuse('Riprendiamo i passaggi.', item);
+      return { ...answer, args: { ...answer.args, targetIds } };
+    };
+    const db = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      const coverage = async () => (await db.query(`SELECT covered_target_ids FROM tutor_entries
+        WHERE project_id=$1 AND author='tutor' ORDER BY seq DESC LIMIT 1`, [p2.projectId])).rows[0].covered_target_ids;
+      for (const ids of [['a2'], ['a1', 'a2']]) {
+        const answer = await p2.send('Rivediamo la regola.', claim(ids), explainAnswer('Serve un altro esempio.'));
+        expect(answer.text).toBe('Serve un altro esempio.');
+        expect(await coverage()).toEqual([]);
+      }
+      expect(await entry(p2.projectId, item.id)).toMatchObject({ uses: 0, useful: 0 });
+      await change(p2.projectId, link(item, 'link', target));
+      const from = study.requests.length;
+      const shown = await p2.send('E ora?', claim(['a1', 'a2']));
+      expect(blockOf(shown)).toMatchObject({ type: 'steps', libraryCopy: true });
+      expect(await coverage()).toEqual(['a1', 'a2']);
+      expect(study.requests).toHaveLength(from + 1);
+      const prompt = study.requests[from]!.replaceAll('\\"', '"');
+      for (const id of ['a1', 'a2']) expect(prompt).toContain(`"targetId":"${id}"`);
+      await change(p2.projectId, link(item, 'unlink', target));
+      await change(p2.projectId, link(item, 'unlink'));
+      expect(await entry(p2.projectId, item.id)).toMatchObject({ bindings: [], usedHere: true });
+      expect(await entry(p1.projectId, item.id)).not.toHaveProperty('usedHere');
+      await rejected(change(p1.projectId, vote), 409);
+      await rejected(change(p2.projectId, { ...vote, id: other.item.id }), 409);
+      await change(p2.projectId, vote);
+      expect(await entry(p1.projectId, item.id)).toMatchObject({ uses: 1, useful: 1 });
+      await change(p2.projectId, { ...vote, useful: false });
+      expect(await entry(p1.projectId, item.id)).toMatchObject({ uses: 1, useful: 0 });
+    } finally { await db.end(); }
+  }, 120_000);
+
   it('non reinvia un riassunto ritirato tra due richieste né ne conserva il testo nella traccia', async () => {
     const marker = 'LIBRERIA-PRIMA-DEL-429';
     const { item } = await savedBlock(stepsWith(marker), 'Prima del rifiuto');

@@ -34,8 +34,12 @@
 .artifact-library code { font-family: var(--mono); font-size: .78rem; }
 .artifact-library-binding, .artifact-library-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; font-size: .84rem; }
 .artifact-library-feedback span { margin-inline-end: auto; color: var(--muted); }
-.artifact-library-link { display: flex; align-items: end; gap: .5rem; margin-block: .5rem; }
-.artifact-library-link label { flex: 1; }
+.artifact-library-binding > span { flex: 1 1 15rem; }
+.artifact-library-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; margin-block: .5rem; }
+.artifact-library-link:has(.artifact-library-preview) label { grid-column: 1/-1; }
+.artifact-library-preview { grid-column: 1/-1; border-inline-start: 2px solid var(--border-strong); padding-inline-start: .7rem; }
+.artifact-library-preview small { margin-block-start: .25rem; }
+.artifact-library-preview + button { grid-column: -2; }
 .artifact-library-confirm { padding: .6rem .75rem; border-radius: var(--r-inner); background: var(--danger-soft); }
 .artifact-library-confirm p { margin-top: 0; }
 .artifact-library-save { display: grid; gap: .7rem; }
@@ -50,5 +54,5 @@
   .artifact-library-filters label:nth-child(-n+3) { grid-column: 1/-1; }
   .artifact-library :is(button, summary, select, input:not([type="checkbox"]), .artifact-library-consent) { min-height: 44px; }
   .artifact-library summary { align-content: center; }
-  .artifact-library-link { flex-direction: column; align-items: stretch; }
+  .artifact-library-link { grid-template-columns: minmax(0, 1fr); }
 }

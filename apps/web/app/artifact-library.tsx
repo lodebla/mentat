@@ -24,7 +24,7 @@ function useLibraryCommand(projectId: string, client: MentatClient) {
       if (error instanceof MentatApiError && error.status < 500) pending.current = undefined;
       if (error instanceof MentatApiError && error.status === 409) {
         const conflict = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
-        if (conflict === 'library_item_exists' || conflict === 'artifact_not_available') return error.message;
+        if (conflict === 'library_item_exists' || conflict === 'artifact_not_available' || conflict === 'library_not_used') return error.message;
         return 'Non è stato possibile aggiornare la libreria. Ricarica e controlla i dati.';
       }
       if (error instanceof MentatApiError && error.status < 500) return 'La modifica non è consentita nello stato attuale. Ricarica per vedere la libreria aggiornata.';
@@ -137,14 +137,15 @@ function LibraryDialog({ projectId, client, close }: { projectId: string; client
 function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryItem; projectId: string; targets: LibraryTarget[]; busy: boolean; run(change: LibraryChange, done: string): Promise<void> }) {
   const own = item.ownerProjectId === projectId;
   const linkable = targets.filter((target) => linkableHere(item, target));
-  const [targetId, setTargetId] = useState('');
+  const [selection, setSelection] = useState<LibraryTarget>();
   const [confirming, setConfirming] = useState(false);
-  const chosen = linkable.find((target) => target.id === targetId) ?? linkable[0];
+  // A new library snapshot requires a new choice, even if a revised target keeps its id.
+  const chosen = selection && linkable.includes(selection) ? selection : undefined;
   const ref = { id: item.id, version: item.version };
   return <li className="artifact-library-entry" data-available={item.available}>
     <h3>{item.title}</h3>
     <p className="artifact-library-origin"><span>{item.ownerProjectTitle}{own && ' (questo progetto)'}</span> · Versione {item.version}</p>
-    <p>Obiettivo: {item.target}</p>
+    <p>Obiettivo di origine: {item.target}</p>
     <p className="artifact-library-badges">
       <span className={item.available ? 'badge ok' : 'badge off'}>{item.available ? 'Disponibile' : 'Non disponibile'}</span>
       <span className="badge">{typeLabel(item.type)}</span><span className="badge">Livello {item.level}</span><span className="badge" lang={item.language}>{item.language}</span>
@@ -173,22 +174,30 @@ function LibraryEntry({ item, projectId, targets, busy, run }: { item: LibraryIt
         : <button type="button" className="ghost small" disabled={busy} onClick={() => setConfirming(true)}>Rimuovi dalla libreria…</button>}
     </> : <>
       {item.bindings.map((binding) => {
-        const target = targets.find((candidate) => candidate.id === binding.targetId);
+        const current = targets.find((t) => t.id === binding.targetId && t.revision === binding.targetRevision && t.level === item.level);
+        const name = current ? `${current.title} · ${current.statement}` : 'Obiettivo cambiato o rimosso';
         return <p key={JSON.stringify([binding.targetId,binding.targetRevision])} className="artifact-library-binding">
-          <span>Collegato a «{target?.title ?? 'obiettivo non più presente'}»{!target || target.revision !== binding.targetRevision || target.level !== item.level ? ' · l’obiettivo è cambiato, il Tutor non lo usa' : ''}</span>
-          <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
+          <span>{current ? `Collegato a ${name}` : `${name}. Il Tutor non usa questo collegamento.`}</span>
+          <button type="button" className="ghost small" disabled={busy} aria-label={`Scollega: ${name}`}
+            onClick={() => void run({ type: 'unlink', ...ref, ...binding }, 'Collegamento rimosso.')}>Scollega</button>
         </p>;
       })}
-      {item.available && (chosen
+      {item.available && (linkable.length > 0
         ? <div className="artifact-library-link">
-            <label>Collega all’obiettivo <select value={chosen.id} disabled={busy} onChange={(event) => setTargetId(event.target.value)}>
+            <label>Collega all’obiettivo <select value={chosen?.id ?? ''} disabled={busy}
+              onChange={(event) => setSelection(linkable.find((target) => target.id === event.target.value))}>
+              <option value="">Scegli un obiettivo</option>
               {linkable.map((target) => <option key={target.id} value={target.id}>{target.title} · {target.statement}</option>)}
             </select></label>
-            <button type="button" className="small" disabled={busy}
-              onClick={() => void run({ type: 'link', ...ref, targetId: chosen.id, targetRevision: chosen.revision }, item.labOffline ? 'Collegamento salvato. Il laboratorio è disattivato.' : 'Collegato: il Tutor può usarlo per questo obiettivo.')}>Collega</button>
+            {chosen && <div className="artifact-library-preview" aria-live="polite">
+              <strong>In questo progetto:</strong> <span>{chosen.statement}</span>
+              <small>Quale condizione rende valido l’esempio originale? Collega solo se la stessa regola vale anche qui.</small>
+            </div>}
+            <button type="button" className="small" disabled={busy || !chosen}
+              onClick={() => chosen && void run({ type: 'link', ...ref, targetId: chosen.id, targetRevision: chosen.revision }, item.labOffline ? 'Collegamento salvato. Il laboratorio è disattivato.' : 'Collegato: il Tutor può usarlo per questo obiettivo.')}>Collega</button>
           </div>
         : item.bindings.length === 0 && <p className="artifact-library-hint">Nessun obiettivo di livello {item.level} in questo progetto.</p>)}
-      {item.bindings.length > 0 && <p className="artifact-library-feedback"><span>Ti è stato utile?</span>
+      {item.usedHere && <p className="artifact-library-feedback"><span>Ti è stato utile?</span>
         <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: true }, 'Grazie, valutazione registrata.')}>Utile</button>
         <button type="button" className="ghost small" disabled={busy} onClick={() => void run({ type: 'feedback', ...ref, useful: false }, 'Grazie, valutazione registrata.')}>Non utile</button>
       </p>}

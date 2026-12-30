@@ -90,6 +90,11 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
     return results;
   }, { endpoint: provider.url, roles });
   expect(statuses).toEqual([...roles.map(() => 201), ...roles.filter((role) => role !== 'roadmap_generator').map(() => 200)]);
+  return createStudyProject(page, provider, options);
+}
+
+/** Starts at the project creation form with the provider already configured. */
+export async function createStudyProject(page: Page, provider: StudyProvider, options: { topic: string; onMap?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
   await page.getByLabel('Argomento').fill(options.topic);
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');

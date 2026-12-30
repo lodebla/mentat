@@ -478,7 +478,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         return 'Le simulazioni non sono configurate. Usa un blocco del catalogo o spiega a parole.';
       }
       if ('artifact' in args && 'artifactId' in args.artifact) {
-        const scope = { ...artifactScope, conceptId: args.conceptId };
+        const scope = { ...artifactScope, conceptId: args.conceptId, targetIds: args.targetIds ?? [] };
         if (!await canReuseTutorArtifact(pool, scope, args.artifact)
           && (!library.length || args.conceptId !== turn.node_id || !await canReuseLibraryArtifact(pool, scope, args.artifact))) return ARTIFACT_NOT_REUSABLE;
       }
@@ -560,7 +560,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (library.length) {
         // The current agent loop already holds serialized messages. Never send them again with a withdrawn summary.
         const allowed = await listLibraryArtifacts(pool, artifactScope);
-        if (library.some((pin) => !allowed.some((now) => pin.artifactId === now.artifactId && pin.version === now.version && pin.objective === now.objective))) {
+        if (library.some((pin) => !allowed.some((now) => pin.artifactId === now.artifactId && pin.version === now.version && pin.targetId === now.targetId && pin.objective === now.objective))) {
           throw new Error('Artifact library access changed.');
         }
       }
@@ -816,7 +816,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         if (action.action === 'artifact') {
           const { artifact } = action.args;
           if ('artifactId' in artifact) {
-            const scope = { ...artifactEntry, conceptId: action.args.conceptId, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN) };
+            const scope = { ...artifactEntry, conceptId: action.args.conceptId, targetIds: covered, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN) };
             if (turn.kind !== 'study' || turn.exercise_id || scope.conceptId !== turn.node_id || !await copyFromLibrary(client, scope, artifact)) {
               await reuseTutorArtifact(client, scope, entryId, artifact);
             }

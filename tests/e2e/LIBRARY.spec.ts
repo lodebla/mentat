@@ -1,6 +1,6 @@
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
-import { artifactAnswer, openStudy, startProvider } from './support/fixtb-study';
+import { artifactAnswer, createStudyProject, openStudy, startProvider } from './support/fixtb-study';
 
 test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non cancella la chat', async ({ page }, info) => {
   test.setTimeout(155_000);
@@ -62,6 +62,38 @@ test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non
     expect(await shelf.evaluate((d) => d.scrollWidth <= d.clientWidth + 1)).toBe(true);
     await shot('rimozione-telefono');
     await shelf.getByRole('button', { name: 'Annulla' }).click();
+    await expect(heading).toBeVisible();
+    await page.keyboard.press('Escape');
+    const origin = page.url();
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.getByTestId('nav-new-project').click();
+    await createStudyProject(page, provider, { topic: 'Scritture distribuite' });
+    await library.click();
+    const item = shelf.getByRole('listitem').filter({ hasText: 'Priorità: replica sincrona o asincrona' });
+    const choose = item.getByRole('combobox', { name: 'Collega all’obiettivo' });
+    const link = item.getByRole('button', { name: 'Collega', exact: true });
+    await expect(link).toBeDisabled();
+    await choose.selectOption('a2');
+    await expect(item.getByText('Alfa 2', { exact: true })).toBeVisible();
+    await link.click();
+    const second = item.getByRole('button', { name: /Scollega.*Alfa 2/ });
+    await expect(second).toBeVisible();
+    await expect(link).toBeDisabled();
+    await expect(item.getByText('Ti è stato utile?')).toHaveCount(0);
+    await choose.selectOption('a1');
+    await link.click();
+    const first = item.getByRole('button', { name: /Scollega.*Alfa 1/ });
+    await expect(first).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await second.scrollIntoViewIfNeeded();
+    await shot('due-obiettivi-telefono');
+    await second.click();
+    await expect(second).toHaveCount(0);
+    await expect(first).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.goto(origin);
+    await expect(save).toBeVisible();
+    await library.click();
     await expect(heading).toBeVisible();
     await shelf.getByRole('button', { name: 'Rimuovi dalla libreria…' }).click();
     await remove.click();
