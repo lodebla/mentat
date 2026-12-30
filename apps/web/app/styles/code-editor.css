@@ -80,6 +80,11 @@
 .code-confirm { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); background: var(--danger-soft); color: var(--fg-strong); }
 .code-editor .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 .code-ask form > label { margin: 0; }
+.code-ask form { grid-template-columns: minmax(0, 1fr); }
+.code-ask strong { margin-block-start: .25rem; font-size: .9rem; }
+.code-ask label:has(input) { display: flex; gap: .5rem; align-items: center; font-size: .88rem; cursor: pointer; }
+.code-ask label span { min-inline-size: 0; white-space: pre-wrap; }
+.code-ask form > button { justify-self: start; }
 .code-ask textarea { min-block-size: 4.5rem; max-block-size: 10rem; }
 .code-problem { margin: 0; color: var(--danger); font-size: 0.88rem; overflow-wrap: anywhere; }
 .code-empty, .code-stale { color: var(--muted); font-size: 0.86rem; }
@@ -125,5 +130,6 @@
 }
 @media (pointer: coarse) {
   .code-editor :is(button, summary) { min-block-size: 44px; }
-  .code-editor textarea.code-source, .code-predict textarea { font-size: 16px; }
+  .code-editor textarea.code-source, .code-predict textarea, .code-ask textarea, .code-preview textarea { font-size: 16px; }
+  .code-ask label:has(input), .code-preview button { min-block-size: 44px; }
 }

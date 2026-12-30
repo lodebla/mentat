@@ -76,6 +76,7 @@ test('una tappa raggiunta non certifica le modifiche successive, e una prevision
     await expect(get('expected')).toContainText('PREVISIONE-PRIVATA: 5');
     await get('ask').click();
     await get('ask-question').fill('Quale caso posso provare?');
+    await get('ask-output').check();
     await get('ask-submit').click();
     const draft = dialog.getByLabel('Bozza per il Tutor');
     await expect(draft).toHaveValue(/Output:\n6/);

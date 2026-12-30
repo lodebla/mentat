@@ -271,7 +271,9 @@ Se manca la conferma di un salvataggio o di un ripristino, l’editor conserva i
 
 Il programma gira soltanto su richiesta in un interprete JavaScript nel browser, senza accesso alla rete o al repository. L’intera memoria WebAssembly ha un tetto di 32 MiB (24 MiB per le simulazioni) e l’esecuzione, incluso l’avvio del worker, viene interrotta dopo quattro secondi. Ogni prova riparte da zero, riceve il valore esportato come `entry` e deve chiamare `assert` almeno una volta. La prova controlla anche le promesse restituite dalle chiamate isolate nello script del test. Per verificare lavoro asincrono interno a una funzione, restituire la promessa e controllarne l’esito: non c’è un rilevatore globale dei rifiuti nascosti nel programma.
 
-«Chiedi al Tutor» mostra una bozza modificabile e indica se il file è quello iniziale, è stato modificato o è stato aggiunto alla copia. Solo «Invia» nella chat comunica il testo al Tutor. L’esportazione personale comprende le copie salvate, la cancellazione della sessione le rimuove.
+«Chiedi al Tutor» fissa la tappa e le righe selezionate in quel momento. Senza selezione il file non è incluso, ma puoi aggiungerlo. Il limite è di 1.500 caratteri: se il testo è più lungo, la bozza segnala il taglio e indica le righe effettivamente incluse. Puoi aggiungere un riepilogo dell’ultima esecuzione o verifica proposta, con il file e, per i test, la tappa. Guardare un altro file, cambiare tappa o eseguire di nuovo non sostituisce la scelta. Se modifichi il codice, la domanda resta e devi aggiornare il riferimento. «Aggiorna riferimento» riparte dalla selezione attuale, con il risultato escluso.
+
+La bozza è modificabile. Per il codice distingue file iniziale, modificato o aggiunto e indica la versione aperta, segnalando le modifiche locali. «Salva e prepara in chat» salva la copia privata e aggiunge il testo alla chat solo dopo la conferma del salvataggio. Solo «Invia» nella chat comunica il testo al Tutor. L’esportazione personale comprende le copie salvate, la cancellazione della sessione le rimuove.
 
 ## Generazione contestuale, privata e autosufficiente (E13)
 
