@@ -12,6 +12,7 @@ const ORIGIN = 'https://mentat-lab.invalid';
 const HARNESS_URL = `${ORIGIN}/`;
 const SHELL_URL = `${ORIGIN}/mentat-lab`;
 const WIDTH = 640;
+const NARROW_WIDTH = 300;
 const INITIAL_HEIGHT = 360;
 const MAX_HEIGHT = 1600;
 /** A pixel counts as drawn when a channel differs from the background by at least this much; a preview needs this many. */
@@ -29,7 +30,7 @@ const PARENT = `(args) => new Promise((resolve) => {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  frame.style.cssText = 'display:block;border:0;width:' + args.width + 'px;height:' + args.height + 'px';
+  frame.style.cssText = 'display:block;color-scheme:light dark;background:Canvas;border:0;width:' + args.width + 'px;height:' + args.height + 'px';
   const plain = (value, keys) => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
   const fail = (reason) => { if (state.fault === null) state.fault = reason; resolve(); };
@@ -115,7 +116,7 @@ export async function checkLab(source: string): Promise<{ svg: string; states: n
     let page: Page;
     try {
       context = await browser.newContext({
-        acceptDownloads: false, serviceWorkers: 'block', viewport: { width: WIDTH, height: MAX_HEIGHT }, deviceScaleFactor: 1,
+        colorScheme: 'light', acceptDownloads: false, serviceWorkers: 'block', viewport: { width: WIDTH, height: MAX_HEIGHT }, deviceScaleFactor: 1,
         locale: 'it-IT', timezoneId: 'UTC', permissions: [],
       });
       page = await context.newPage();
@@ -157,15 +158,25 @@ export async function checkLab(source: string): Promise<{ svg: string; states: n
     const frameElement = await page.$('iframe');
     const lab = await frameElement?.contentFrame();
     if (!frameElement || !lab) throw new Error('lab_frame_missing');
-    // Two frames of the shell after the mount: the first paint happened. Two of the parent: a height change is laid out.
-    await lab.evaluate(TWO_FRAMES);
-    await page.evaluate(TWO_FRAMES);
-    await failOnFault(page);
-    const screenshot = await frameElement.screenshot({ type: 'png', animations: 'allow', caret: 'hide', scale: 'css', timeout: remaining() });
-    await failOnFault(page);
+    // Keep the first view for Appunti. CSS can hide everything at a different width or in dark mode.
+    const capture = async (width: number, theme: 'light' | 'dark') => {
+      await frameElement.evaluate((frame, size) => { frame.style.width = `${size}px`; }, width);
+      // Let the frame paint and the parent apply any resulting height change.
+      await lab.evaluate(TWO_FRAMES);
+      await page.evaluate(TWO_FRAMES);
+      await failOnFault(page);
+      const screenshot = await frameElement.screenshot({ type: 'png', animations: 'allow', caret: 'hide', scale: 'css', timeout: remaining() });
+      await failOnFault(page);
+      return visibleImage(screenshot, width, theme);
+    };
+    const initial = await capture(WIDTH, 'light');
+    await capture(NARROW_WIDTH, 'light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await capture(NARROW_WIDTH, 'dark');
+    await capture(WIDTH, 'dark');
     const renderMs = performance.now() - mountStarted - parseMs;
     if (outcome) throw outcome;
-    const svg = preview(screenshot);
+    const svg = preview(initial);
     if (performance.now() - started > BUDGET_MS) throw new Error('lab_timeout');
     return { svg, states: 1, parseMs: Math.round(parseMs), renderMs: Math.round(renderMs), controls: null };
   } catch (error) {
@@ -184,11 +195,9 @@ async function failOnFault(page: Page): Promise<void> {
   if (fault !== null) throw new Error(typeof fault === 'string' ? fault.slice(0, 240) : 'lab_message_malformed');
 }
 
-/** Re-encodes the decoded pixels, so the preview holds only an image this worker wrote; refuses a blank or invisible paint. */
-function preview(screenshot: Buffer): string {
+function visibleImage(screenshot: Buffer, width: number, theme: string): pngjs.PNG {
   const image = PNG.sync.read(screenshot);
-  const { width, height, data } = image;
-  if (width === 0 || height === 0) throw new Error('lab_preview_empty');
+  const { data } = image;
   // Chromium captures onto an opaque background. A nearly blank frame has a majority colour; no per-pixel map needed.
   let candidate = 0;
   let votes = 0;
@@ -205,7 +214,13 @@ function preview(screenshot: Buffer): string {
     if (Math.abs(data[i]! - red) >= VISIBLE_DELTA || Math.abs(data[i + 1]! - green) >= VISIBLE_DELTA
       || Math.abs(data[i + 2]! - blue) >= VISIBLE_DELTA) visible += 1;
   }
-  if (visible < MIN_VISIBLE_PIXELS) throw new Error('lab_preview_empty');
+  if (visible < MIN_VISIBLE_PIXELS) throw new Error(`lab_preview_empty: ${width}px ${theme}`);
+  return image;
+}
+
+/** Re-encode only the preview we keep: it contains nothing but pixels the worker decoded. */
+function preview(image: pngjs.PNG): string {
+  const { width, height } = image;
   // Bound the stored preview even for a full-height noisy canvas. Leave ordinary diagrams at their original resolution.
   let pixels: pngjs.PNG = image;
   let encoded = PNG.sync.write(pixels, { colorType: 6 }).toString('base64');

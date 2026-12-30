@@ -5,6 +5,8 @@ import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
 import { artifactAnswer, openStudy, startProvider } from './support/fixtb-study';
 
+test.use({ hasTouch: true });
+
 test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salva solo l’anteprima', async ({ page }, info) => {
   test.setTimeout(155_000);
   const shot = studyEvidence(page, info);
@@ -59,24 +61,45 @@ test('la simulazione resta isolata, ricorda la scelta, la spiega al Tutor e salv
     await slider.scrollIntoViewIfNeeded();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await shot('simulazione-telefono');
+    const bounds = (await slider.boundingBox())!;
+    await slider.tap({ position: { x: Math.floor(bounds.width * 0.72), y: Math.floor(bounds.height / 2) } });
+    const chosen = Number(await slider.inputValue());
+    expect(chosen).toBeGreaterThan(3);
+    await expect.poll(async () => (await read())?.values).toEqual({ massa: chosen });
+    await page.reload();
+    await expect(slider).toHaveValue(String(chosen), { timeout: 15_000 });
     await chat.getByTestId('tutor-save-lab').click();
     await expect(chat.getByTestId('tutor-save-lab-saved')).toBeVisible();
     await page.setViewportSize({ width: 1360, height: 900 });
     await chat.getByLabel('Messaggio al Tutor').fill('Puoi animare il movimento?');
     await chat.getByTestId('tutor-send').click();
-    const movie = chat.locator('iframe[title="Animazione"]').contentFrame();
+    const play = chat.getByRole('button', { name: 'Avvia l’animazione' });
+    const movieFrame = chat.locator('iframe[title="Animazione"]');
+    const movie = movieFrame.contentFrame();
+    const explanation = chat.getByText('Il verso si inverte agli estremi.', { exact: true });
+    await expect(play).toBeVisible({ timeout: 40_000 });
+    await expect(movieFrame).toHaveCount(0);
+    await expect(explanation).toBeHidden();
+    await chat.locator('.lab-display summary').press('Enter');
+    await expect(explanation).toBeVisible();
+    await expect(movieFrame).toHaveCount(0);
+    await play.press('Enter');
     await movie.getByRole('button', { name: 'Pausa' }).click({ timeout: 40_000 });
     await expect(movie.getByRole('button', { name: 'Continua' })).toBeVisible();
     expect(tutorInput).toContain('La forza cresce con la massa.');
-    expect(tutorInput).toContain('massa\\":3');
+    expect(tutorInput).toContain(`massa\\":${chosen}`);
     expect(tutorInput).not.toMatch(/getElementById|data:image\/png|spoof/);
     await shot('animazione-in-pausa');
     await movie.getByRole('button', { name: 'Continua' }).press('z');
     await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
     await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();
+    await chat.getByRole('button', { name: 'Ferma l’animazione' }).press('Enter');
+    await expect(play).toBeFocused();
+    await expect(movieFrame).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 500 });
-    // Resizing can scroll the movie out of view. Its caption survives; the frame and toolbar do not.
-    await chat.getByText('Il verso si inverte agli estremi.', { exact: true }).scrollIntoViewIfNeeded({ timeout: 10_000 });
+    await play.tap();
+    await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();
+    await explanation.scrollIntoViewIfNeeded();
     await expect(frame).toHaveCount(0);
     await chat.getByRole('button', { name: 'Riavvia l’animazione' }).click();
     await expect(movie.getByRole('button', { name: 'Pausa' })).toBeVisible();

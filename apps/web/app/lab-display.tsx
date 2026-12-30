@@ -1,11 +1,12 @@
 'use client';
 
-import { useContext, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ArtifactVersion, StaticArtifact } from '@mentat/contract';
+import { useContext, useEffect, useLayoutEffect, useId, useMemo, useReducer, useRef, useState } from 'react';
+import type { StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
 import { ArtifactsReadOnly } from './artifact-read-only';
 import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
+import { initialPlayback, labOrigin, playback } from './lab-playback';
 
 import { SaveLabPreview } from './notebook-context';
 import { MAX_LAB_VALUES as MAX_VALUES, validLabState, validName, validValue, type LabValue as Value } from '../../../packages/artifacts/src/lab-state';
@@ -13,9 +14,7 @@ import { isRecord } from '../../../packages/artifacts/src/type-guards';
 
 type Values = Record<string, Value>;
 type FrameMessage = { type: 'ready' } | { type: 'failure' } | { type: 'height'; value: number } | { type: 'interaction'; name: string; value: Value };
-type Phase = 'loading' | 'ready' | 'failed' | 'timeout';
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1']);
 const SAVE_DELAY_MS = 300;
 const START_TIMEOUT_MS = 15_000;
 const DEFAULT_HEIGHT = 360;
@@ -29,16 +28,6 @@ const DENIED = ['camera', 'microphone', 'geolocation', 'fullscreen', 'payment', 
 const hasExactly = (value: Record<string, unknown>, keys: string[]) => Object.getPrototypeOf(value) === Object.prototype
   && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 const sameValues = (left: Values, right: Values) => Object.keys(left).length === Object.keys(right).length && Object.entries(left).every(([name, value]) => right[name] === value);
-
-/** The runner's origin, only if it is exactly an origin on another host: https, or http between the two loopback names. */
-function labOrigin(raw: string | undefined, here: string): string | null {
-  if (!raw) return null;
-  let url: URL;
-  try { url = new URL(raw); } catch { return null; }
-  if (url.origin !== raw || url.hostname === here) return null;
-  if (url.protocol === 'https:') return raw;
-  return url.protocol === 'http:' && LOOPBACK.has(url.hostname) && LOOPBACK.has(here) ? raw : null;
-}
 
 /** Only the four answers of the shared protocol, as plain objects with exactly their two fields; anything else is dropped. */
 function parseMessage(data: unknown): FrameMessage | null {
@@ -89,61 +78,55 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     save: async (chosen) => (await client.recordArtifactInteraction(projectId!, { commandId: newCommandId(), artifactId: artifact.artifactId, values: chosen })).version,
   });
   const [origin, setOrigin] = useState<string | null | undefined>(undefined);
-  const [generation, setGeneration] = useState(0);
-  const [phase, setPhase] = useState<Phase>('loading');
+  const [{ phase, attempt, program }, dispatch] = useReducer(playback, initialPlayback);
+  const loading = phase === 'loading';
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [capped, setCapped] = useState(false);
   const frame = useRef<HTMLIFrameElement | null>(null);
   // What the frame shows now: the values it started with and the changes it reported since.
   const frameValues = useRef(state.value);
   const started = useRef(false);
-  const ready = useRef(false);
-  const engaged = useRef(false);
+  const promptId = useId();
   const summaryId = useId();
-  const [program, setProgram] = useState<ArtifactVersion>();
   const source = program?.source;
-  const [download, setDownload] = useState(0);
 
   useEffect(() => { setOrigin(labOrigin(document.body.dataset.labOrigin, window.location.hostname)); }, []);
+  useLayoutEffect(() => {
+    if (!visible || !origin || !projectId || !artifact.artifactVersion) dispatch({ type: 'stop' });
+    else dispatch({ type: 'show', animation });
+  }, [visible, origin, projectId, artifact.artifactVersion, animation]);
+
+  // Receiving the file does not reset the clock. A retry gets a fresh deadline even without a file.
+  useLayoutEffect(() => {
+    if (!loading) return;
+    started.current = false;
+    const timer = window.setTimeout(() => dispatch({ type: 'timeout', attempt }), START_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [attempt, loading]);
+
   useEffect(() => {
-    if (!visible || !origin || !projectId || !artifact.artifactVersion) return;
-    let current = true;
-    setPhase('loading');
-    void client.getArtifactVersion(projectId, artifact.artifactId, artifact.artifactVersion).then((content) => {
-      if (current) setProgram(content);
-    }, () => { if (current) setPhase('failed'); });
-    return () => { current = false; setProgram(undefined); };
-  }, [client, visible, origin, projectId, artifact.artifactId, artifact.artifactVersion, download]);
+    if (!loading || program || !projectId || !artifact.artifactVersion) return;
+    const request = new AbortController();
+    void client.getArtifactVersion(projectId, artifact.artifactId, artifact.artifactVersion, request.signal).then(
+      (content) => { if (!request.signal.aborted) dispatch({ type: 'loaded', attempt, program: content }); },
+      () => { if (!request.signal.aborted) dispatch({ type: 'failure', attempt }); },
+    );
+    return () => request.abort();
+  }, [attempt, loading, program, client, projectId, artifact.artifactId, artifact.artifactVersion]);
 
   // A saved state that differs from what the frame shows came from elsewhere: the frame restarts with it.
   useEffect(() => {
     if (sameValues(state.value, frameValues.current)) return;
     frameValues.current = state.value;
-    setGeneration((current) => current + 1);
-  }, [state.value]);
-
-  // Every new frame starts from the current values and has a bounded time to say it is ready.
-  useLayoutEffect(() => {
-    if (!visible || !origin) return;
-    started.current = false;
-    ready.current = false;
-    engaged.current = false;
-    frameValues.current = state.current();
-    setPhase('loading');
-    const timer = window.setTimeout(() => { if (!ready.current) setPhase('timeout'); }, START_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [generation, visible, origin, source]);
+    if (phase === 'ready' || (phase === 'loading' && started.current)) dispatch({ type: 'start' });
+  }, [state.value, phase]);
 
   const receive = useRef<(message: FrameMessage) => void>(() => undefined);
   receive.current = (message) => {
     if (message.type === 'height') { setHeight(message.value); return; }
-    if (message.type === 'failure') { ready.current = false; setPhase('failed'); return; }
-    if (message.type === 'ready') { if (!ready.current) { ready.current = true; setPhase('ready'); } return; }
-    // Values the program sets by itself, before the learner acted in the frame, are not the learner's choices.
-    if (!ready.current) return;
-    if (!engaged.current && document.activeElement !== frame.current) return;
-    engaged.current = true;
-    if (readOnly) return;
+    if (message.type !== 'interaction') { dispatch({ type: message.type, attempt }); return; }
+    // The shell reports only trusted input events. Touching a range can change it without focusing the frame.
+    if (phase !== 'ready' || readOnly) return;
     const current = state.current();
     if (current[message.name] === message.value) return;
     if (!Object.hasOwn(current, message.name) && Object.keys(current).length >= MAX_VALUES) { setCapped(true); return; }
@@ -160,17 +143,15 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
       const message = parseMessage(event.data);
       if (message) receive.current(message);
     };
-    // Focus moves into the frame when the learner clicks or tabs into it.
-    const onBlur = () => { if (frame.current && document.activeElement === frame.current) engaged.current = true; };
     window.addEventListener('message', onMessage);
-    window.addEventListener('blur', onBlur);
-    return () => { window.removeEventListener('message', onMessage); window.removeEventListener('blur', onBlur); };
+    return () => window.removeEventListener('message', onMessage);
   }, [origin]);
 
   const start = () => {
     const target = frame.current?.contentWindow;
     if (!target || !source || started.current) return;
     started.current = true;
+    frameValues.current = state.current();
     // The frame's origin is opaque: '*' is the only target it matches; the check above is that this is our own frame.
     target.postMessage({ type: 'start', value: { source, initial: { ...frameValues.current } } }, '*');
   };
@@ -179,8 +160,12 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     phase === 'ready' ? 'displayed' : undefined);
 
   const kind = animation ? 'L’animazione' : 'La simulazione';
+  const awaitingPlay = animation && phase === 'idle' && !!origin && !!projectId && !!artifact.artifactVersion;
+  const description = <p id={summaryId}>{artifact.semanticSummary}</p>;
   const caption = <figcaption>
-    <p id={summaryId}>{artifact.semanticSummary}</p>
+    {awaitingPlay && artifact.semanticSummary
+      ? <details><summary>Descrizione testuale</summary>{description}</details>
+      : description}
     {artifact.note && <small>{artifact.note}</small>}
     {state.unsaved && <p role="status" className="lab-warning">Le ultime scelte non sono state salvate: le ritroverai dall’ultimo salvataggio.</p>}
     {capped && <p role="status" className="lab-warning">Altre scelte non verranno salvate: ne conservo al massimo {MAX_VALUES}.</p>}
@@ -195,20 +180,20 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
       {caption}{report}
     </figure>;
   }
-  if (!visible) return <figure className="lab-display"><div style={{ height }} />{caption}</figure>;
+  if (!visible && !animation) return <figure className="lab-display"><div style={{ height }} />{caption}</figure>;
   if (phase === 'failed' || phase === 'timeout') {
     return <figure className="lab-display" aria-describedby={summaryId}>
       <div className="lab-fallback" role="alert">
-        <p>{phase === 'failed' ? `${kind} si è interrotta.` : `${kind} non ha risposto in tempo: il servizio che la esegue potrebbe essere bloccato o irraggiungibile.`}</p>
-        <button type="button" className="small" data-testid={`lab-retry-${artifact.artifactId}`} onClick={() => source ? setGeneration((current) => current + 1) : setDownload((count) => count + 1)}>Riprova</button>
+        <p>{phase === 'failed' ? `${kind} si è interrotta.` : `${kind} non ha risposto in tempo (${START_TIMEOUT_MS / 1000} secondi).`}</p>
+        <button type="button" className="small" data-testid={`lab-retry-${artifact.artifactId}`} onClick={() => dispatch({ type: 'start' })}>Riprova</button>
       </div>
       {caption}{report}
     </figure>;
   }
-  return <figure className="lab-display" aria-describedby={summaryId}>
-    <div className="lab-stage" aria-busy={phase === 'loading'}>
+  return <figure className="lab-display" aria-describedby={awaitingPlay ? undefined : summaryId}>
+    {!awaitingPlay && <div className="lab-stage">
       {source && <iframe
-        key={`${artifact.artifactId}:${artifact.artifactVersion ?? 0}:${generation}`}
+        key={attempt}
         ref={frame}
         className="lab-frame"
         data-testid={`lab-frame-${artifact.artifactId}`}
@@ -221,14 +206,23 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
         style={{ height }}
         onLoad={start}
       />}
-      {phase === 'loading' && <p role="status">Sto avviando {kind.toLowerCase()}…</p>}
-    </div>
-    {phase === 'ready' && <div className="lab-toolbar">
-      <button type="button" className="ghost small" data-testid={`lab-restart-${artifact.artifactId}`} onClick={() => setGeneration((current) => current + 1)}>
-        {animation ? 'Riavvia l’animazione' : 'Ricarica la simulazione'}
-      </button>
-      {program?.svg && <SaveLabPreview preview={program.svg} />}
-      {readOnly && <small>Le scelte fatte qui non vengono salvate.</small>}
+      {loading && <p role="status">Sto avviando {kind.toLowerCase()}…</p>}
+    </div>}
+    {animation && <p id={promptId}>
+      {phase === 'ready' ? 'Confronta ciò che vedi con la tua previsione.' : 'Che cosa ti aspetti che cambi?'}
+    </p>}
+    {(animation || phase === 'ready') && <div className="lab-toolbar">
+      {animation && <button type="button" className="small" aria-describedby={promptId}
+        onClick={() => dispatch({ type: awaitingPlay ? 'start' : 'stop' })}>
+        {awaitingPlay ? 'Avvia l’animazione' : 'Ferma l’animazione'}
+      </button>}
+      {phase === 'ready' && <>
+        <button type="button" className="ghost small" data-testid={`lab-restart-${artifact.artifactId}`} onClick={() => dispatch({ type: 'start' })}>
+          {animation ? 'Riavvia l’animazione' : 'Ricarica la simulazione'}
+        </button>
+        {program?.svg && <SaveLabPreview preview={program.svg} />}
+        {readOnly && <small>Le scelte fatte qui non vengono salvate.</small>}
+      </>}
     </div>}
     {caption}{report}
   </figure>;

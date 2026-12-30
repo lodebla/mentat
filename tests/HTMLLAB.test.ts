@@ -66,6 +66,9 @@ describe('Simulazioni in una pagina separata', () => {
   it.each([
     ['nascosta', '<p hidden>Non visibile</p>', /lab_preview_empty/],
     ['invisibile', '<div style="opacity:0">Trasparente</div>', /lab_preview_empty/],
+    ['vuota su telefono in chiaro', '<style>@media (max-width: 400px) and (prefers-color-scheme: light) {p{display:none}}</style><p>Massa e forza</p>', /lab_preview_empty/],
+    ['vuota su telefono in scuro', '<style>@media (max-width: 400px) and (prefers-color-scheme: dark) {p{display:none}}</style><p>Massa e forza</p>', /lab_preview_empty/],
+    ['vuota su desktop in scuro', '<style>@media (min-width: 500px) and (prefers-color-scheme: dark) {p{display:none}}</style><p>Massa e forza</p>', /lab_preview_empty/],
     ['script non valido', '<p>Prova</p><script>1 + </script>', /lab_failure/],
     ['Promise non osservata', '<p>Prova</p><script>Promise.reject(Error("guasto"))</script>', /lab_failure/],
     ['funzione asincrona', '<p>Prova</p><script>(async () => {throw Error()})()</script>', /lab_failure/],
