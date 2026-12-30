@@ -45,7 +45,8 @@ const Active = Type.Object({
   }, strict),
 }, strict);
 const MemoryFit = Type.Object({ mode: text, status: Type.Union([Type.Literal('insufficient'), Type.Literal('baseline'), Type.Literal('improved')]),
-  training: count, validation: count, targets: count, baselineLoss: Type.Union([Type.Number(), Type.Null()]), candidateLoss: Type.Union([Type.Number(), Type.Null()]),
+  training: count, validation: count, targets: count, mixedTargets: count, late: count,
+  baselineLoss: Type.Union([Type.Number(), Type.Null()]), candidateLoss: Type.Union([Type.Number(), Type.Null()]),
 }, strict);
 const TrialArm = Type.Object({ technique: Technique, assigned: count, count: count, successes: count }, strict);
 const Experiment = Type.Object({ status: Type.Union([Type.Literal('off'), Type.Literal('collecting'), Type.Literal('running'), Type.Literal('paused')]),

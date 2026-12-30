@@ -76,6 +76,33 @@ function FirstApplications({ transfer }: Pick<Active['guidance'], 'transfer'>) {
   </section>;
 }
 
+const lossFormat = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+function ReviewCalendar({ memory }: Pick<StudyCoachView, 'memory'>) {
+  if (!memory.length) return <p>Non hai ancora richiami misurati.</p>;
+  return <section className="study-links" aria-labelledby="study-calendar-title">
+    <h3 id="study-calendar-title">Calendario dei ripassi</h3>
+    <p>La previsione riguarda il ricordo, non misura la comprensione.</p>
+    {memory.map((fit) => <section key={fit.mode}>
+      <h4>{fit.mode === 'open_short' ? 'Risposta aperta' : 'Completamento'} · {fit.status === 'improved' ? 'calendario personale' : 'calendario standard'}</h4>
+      <p>{fit.status === 'improved' ? 'Il modello personale ha previsto meglio le risposte successive.'
+        : fit.status === 'baseline' ? 'Il confronto non mostra un vantaggio sufficiente per cambiare calendario.'
+        : 'Non ci sono ancora abbastanza dati per il confronto.'}</p>
+      <div>Richiami per la stima: {fit.training} · Obiettivi distinti: {fit.targets}</div>
+      <div>Richiami successivi per la verifica: {fit.validation}</div>
+      {fit.baselineLoss !== null && fit.candidateLoss !== null && <small>
+        Errore medio nella verifica (più basso è meglio): standard {lossFormat.format(fit.baselineLoss)}, personale {lossFormat.format(fit.candidateLoss)}.
+      </small>}
+      {fit.mixedTargets > 0 && <small>Obiettivi esclusi perché hai risposto in formati diversi: {fit.mixedTargets}. Per questi resta il calendario standard.</small>}
+      {fit.late > 0 && <small>Previsioni escluse perché un voto non era disponibile in tempo: {fit.late}.</small>}
+    </section>)}
+    {memory.some((fit) => fit.status === 'insufficient') && <small>
+      Contano i richiami a distanza di almeno 24 ore. Per ciascun formato servono almeno 100 casi su 10 obiettivi per la stima e 25 casi successivi per la verifica.
+      Servono almeno 5 successi e 5 errori nella stima, 2 di ciascun tipo nella verifica.
+    </small>}
+  </section>;
+}
+
 function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
   const guidance = data.active?.guidance;
   const { experiment } = data;
@@ -93,12 +120,9 @@ function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
     <details><summary>Memoria e collegamenti</summary>
       {fresh && <>
         <DeferredReviews deferrals={data.deferrals} />
-        <p>I ripassi usano il calendario standard finché il tuo modello non prevede meglio i risultati su risposte escluse dalla stima.</p>
-        {!data.memory.length && <p>Non hai ancora richiami misurati.</p>}
-        {data.memory.map((fit) => <p key={fit.mode}><strong>{fit.mode === 'open_short' ? 'Risposta aperta' : 'Completamento'}</strong>
-          {' · '}{fit.status === 'improved' ? 'calendario personale' : fit.status === 'baseline' ? 'standard più affidabile' : 'campione insufficiente'}.
-          {' '}Casi per la stima: {fit.training}. Casi di verifica: {fit.validation}. Obiettivi: {fit.targets}.
-          {fit.baselineLoss !== null && fit.candidateLoss !== null && <> Errore medio (più basso è meglio): standard {fit.baselineLoss.toFixed(3)}, personale {fit.candidateLoss.toFixed(3)}.</>}</p>)}
+        <ReviewCalendar memory={data.memory} />
+        {data.memory.length > 0 && !data.deferrals.length && !data.links.length &&
+          <p>Prima di rileggere, prova a rispondere senza aiuti. Poi cambia un dato: useresti ancora la stessa regola?</p>}
         <LinkedResults links={data.links} />
       </>}
     </details>

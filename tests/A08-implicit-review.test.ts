@@ -4,6 +4,7 @@ import { createDatabase, reviewTargetLinks } from '../packages/db/src/index';
 import { readMemoryObservations } from '../packages/db/src/learning-progress';
 import { readProjectMemoryPolicy } from '../packages/db/src/memory-policies';
 import { projectSchedule, studyMemoryReport } from '../packages/db/src/study-memory';
+import { buildMemoryPolicyDefinition } from '../packages/engine/src/index';
 import { createTestEnvironment } from '../packages/testing/src/index';
 import { recordStudyOutcome } from './fixtures/adaptive';
 
@@ -101,4 +102,21 @@ it('la scadenza salvata resta spiegabile oltre le ultime venti risposte, cambia 
   const expired = await report(new Date(moved.dueAt!));
   expect(expired.deferrals).toEqual([]);
   expect(expired.links.every((row) => !row.extensionHours)).toBe(true);
+});
+
+it('spiega il rinvio usando i parametri salvati con la scheda anche quando sono diversi da quelli correnti', async ({ sample }) => {
+  const { db, projectId, record, observe, report, original } = sample;
+  await record('a2', 1);
+  const policy = { ...await buildMemoryPolicyDefinition({ configuration: { desiredRetention: 0.94 } }), schedulerPolicyVersion: 'saved' };
+  const plan = await projectSchedule(db, projectId, await observe(), policy);
+  const before = (await plan.originalForTarget('a1', '1')).memory;
+  const after = (await plan.forTarget('a1', '1')).memory;
+  expect(before.dueAt).not.toBe(original.dueAt);
+  expect(after.dueAt).not.toBe(before.dueAt);
+  await db.query(`INSERT INTO target_memory_states (project_id,target_id,target_revision,last_event_seq,memory,policy)
+    VALUES ($1,'a1','1',1,$2,$3)`, [projectId, after, policy]);
+
+  const result = await report(at(2));
+  expect(result.deferrals).toMatchObject([{ originalDueAt: before.dueAt, dueAt: after.dueAt }]);
+  expect(result.links[0]!.extensionHours).toBe((Date.parse(after.dueAt!) - Date.parse(before.dueAt!)) / 3_600_000);
 });
