@@ -247,6 +247,9 @@ importers:
       '@mentat/engine':
         specifier: workspace:*
         version: link:../engine
+      '@sinclair/typebox':
+        specifier: 0.34.52
+        version: 0.34.52
       pg:
         specifier: 8.23.1
         version: 8.23.1

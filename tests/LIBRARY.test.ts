@@ -91,6 +91,22 @@ describe('Libreria privata degli artefatti', () => {
     await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
   }, 120_000);
 
+  it('conferma solo il titolo effettivamente salvato anche con due comandi concorrenti', async () => {
+    const block = blockOf(await p1.send('Confronto.', artifactAnswer('Due opzioni.', compareWith('Conferma'))));
+    const titles = ['Rischio di perdita', 'Durata della conferma'];
+    const pair = await Promise.allSettled(titles.map((title) => change(p1.projectId, save(block, { title }))));
+    const [item] = (await library(p1.projectId)).entries;
+    expect(pair.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(item!.title).toBe(titles[pair.findIndex((outcome) => outcome.status === 'fulfilled')]);
+    expect(pair.find((outcome) => outcome.status === 'rejected')).toMatchObject({
+      reason: { status: 409, details: { conflictType: 'library_item_exists' } },
+    });
+    await change(p1.projectId, save(block, { title: ` ${item!.title} `, language: 'IT' }));
+    expect((await library(p1.projectId)).entries).toEqual([item]);
+    await change(p1.projectId, save(block, { title: 'Rischio', language: 'it-CH' }));
+    expect((await library(p1.projectId)).entries.map((row) => row.language).sort()).toEqual(['it', 'it-ch']);
+  }, 120_000);
+
   it('rende il contenuto disponibile al Tutor di un altro progetto solo dopo il collegamento esplicito, e solo per quel concetto, come copia locale indipendente', async () => {
     const marker = 'LIBRERIA-REUSE';
     const { block: source, item } = await savedBlock(stepsWith(marker), 'Passi da riusare');

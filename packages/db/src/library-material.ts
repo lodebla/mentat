@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { codingPlanProblem, type CodingPlan } from '@mentat/contract';
+import { Value } from '@sinclair/typebox/value';
+import { ChartControlSchema, CodingPlanSchema, codingPlanProblem, type CodingPlan } from '@mentat/contract';
 import { isProjectArchived } from './object-lifecycle';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 
@@ -37,7 +38,6 @@ const PORTABLE_VISUAL = `s.status = 'ready' AND s.retired_at IS NULL AND s.copie
 const VISUAL_COLUMNS = `s.type, s.fixed_fallback, s.source, s.svg, s.semantic_summary, s.controls, s.sampled_states, s.step_index, s.reveal_index,
   (${PORTABLE_VISUAL}) AS portable`;
 const NESTED_TYPES: readonly string[] = ['diagram', 'chart', 'interactive_chart'];
-const CONTROLLED_TYPES: readonly string[] = ['interactive_chart', 'interactive', 'animation'];
 
 const filled = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 const texts = (value: unknown, min: number): value is string[] => Array.isArray(value) && value.length >= min && value.every(filled);
@@ -48,9 +48,11 @@ function visual(row: VisualRow): LibraryVisual | null {
   if (!row.portable || !filled(row.source) || !filled(row.svg) || !filled(row.semantic_summary)) return null;
   // The published content of a fixed fallback is the fixed chart: it is copied as that chart.
   const type = row.fixed_fallback ? 'chart' : row.type;
-  const controlled = CONTROLLED_TYPES.includes(type);
+  if (type !== 'interactive_chart') return { type, summary: row.semantic_summary, source: row.source, svg: row.svg,
+    controls: null, sampledStates: null };
+  if (!Array.isArray(row.controls) || !row.controls.length || !row.controls.every((control) => Value.Check(ChartControlSchema, control))) return null;
   return { type, summary: row.semantic_summary, source: row.source, svg: row.svg,
-    controls: controlled ? row.controls : null, sampledStates: controlled ? row.sampled_states : null };
+    controls: row.controls, sampledStates: row.sampled_states };
 }
 
 function nested(rows: readonly VisualRow[]): LibraryVisual<NestedVisualType>[] | null {
@@ -90,9 +92,8 @@ export async function loadLibraryMaterial(db: Pool | PoolClient, input: { projec
   const content = block.content;
 
   if (block.type === 'coding') {
-    const plan = content as CodingPlan;
-    return rows.length === 0 && onlyKeys(content, ['type', 'objective', 'entry', 'files', 'stages']) && codingPlanProblem(plan) === undefined
-      ? { type: 'coding', summary, plan } : null;
+    return rows.length === 0 && Value.Check(CodingPlanSchema, content) && codingPlanProblem(content) === undefined
+      ? { type: 'coding', summary, plan: content } : null;
   }
   if (block.type === 'compare') {
     if (rows.length || !onlyKeys(content, ['alternatives', 'criteria', 'cells'])) return null;

@@ -68,12 +68,24 @@ export async function changeArtifactLibrary(pool: Pool, input: ChangeArtifactLib
         const data = await loadLibraryMaterial(client, { projectId, accountId, artifactId: change.artifactId, artifactVersion: change.artifactVersion });
         if (!data || !change.confirmed) return stale(change.artifactId);
         const block = ['steps','compare','predict','coding'].includes(data.type);
-        await client.query(`INSERT INTO artifact_library
+        const title = change.title.trim();
+        const language = change.language.toLowerCase();
+        const fingerprint = digest(data);
+        const saved = await client.query(`INSERT INTO artifact_library
           (id,account_id,source_project_id,static_id,block_id,source_target_id,source_revision,source_concept,source_statement,level,
            language,title,material_type,summary,content_version,fingerprint,saved_at)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) ON CONFLICT (account_id,source_project_id,fingerprint,source_target_id,source_revision,language) DO NOTHING`,
         [randomUUID(),accountId,projectId,block ? null : change.artifactId,block ? change.artifactId : null,target.id,target.revision,
-          target.title,target.statement,target.level,change.language.toLowerCase(),change.title.trim(),data.type,data.summary,change.artifactVersion,digest(data),now]);
+          target.title,target.statement,target.level,language,title,data.type,data.summary,change.artifactVersion,fingerprint,now]);
+        if (!saved.rowCount) {
+          // Equal content can come from different originals. Never silently move a pin or rename an existing entry.
+          const same = await client.query(`SELECT 1 FROM artifact_library
+            WHERE account_id=$1 AND source_project_id=$2 AND fingerprint=$3 AND source_target_id=$4 AND source_revision=$5
+              AND language=$6 AND title=$7 AND content_version=$8 AND COALESCE(static_id,block_id)=$9`,
+          [accountId,projectId,fingerprint,target.id,target.revision,language,title,change.artifactVersion,change.artifactId]);
+          if (!same.rowCount) return { kind: 'conflict', conflictType: 'library_item_exists', factId: change.artifactId,
+            message: 'Questo contenuto è già in libreria per lo stesso obiettivo e la stessa lingua. Il titolo e la versione salvati non sono cambiati.' };
+        }
       } else {
         const row = (await client.query<Row>(`SELECT * FROM available_library_material WHERE account_id=$1 AND id=$2
           AND content_version=$3 AND level=$4 AND NOT EXISTS (SELECT 1 FROM failed_library_copies f
