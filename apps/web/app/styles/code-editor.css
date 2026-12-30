@@ -53,7 +53,7 @@
 .code-stages ol { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0; padding: 0; list-style: none; }
 .code-stages button { min-inline-size: 2rem; justify-content: center; font-variant-numeric: tabular-nums; }
 .code-stages button[data-state="done"] { color: var(--success); }
-.code-stages button[data-state="active"] { color: var(--accent-text); }
+.code-stages button[data-state="failed"] { color: var(--danger); }
 .code-stages button[aria-current="step"] { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
 
 .code-files { grid-area: files; display: grid; align-content: start; gap: 0.6rem; min-inline-size: 0; overflow: auto; }
@@ -88,7 +88,11 @@
 .code-side { grid-area: side; display: grid; align-content: start; gap: 0.75rem; min-inline-size: 0; min-block-size: 0; overflow: auto; padding-inline-end: 0.15rem; }
 .code-side > section { display: grid; gap: 0.4rem; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); }
 .code-side > section.code-ask { padding: 0; border: 0; background: none; }
-.code-task details summary, .code-tests summary { cursor: pointer; }
+.code-side > *, .code-side :is(h3, p, label, pre) { min-inline-size: 0; overflow-wrap: anywhere; }
+.code-side summary { min-block-size: 1.5rem; cursor: pointer; }
+.code-practice, .code-predict small { font-size: 0.86rem; color: var(--muted); }
+.code-predict > :not(summary) { display: block; margin-block-start: 0.35rem; }
+.code-predict textarea { inline-size: 100%; resize: vertical; font: inherit; }
 .code-task details p { margin-block-start: 0.3rem; color: var(--fg); }
 .code-running { font-size: 0.86rem; color: var(--muted); }
 .code-tests ul { display: grid; gap: 0.3rem; margin: 0; padding: 0; list-style: none; }
@@ -96,7 +100,7 @@
 .code-tests li[data-state="failed"] { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .code-tests li[data-state="passed"] { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
 .code-tests summary { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-family: var(--mono); font-size: 0.82rem; }
-.code-tests summary > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.code-tests summary > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .code-tests details > :not(summary) { margin-block-start: 0.35rem; }
 .code-diagnostic { padding: 0.35rem 0.5rem; border-radius: var(--r-control); background: var(--danger-soft); color: var(--danger); font-family: var(--mono); font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -119,4 +123,7 @@
   .code-files li button { inline-size: auto; }
   .code-editor textarea.code-source { flex: none; block-size: 60vh; min-block-size: 16rem; }
 }
-@media (pointer: coarse) { .code-editor button { min-block-size: 44px; } .code-editor textarea.code-source { font-size: 16px; } }
+@media (pointer: coarse) {
+  .code-editor :is(button, summary) { min-block-size: 44px; }
+  .code-editor textarea.code-source, .code-predict textarea { font-size: 16px; }
+}

@@ -4,9 +4,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import type { CodeFile, CodeOutput, CodeRun, CodeWorkspace, CodingPlan } from '@mentat/contract';
 import { codingFilesProblem, validCodePath } from '../../../packages/contract/src/coding';
 
-type Kind = 'run' | 'test';
-/** A finished run, with the exact code it ran: results show only while the workspace still holds that code. */
-type Finished = { kind: Kind; files: readonly CodeFile[]; entry: string; ran: string; stage: number; output: CodeOutput };
+type Finished = { order: number; output: CodeOutput };
+type Printed = Finished & { file: string; prediction: string };
+const stageLabels = {
+  locked: 'non ancora raggiunta', pending: 'da verificare', checking: 'verifica in corso',
+  partial: 'verifica parziale', failed: 'test non superati', done: 'test superati',
+};
 type Form = { kind: 'new' | 'rename' | 'import'; value: string } | { kind: 'delete' } | { kind: 'restore' };
 type Line = { kind: 'in' | 'out' | 'err'; text: string };
 type Ask = { question: string; code: boolean; output: boolean };
@@ -29,8 +32,6 @@ const HELP = [
   'Il terminale lavora solo sulla copia dell\'esercizio: niente rete, niente comandi di sistema.',
 ];
 
-const sameCode = (left: readonly CodeFile[], right: readonly CodeFile[]) =>
-  left.length === right.length && left.every((file, index) => file.path === right[index]!.path && file.content === right[index]!.content);
 const clamp = (value: number, max: number) => Math.min(Math.max(0, Number.isInteger(value) ? value : 0), Math.max(0, max));
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n… (troncato)` : text);
 const tail = (text: string, max: number) => (text.length > max ? `… (troncato)\n${text.slice(-max)}` : text);
@@ -85,10 +86,12 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
   const [form, setForm] = useState<Form | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [running, setRunning] = useState<Kind | null>(null);
+  const [running, setRunning] = useState<'run' | number | null>(null);
   const [importing, setImporting] = useState(false);
-  const [lastRun, setLastRun] = useState<Finished | null>(null);
-  const [lastTest, setLastTest] = useState<Finished | null>(null);
+  const [lastRun, setLastRun] = useState<Printed | 'stale' | null>(null);
+  const [tested, setTested] = useState<Partial<Record<number, Finished>>>();
+  const [prediction, setPrediction] = useState('');
+  const order = useRef(0);
   const [terminal, setTerminal] = useState<Line[]>([{ kind: 'out', text: 'Scrivi aiuto per l\'elenco dei comandi.' }]);
   const [command, setCommand] = useState('');
   const [history, setHistory] = useState<string[]>([]);
@@ -123,19 +126,22 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
   }, [workspace]);
   useLayoutEffect(() => { terminalRef.current?.scrollTo({ top: terminalRef.current.scrollHeight }); }, [terminal]);
 
-  const isFresh = (finished: Finished | null): finished is Finished =>
-    !!finished && finished.entry === workspace.entry && sameCode(finished.files, workspace.files);
-  const run = isFresh(lastRun) ? lastRun : null;
-  const test = isFresh(lastTest) && lastTest.stage === shownStage ? lastTest : null;
-  const stale = (!!lastRun && !run) || (!!lastTest && !isFresh(lastTest));
+  const run = running === 'run' || lastRun === 'stale' ? null : lastRun;
+  const test = running === shownStage ? undefined : tested?.[shownStage];
+  const latest = test && (!run || test.order > run.order) ? test : run;
+  const noVerdict = test && !test.output.results.length;
   const current = plan.stages[shownStage];
   const resultOf = (name: string) => test?.output.results.find((result) => result.name === name);
-  const allPassed = (index: number) => {
-    const tests = plan.stages[index]?.tests ?? [];
-    return isFresh(lastTest) && lastTest.stage === index && tests.length > 0
-      && tests.every((spec) => lastTest.output.results.some((result) => result.name === spec.name && result.passed));
-  };
-  const stagePassed = allPassed(stage);
+  function stageState(index: number) {
+    if (index > stage) return 'locked';
+    if (running === index) return 'checking';
+    const results = tested?.[index]?.output.results;
+    if (!results?.length) return 'pending';
+    if (results.some((result) => !result.passed)) return 'failed';
+    return plan.stages[index]!.tests.every((spec) => results.some((result) => result.name === spec.name)) ? 'done' : 'partial';
+  }
+  const stagePassed = shownStage === stage && stageState(stage) === 'done';
+  const review = stagePassed && stage === lastStage ? plan.stages.findIndex((_, index) => stageState(index) !== 'done') : -1;
   const starter = active ? plan.files.find((file) => file.path === active.path) : undefined;
   const busy = running !== null || importing;
 
@@ -149,6 +155,12 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     if (nextProblem && !codingFilesProblem(base.files, base.entry)) { setProblem(nextProblem); return false; }
     setProblem(null);
     setNotice(null);
+    // Files are replaced on edit. Saving a version or reaching another stage preserves their identity.
+    if (next.files !== base.files || next.entry !== base.entry) {
+      setTested(undefined);
+      setLastRun((previous) => previous ? 'stale' : null);
+      setPrediction('');
+    }
     if (form?.kind === 'restore' || form?.kind === 'delete') setForm(null);
     const updated = { version: base.version, files: next.files, entry: next.entry, stage: next.stage };
     workspaceRef.current = updated;
@@ -189,13 +201,14 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     if (active) selectionRef.current = { path: active.path, start: target.selectionStart, end: target.selectionEnd };
   }
 
-  /** Runs through `onRun` only; the answer is kept only if the same code is still in the workspace. */
-  async function execute(kind: Kind, input: CodeRun, stageIndex: number): Promise<CodeOutput | null> {
-    if (busyRef.current) return null;
+  async function execute(input: CodeRun, command: string) {
+    if (busyRef.current) { print({ kind: 'err', text: 'Un’esecuzione è già in corso.' }); return; }
+    print({ kind: 'in', text: command });
     const runProblem = codingFilesProblem(input.files, input.entry);
-    if (runProblem) { setProblem(runProblem); print({ kind: 'err', text: runProblem }); return null; }
+    if (runProblem) { setProblem(runProblem); print({ kind: 'err', text: runProblem }); return; }
+    const testing = input.tests.length > 0;
     busyRef.current = true;
-    setRunning(kind);
+    setRunning(testing ? shownStage : 'run');
     setNotice(null);
     setProblem(null);
     const startPlan = planRef.current;
@@ -208,32 +221,39 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     } finally {
       busyRef.current = false;
     }
-    if (!liveRef.current) return null;
+    if (!liveRef.current) return;
     setRunning(null);
     const now = workspaceRef.current;
-    if (planRef.current !== startPlan || now.entry !== entry || !sameCode(now.files, input.files)) {
+    if (planRef.current !== startPlan || now.entry !== entry || now.files !== input.files) {
       const message = 'Il codice è cambiato durante l\'esecuzione: risultato scartato. Esegui di nuovo.';
       setNotice(message);
       print({ kind: 'err', text: message });
-      return null;
+      return;
     }
-    const finished: Finished = { kind, files: input.files, entry, ran: input.entry, stage: stageIndex, output };
-    if (kind === 'run') setLastRun(finished); else setLastTest(finished);
-    return output;
+    const finished = { order: ++order.current, output };
+    if (testing) {
+      // Each attempt replaces one stage. Separate runs of individual cases never add up to a suite.
+      setTested((previous) => ({ ...previous, [shownStage]: finished }));
+    } else {
+      const main = input.entry === entry;
+      setLastRun({ ...finished, file: input.entry, prediction: main ? prediction.trim() : '' });
+      if (main) setPrediction('');
+    }
+    print(...outputLines(output));
   }
 
-  async function runEntry(file = workspace.entry) {
-    print({ kind: 'in', text: `run ${file}` });
-    const output = await execute('run', { entry: file, files: workspace.files, tests: [] }, shownStage);
-    if (output) print(...outputLines(output));
+  function runEntry(file = workspace.entry) {
+    return execute({ entry: file, files: workspace.files, tests: [] }, `run ${file}`);
   }
 
-  async function runTests(only?: string) {
-    const tests = (current?.tests ?? []).filter((spec) => !only || spec.name === only);
-    print({ kind: 'in', text: only ? `test ${only}` : 'test' });
-    if (!tests.length) { print({ kind: 'err', text: only ? `Nessun test si chiama «${only}» in questa tappa.` : 'Questa tappa non ha test.' }); return; }
-    const output = await execute('test', { entry: workspace.entry, files: workspace.files, tests: tests.map(({ name, source }) => ({ name, source })) }, shownStage);
-    if (output) print(...outputLines(output));
+  function runTests(only?: string) {
+    const tests = only ? current?.tests.filter((spec) => spec.name === only) : current?.tests;
+    const command = `${only ? `test ${only}` : 'test'} · tappa ${shownStage + 1}`;
+    if (!tests?.length) {
+      print({ kind: 'in', text: command }, { kind: 'err', text: only ? `Nessun test si chiama «${only}» in questa tappa.` : 'Questa tappa non ha test.' });
+      return;
+    }
+    return execute({ entry: workspace.entry, files: workspace.files, tests }, command);
   }
 
   function onTerminal(event: FormEvent) {
@@ -243,8 +263,8 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     setHistoryAt(null);
     if (!text) return;
     setHistory((previous) => [...previous.slice(-49), text]);
-    const [name = '', ...args] = text.split(/\s+/);
-    const argument = args.join(' ');
+    const name = text.split(/\s/, 1)[0]!;
+    const argument = text.slice(name.length).trimStart();
     switch (name) {
       case 'aiuto': case 'help':
         print({ kind: 'in', text }, ...HELP.map((line) => ({ kind: 'out' as const, text: line })));
@@ -261,11 +281,9 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
         return;
       }
       case 'run':
-        if (busyRef.current) { print({ kind: 'err', text: 'Un\'esecuzione è già in corso.' }); return; }
         void runEntry(argument || workspace.entry);
         return;
       case 'test':
-        if (busyRef.current) { print({ kind: 'err', text: 'Un\'esecuzione è già in corso.' }); return; }
         void runTests(argument || undefined);
         return;
       default:
@@ -335,7 +353,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
   }
 
   function advance() {
-    if (!stagePassed || stage >= lastStage) return;
+    if (busyRef.current || !stagePassed || stage >= lastStage) return;
     if (commit({ ...workspace, stage: stage + 1 })) setViewed(stage + 1);
   }
 
@@ -351,7 +369,6 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
       const origin = !starter ? 'File aggiunto alla mia copia' : starter.content === active.content ? 'File iniziale non modificato' : 'File modificato rispetto al codice iniziale';
       parts.push(`${origin}: ${active.path} (righe ${firstLine}–${lastLine})\n--- inizio codice ---\n${cut(text, MAX_EXCERPT)}\n--- fine codice ---`);
     }
-    const latest = test ?? run;
     if (draft.output && latest) parts.push(`Ultimo risultato:\n${outputExcerpt(latest.output)}`);
     return parts.join('\n\n');
   }
@@ -363,20 +380,21 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
       <header className="code-head">
         <div>
           <h2 id={`${id}-objective`}>{plan.objective}</h2>
+          <p className="code-practice" data-testid="code-editor-practice">Esercitazione senza voto. I risultati valgono solo per il codice attuale.</p>
           {readOnly && <p className="code-readonly" data-testid="code-editor-readonly">Sola lettura: puoi leggere ed eseguire, non modificare.</p>}
         </div>
         {plan.stages.length > 0 && (
           <nav className="code-stages" aria-label="Tappe">
-            <span data-testid="code-editor-progress">Tappa {stage + 1} di {plan.stages.length}</span>
+            <span data-testid="code-editor-progress">Tappa {shownStage + 1} di {plan.stages.length}</span>
             <ol>
-              {plan.stages.map((_, index) => (
-                <li key={index}>
+              {plan.stages.map((_, index) => {
+                const state = stageState(index);
+                return <li key={index}>
                   <button type="button" className="ghost small" data-testid={`code-editor-stage-${index}`} aria-current={index === shownStage ? 'step' : undefined}
-                    data-state={index < stage ? 'done' : index === stage ? 'active' : 'locked'} disabled={index > stage}
-                    aria-label={`Tappa ${index + 1}${index < stage ? ', completata' : index > stage ? ', non ancora raggiunta' : ', in corso'}`}
+                    data-state={state} disabled={index > stage} aria-label={`Tappa ${index + 1}, ${stageLabels[state]}`}
                     onClick={() => setViewed(index)}>{index + 1}</button>
-                </li>
-              ))}
+                </li>;
+              })}
             </ol>
           </nav>
         )}
@@ -455,18 +473,25 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
       <div className="code-side">
         {current && (
           <section className="code-task" aria-labelledby={`${id}-task`} data-testid="code-editor-task">
-            <h3 id={`${id}-task`}>Tappa {shownStage + 1}{shownStage < stage ? ' (completata)' : ''}</h3>
+            <h3 id={`${id}-task`}>Tappa {shownStage + 1}</h3>
             <p>{current.task}</p>
-            <details data-testid="code-editor-hint"><summary>Mostra un suggerimento</summary><p>{current.hint}</p></details>
+            <details key={shownStage} data-testid="code-editor-hint"><summary>Mostra un suggerimento</summary><p>{current.hint}</p></details>
           </section>
         )}
 
+        <details className="code-predict" data-testid="code-editor-predict">
+          <summary>Prevedi l’output (facoltativo)</summary>
+          <label htmlFor={`${id}-prediction`}>Che cosa stamperà {workspace.entry} e perché?</label>
+          <textarea id={`${id}-prediction`} data-testid="code-editor-prediction" rows={2} maxLength={240} value={prediction}
+            autoComplete="off" spellCheck={false} disabled={busy} aria-describedby={`${id}-privacy`} onChange={(event) => setPrediction(event.target.value)} />
+          <small id={`${id}-privacy`}>Resta solo qui. Se cambi il codice, la previsione si cancella.</small>
+        </details>
         <div className="code-run actions">
           <button type="button" className="primary" data-testid="code-editor-run" disabled={busy} aria-busy={running === 'run'} onClick={() => void runEntry()}>Esegui</button>
-          <button type="button" className="secondary" data-testid="code-editor-test" disabled={busy || !current?.tests.length} aria-busy={running === 'test'} onClick={() => void runTests()}>Verifica i test</button>
+          <button type="button" className="secondary" data-testid="code-editor-test" disabled={busy || !current?.tests.length} aria-busy={typeof running === 'number'} onClick={() => void runTests()}>Verifica i test</button>
           {!ask && <button type="button" className="secondary" data-testid="code-editor-ask" disabled={readOnly || busy}
-            onClick={() => setAsk({ question: '', code: true, output: !!(test ?? run) })}>Chiedi al Tutor</button>}
-          {running && <span role="status" className="code-running" data-testid="code-editor-running">{running === 'run' ? 'Esecuzione in corso…' : 'Test in corso…'}</span>}
+            onClick={() => setAsk({ question: '', code: true, output: !!latest })}>Chiedi al Tutor</button>}
+          {running !== null && <span role="status" className="code-running" data-testid="code-editor-running">{running === 'run' ? 'Esecuzione in corso…' : `Verifica della tappa ${running + 1} in corso…`}</span>}
         </div>
         {ask && <section className="code-ask" aria-labelledby={`${id}-ask`}>
             <form onSubmit={(event) => { event.preventDefault(); if (ask.question.trim()) { onFeedback(askDraft(ask)); setAsk(null); } }} data-testid="code-editor-ask-form">
@@ -475,7 +500,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
                 onChange={(event) => setAsk({ ...ask, question: event.target.value })} />
               <label><input type="checkbox" checked={ask.code} data-testid="code-editor-ask-code" onChange={(event) => setAsk({ ...ask, code: event.target.checked })} />
                 Includi {selectionRef.current?.path === active?.path && (selectionRef.current?.end ?? 0) > (selectionRef.current?.start ?? 0) ? 'il codice selezionato' : `il file ${active?.path ?? ''}`} (al massimo {MAX_EXCERPT} caratteri)</label>
-              <label><input type="checkbox" checked={ask.output} disabled={!(test ?? run)} data-testid="code-editor-ask-output" onChange={(event) => setAsk({ ...ask, output: event.target.checked })} />Includi un riassunto dell&apos;ultimo risultato</label>
+              <label><input type="checkbox" checked={ask.output} disabled={!latest} data-testid="code-editor-ask-output" onChange={(event) => setAsk({ ...ask, output: event.target.checked })} />Includi un riassunto dell&apos;ultimo risultato</label>
               <small>Prima dell&apos;invio vedrai il messaggio completo.</small>
               <div className="actions">
                 <button type="submit" className="primary small" data-testid="code-editor-ask-submit" disabled={!ask.question.trim()}>Prepara il messaggio</button>
@@ -486,13 +511,14 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
         </section>}
         {current && current.tests.length > 0 && (
           <section aria-labelledby={`${id}-tests`} className="code-tests">
-            <h3 id={`${id}-tests`}>Test{test ? ` · ${test.output.results.filter((result) => result.passed).length} di ${current.tests.length} superati` : ''}</h3>
+            <h3 id={`${id}-tests`} aria-live="polite">Test{noVerdict ? ' non eseguiti' : test ? ` · ${test.output.results.filter((result) => result.passed).length} di ${current.tests.length} superati` : ''}</h3>
+            {noVerdict && <p role="alert" className="code-diagnostic">{test.output.error}</p>}
             <ul data-testid="code-editor-tests">
               {current.tests.map((spec) => {
                 const result = resultOf(spec.name);
                 const state = !result ? 'pending' : result.passed ? 'passed' : 'failed';
                 return (
-                  <li key={spec.name} data-state={state} data-testid={`code-editor-test-${spec.name}`}>
+                  <li key={`${shownStage}:${spec.name}`} data-state={state} data-testid={`code-editor-test-${spec.name}`}>
                     <details open={state === 'failed'}>
                       <summary>
                         <span>{spec.name}</span>
@@ -505,22 +531,34 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
                 );
               })}
             </ul>
-            {shownStage === stage && stagePassed && (stage < lastStage
-              ? <button type="button" className="primary" data-testid="code-editor-advance" disabled={readOnly} onClick={advance}>Vai alla tappa {stage + 2}</button>
-              : <p role="status" data-testid="code-editor-complete">Tutti i test dell&apos;ultima tappa sono superati.</p>)}
+            {stagePassed && stage < lastStage && (
+              <button type="button" className="primary" data-testid="code-editor-advance" disabled={readOnly || busy} onClick={advance}>Vai alla tappa {stage + 2}</button>
+            )}
+            {stagePassed && stage === lastStage && (review < 0
+              ? <p role="status" data-testid="code-editor-complete">{lastStage === 0 ? 'Tutti i test superati.' : `Test superati in tutte le ${plan.stages.length} tappe.`}</p>
+              : <>
+                  <p role="status">Tappa {review + 1}: {stageState(review) === 'failed' ? 'un test non è passato.' : 'manca una verifica completa su questo codice.'}</p>
+                  <button type="button" className="secondary small" data-testid="code-editor-review" onClick={() => setViewed(review)}>Rivedi la tappa {review + 1}</button>
+                </>)}
             {shownStage < stage && <button type="button" className="ghost small" onClick={() => setViewed(stage)}>Torna alla tappa {stage + 1}</button>}
           </section>
         )}
 
         <section aria-labelledby={`${id}-output`} className="code-output" data-testid="code-editor-output">
-          <h3 id={`${id}-output`}>Output{run && run.ran !== run.entry ? ` di ${run.ran}` : ''}</h3>
-          {stale && <p className="code-stale" data-testid="code-editor-stale">Il codice è cambiato: esegui di nuovo per vedere i risultati aggiornati.</p>}
+          <h3 id={`${id}-output`}>Output{run ? ` di ${run.file}` : ''}</h3>
+          {lastRun === 'stale' && running !== 'run' && <p className="code-stale" data-testid="code-editor-stale">Il codice è cambiato. Premi Esegui per aggiornare l’output.</p>}
           {run ? (
             <>
+              {run.prediction && <>
+                <p>La tua previsione</p>
+                <pre className="code-pre" data-testid="code-editor-expected">{run.prediction}</pre>
+                <p>Risultato effettivo</p>
+              </>}
               <pre className="code-pre" data-testid="code-editor-log">{tail(run.output.log, MAX_SHOWN_LOG) || '(nessun output)'}</pre>
               {run.output.error && <p className="code-diagnostic" data-testid="code-editor-error">{run.output.error}</p>}
+              {run.prediction && !run.output.error && <p>Quale riga spiega il risultato?</p>}
             </>
-          ) : !stale && <p className="code-empty">Premi Esegui per vedere che cosa stampa il programma.</p>}
+          ) : !lastRun && running !== 'run' && <p className="code-empty">Premi Esegui per vedere che cosa stampa il programma.</p>}
         </section>
 
         <section aria-labelledby={`${id}-terminal`} className="code-terminal">

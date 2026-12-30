@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-11
+lastUpdated: 2026-12-30
 knowledge:
   - intent
   - observed
@@ -260,6 +260,10 @@ L'item ammesso è congelato: nuove fonti non lo cambiano.
 ## Esercitarsi nella chat (CODELAB)
 
 L’editor è per fare pratica. Le prove sono visibili, non danno voti né aggiornano la memoria. Il blocco del Tutor contiene i file iniziali. Ogni sessione conserva una copia privata con la tappa raggiunta. Il ripristino cambia la versione della copia: un’altra scheda non può sovrascriverla con il salvataggio precedente.
+
+La tappa raggiunta non certifica il codice attuale. «Verifica i test» controlla solo la tappa mostrata. Nel terminale `test nome` prova un singolo caso. Ogni verifica sostituisce la precedente di quella tappa: per superarla occorre verificare tutti i suoi casi insieme. Puoi cambiare tappa o salvare senza perdere i risultati. Se modifichi un file, cambi il principale o riapri la copia, devi verificarla di nuovo. Dopo l’ultima tappa puoi tornare ai casi precedenti ancora da controllare. Nessuna prova parte da sola.
+
+Prima di «Esegui» puoi prevedere che cosa stamperà il file principale e spiegare perché. L’editor mostra la previsione accanto alla stampa di quella sola esecuzione. Verificare i test o eseguire un altro file non la usa. La previsione resta nella finestra, non viene salvata, esportata o inclusa nella bozza per il Tutor. Se cambi il codice si cancella.
 
 Si può copiare un file dal repository nell’esercizio senza modificare l’originale. Se nel frattempo cambi il percorso, il file attivo o il codice, la risposta non aggiunge il file: chiedi la copia di nuovo. Se scrivi dopo aver chiesto di eliminare o ripristinare un file, devi confermare la nuova scelta da capo.
 
