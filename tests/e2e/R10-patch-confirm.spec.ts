@@ -12,7 +12,10 @@ const provider = createServer((request, response) => {
     const isPatch = body.includes('propose_roadmap_patch');
     const concepts = [{ id: 'join', title: 'Join SQL', estimatedMinutes: 30, prerequisiteIds: [] }, { id: 'old', title: 'Vecchio nodo', estimatedMinutes: 30, prerequisiteIds: [] }];
     const proposal = { version: '1', concepts, targets: concepts.flatMap((node) => [1, 2, 3].map((n) => ({ id: `${node.id}-${n}`, conceptId: node.id, revision: '1', statement: `${node.title} ${n}`, requiredLevel: 2 }))), performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['join', 'old'] }] };
-    const patch = { operations: [{ type: 'add_concept', concept: { id: 'subquery', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] }, targets: [1, 2, 3].map((n) => ({ id: `s${n}`, revision: '1', statement: `Sottoquery ${n}`, requiredLevel: 2 })) }, { type: 'add_prerequisite', conceptId: 'join', prerequisiteId: 'subquery' }, { type: 'remove_concept', conceptId: 'old' }] };
+    const patch = { operations: [{ type: 'add_concept', concept: { id: 'subquery', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] }, targets: [1, 2, 3].map((n) => ({ id: `s${n}`, revision: '1', statement: `Sottoquery ${n}`, requiredLevel: 2 })) }, { type: 'add_prerequisite', conceptId: 'join', prerequisiteId: 'subquery' }, { type: 'remove_concept', conceptId: 'old' },
+      { type: 'update_target', targetId: 'join-1', change: { kind: 'same_objective', statement: 'Scegliere una join', requiredLevel: 2 } },
+      { type: 'update_target', targetId: 'join-1', change: { kind: 'same_objective', statement: 'Motivare la scelta della join', requiredLevel: 3 } },
+    ] };
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ id: 'proposal', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: isPatch ? 'propose_roadmap_patch' : 'propose_roadmap', arguments: JSON.stringify(isPatch ? patch : proposal) } }] }, finish_reason: null }] })}\n\n`);
     response.write('data: {"id":"proposal","object":"chat.completion.chunk","created":1,"model":"browser-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -79,6 +82,12 @@ test('confirms the whole patch once from the main card and shows the removed nod
   const card = page.getByRole('region', { name: 'Modifica della roadmap', exact: true });
   await expect.poll(async () => (await roadmap()).roadmapPatch?.status).toBe('proposed');
   await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
+  const changes = card.getByRole('listitem').filter({ hasText: 'Scegliere una join' });
+  await expect(changes).toHaveCount(2);
+  await expect(changes.nth(0)).toContainText('Join SQL 1');
+  await expect(changes.nth(0)).not.toContainText('Motivare la scelta della join');
+  await expect(changes.nth(1)).toContainText('Motivare la scelta della join');
+  await expect(changes.nth(1)).toContainText('livello 3');
   // Nothing changes before the confirmation.
   expect((await roadmap()).roadmap.version).toBe(approvedVersion);
   // A second tab on the same project, kept open without reloads, follows the confirmed facts over SSE.
@@ -95,6 +104,8 @@ test('confirms the whole patch once from the main card and shows the removed nod
   await expect(card.getByText(`Modifica applicata: roadmap alla versione ${approvedVersion + 1}.`, { exact: false })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
   await expect(otherNodes.getByRole('button', { name: /^Sottoquery:/ })).toBeVisible();
+  await expect(other.getByRole('button', { name: /Modifica della roadmap in attesa/ })).toHaveCount(0);
+  await expect(other.getByText('Repository importato e snapshot disponibile.')).toHaveCount(0);
   await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toHaveCount(0);
   await expect(other.getByRole('region', { name: 'Archiviati' }).getByText('Vecchio nodo', { exact: true })).toBeVisible();
   await other.close();
@@ -111,5 +122,6 @@ test('confirms the whole patch once from the main card and shows the removed nod
   // The confirmation survives a reload: still one new version, no second confirmation offered.
   await page.reload();
   await expect(page.getByRole('region', { name: 'Archiviati' }).getByText('Vecchio nodo', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Modifica della roadmap in attesa/ })).toHaveCount(0);
   expect((await roadmap()).roadmap.version).toBe(approvedVersion + 1);
 });

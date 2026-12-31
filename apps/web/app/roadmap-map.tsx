@@ -6,6 +6,7 @@ import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@ment
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
+import { patchDecision } from './roadmap-patch-state';
 import { learnedObjectives } from './project-state';
 import { chatExercise, chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
@@ -549,7 +550,9 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     else window.history.pushState({ mentatTrail: [...trail, screenOnView] }, '', url);
   }, [hasProposal, screenOnView, snapshot.projectId]);
   if (!proposal) return null;
-  const preview = snapshot.roadmapPatch?.status === 'proposed' ? snapshot.roadmapPatch.preview : null;
+  const decision = patchDecision(snapshot.roadmap, snapshot.roadmapPatch);
+  const pendingPatch = decision === 'applied' ? undefined : snapshot.roadmapPatch;
+  const preview = pendingPatch?.status === 'proposed' && decision !== 'stale' ? pendingPatch.preview : null;
   const changes: Record<string, string> = {};
   if (preview) {
     for (const item of preview.concepts) {
@@ -781,7 +784,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         {inNextChoice && <button type="button" onClick={() => setView('next')}>Torna alla scelta</button>}
         {/* The overview carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
         <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => inNextChoice ? leaveNextChoice() : setView('study')}><Icon name="chat" />Apri conversazione</button>
-        {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
+        {pendingPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {pendingPatch.version}</button>}
       </div>
       <ul className="roadmap-node-list" aria-label="Nodi della roadmap">{displayed.concepts.map((item) => {
         const state = states[item.id]!;
@@ -890,11 +893,15 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 setView('project');
                 onReview({ projectId: snapshot.projectId, plan });
               }} />}
-              {!sideShown && snapshot.roadmapPatch && snapshot.roadmapPatch.status !== 'applied' && <section className="thread-card" data-level="proposal" aria-label="Modifica della roadmap in attesa" data-testid="study-patch-card">
+              {!sideShown && pendingPatch && <section className="thread-card" data-level="proposal" aria-label="Modifica della roadmap in attesa" data-testid="study-patch-card">
                 <span className="thread-card-icon" aria-hidden="true"><Icon name="bell" /></span>
                 <div className="thread-card-body">
-                  <p className="thread-card-title">Modifica della roadmap (proposta {snapshot.roadmapPatch.version})</p>
-                  <p className="thread-card-text">{snapshot.roadmapPatch.status === 'proposed' ? 'Da confermare: nulla cambia finché non la confermi.' : snapshot.roadmapPatch.status === 'pending' ? 'In preparazione.' : 'Non riuscita: puoi chiederne un’altra.'}</p>
+                  <p className="thread-card-title">Modifica della roadmap (proposta {pendingPatch.version})</p>
+                  <p className="thread-card-text">{decision === 'blocked' ? 'Da correggere: controlla gli impedimenti.'
+                    : decision === 'stale' ? 'La roadmap è cambiata. Chiedi una nuova modifica.'
+                    : decision === 'pending' ? 'In preparazione.'
+                    : decision === 'failed' ? 'Non riuscita: puoi chiederne un’altra.'
+                    : 'Da confermare: nulla cambia finché non la confermi.'}</p>
                 </div>
                 <button type="button" data-testid={`study-patch-open-${snapshot.projectId}`} onClick={() => chooseSide(true)}>Apri la proposta</button>
               </section>}
@@ -916,7 +923,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <div className="roadmap-study-side">
             <StudyPractice key={`${activeSessionId}:${active}`} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
             <AttachmentsView snapshot={snapshot} client={client} />
-            <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
+            <RoadmapPatchCard key={snapshot.projectId} snapshot={snapshot} client={client} onReload={onReload} />
           </div>
         </aside>}
         </div>

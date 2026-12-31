@@ -495,7 +495,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
       } else if (event.type === 'repository_reference_refresh_failed') {
         setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
-      } else if (event.type === 'performances_confirmed' || event.type === 'roadmap_approved') {
+      } else if (event.type === 'performances_confirmed' || event.type === 'roadmap_approved' || event.type === 'roadmap_patch_applied') {
         setMessage('');
       } else if (event.type === 'performance_proposal_accepted' || event.type === 'performance_proposal_completed'
         || event.type === 'roadmap_generation_accepted' || event.type === 'roadmap_generation_completed') {

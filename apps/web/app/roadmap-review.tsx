@@ -22,6 +22,7 @@ const ISSUE_TEXT: Readonly<Record<string, string>> = {
   target_count_outside_recommended_range: 'Obiettivi per nodo fuori dall’intervallo consigliato (3–7)',
   duration_outside_recommended_range: 'Durata fuori dall’intervallo consigliato (20–45 minuti)',
   unused_concept: 'Nodo che non serve a nessuna competenza',
+  cycle: 'I prerequisiti formano un ciclo. Controlla i collegamenti di questi nodi',
   performance_without_required_concepts: 'Competenza non coperta da alcun nodo',
   duplicate_normalized_title: 'Titoli di nodo quasi identici',
   unverified_code_reference: 'Riferimento al codice rimosso: non verificato nel repository',
@@ -32,7 +33,7 @@ const ISSUE_TEXT: Readonly<Record<string, string>> = {
 type RoadmapIssue = NonNullable<ProjectSnapshot['roadmap']>['issues'][number];
 
 /** One line per kind of finding, naming the concepts it touches, instead of one identical line per concept. */
-function groupedIssues(issues: readonly RoadmapIssue[], titles: ReadonlyMap<string, string>): { key: string; text: string }[] {
+export function groupedIssues(issues: readonly RoadmapIssue[], titles: ReadonlyMap<string, string>): { key: string; text: string }[] {
   const groups = new Map<string, { text: string; names: string[]; count: number }>();
   for (const issue of issues) {
     const key = ISSUE_TEXT[issue.code] ? issue.code : `${issue.code}:${issue.message}`;

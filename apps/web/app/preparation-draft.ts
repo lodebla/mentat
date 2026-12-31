@@ -1,6 +1,6 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { UuidSchema, UuidV7Schema, type ProjectSnapshot, type TargetPerformance } from '@mentat/contract';
+import { UuidSchema, UuidV7Schema, type ConfirmRoadmapPatch, type ProjectSnapshot, type RequestRoadmapPatch, type TargetPerformance } from '@mentat/contract';
 
 const text = Type.String({ maxLength: 5000 });
 export const GoalDraftSchema = Type.Object({
@@ -29,7 +29,7 @@ export function readTabDraft<S extends TSchema>(key: string, schema: S): Static<
   }
 }
 
-export function saveTabDraft(key: string, value: Static<typeof GoalDraftSchema> | PerformanceDraft | null): boolean {
+export function saveTabDraft(key: string, value: Static<typeof GoalDraftSchema> | PerformanceDraft | RequestRoadmapPatch | ConfirmRoadmapPatch | null): boolean {
   try {
     if (value === null) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify(value));
