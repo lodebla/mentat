@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # main accepts only the exact SHA already certified by mentat/full-ci.
+    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
 
@@ -14,8 +16,10 @@ env:
   MENTAT_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
 jobs:
-  # Fast answer: types, lint and the unit tests (no web build, no browser).
+  # Build once, only after the faster checks pass.
   checks:
+    # Internal node branches already run on push; retain PR coverage for forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'node/')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -45,12 +49,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      # The pg call sites against a scratch database migrated on the job's Postgres service; typecheck and lint stay database-free.
-      - run: pnpm sql:check
       - run: pnpm test --project unit
+      - run: pnpm sql:check
+      - run: pnpm --filter @mentat/web build
+        env:
+          NEXT_DIST_DIR: .next-test-build-ci
+          NODE_ENV: production
+      - run: tar -C apps/web --exclude=.next-test-build-ci/cache -cf web.tar .next-test-build-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-${{ github.run_id }}
+          path: web.tar
+          overwrite: true
+          retention-days: 1
 
-  # Real web, worker and database per test file. Shards run side by side; each builds the web app once.
+  # Only the compiled app is shared. Each file keeps its own server, worker and database.
   integration:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -68,12 +83,29 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - &download-web
+        uses: actions/download-artifact@v4
+        with:
+          name: web-${{ github.run_id }}
+      - &extract-web
+        run: tar -C apps/web -xf web.tar
       # Some integration tests (G22, I16–I24, F23, F25, V11) drive Chromium.
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test --project integration --shard=${{ matrix.shard }}/3
+      - run: pnpm test --project integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          MENTAT_TEST_WEB_BUILD_DIR: .next-test-build-ci
+          MENTAT_WEIGHTED_SHARDS: '1'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: integration-results.json
+          retention-days: 7
+          if-no-files-found: error
 
   # Playwright specs, one isolated instance per file.
   e2e:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -91,8 +123,12 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - *download-web
+      - *extract-web
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e --shard=${{ matrix.shard }}/2
+        env:
+          MENTAT_TEST_WEB_BUILD_DIR: .next-test-build-ci
       # Traces of failed specs (Playwright keeps them only on failure), to inspect a red that passes on re-run.
       - if: failure()
         uses: actions/upload-artifact@v4

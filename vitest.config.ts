@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import { integrationShards } from './scripts/integration-shards.js';
 
 // Two projects. `unit`: pure functions and package-level tests, no web build. `integration`: real web, worker and database per file,
 // with one production build of the web app per run. `pnpm test` runs both; `--project unit` or `--project integration` selects one.
 export default defineConfig({
   test: {
+    ...(process.env.MENTAT_WEIGHTED_SHARDS === '1' ? integrationShards() : {}),
     testTimeout: 30_000,
     hookTimeout: 90_000,
     maxWorkers: 2,
