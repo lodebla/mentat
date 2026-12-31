@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import type { StudyStep } from './session-choice';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -78,11 +79,10 @@ function sendPretestAction(client: MentatClient, projectId: string, pretest: Pre
 }
 
 /**
- * `startHere`: «Parti da qui», which also opens the study view once the change is confirmed.
  * After «Non lo so» the next question comes by itself: there is no answer to look at, so «Prossima domanda» would be an empty step.
  * «Spiegami di nuovo questo» still waits for the learner, and a failed advance leaves «Prossima domanda» to retry.
  */
-export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', startHere: boolean, onConfirmation: (message: string) => void) => Promise<string> }) {
+export function PretestPanel({ snapshot, step, inConversation, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; step: StudyStep | null; inConversation?: boolean; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', onConfirmation: (message: string) => void) => Promise<string> }) {
   const [working, setWorking] = useState<PretestAction>();
   const [message, setMessage] = useState('');
   const busy = working !== undefined;
@@ -124,13 +124,16 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
   const advancing = advance !== undefined && !message;
   if (!pretest || !proposal) return null;
   const title = (conceptId: string) => proposal.concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
-  const available = snapshot.focus.availability.filter((entry) => entry.availability !== 'locked');
+  const available = pretest.status === 'skipped' ? snapshot.focus.availability.filter((entry) => entry.availability !== 'locked') : [];
   const current = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest.currentExerciseId);
   const open = current && (current.phase === 'awaiting_answer' || current.phase === 'difficulty_pending' || current.phase === 'evaluating');
   const restart = <div className="actions"><button type="button" className="ghost" data-testid={`pretest-restart-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => void choose('start')}><Icon name="repeat" />Rifai il pretest</button></div>;
   const locked = (conceptId: string) => snapshot.focus.availability.find((item) => item.conceptId === conceptId)?.availability === 'locked';
-  const pick = (conceptId: string, startHere = false) => {
-    void onChoose(conceptId, locked(conceptId) ? 'learner_request' : 'recommendation', startHere, setChoiceMessage).then((outcome) => { if (outcome) setChoiceMessage(outcome); });
+  const proposalNode = step?.source === 'pretest' ? step : null;
+  const resume = step?.source === 'active' || step?.source === 'paused' ? step : null;
+  const alternatives = pretest.status === 'concluded' ? proposal.concepts.filter((concept) => concept.id !== (proposalNode ?? resume)?.nodeId) : [];
+  const pick = (conceptId: string) => {
+    void onChoose(conceptId, locked(conceptId) ? 'learner_request' : 'recommendation', setChoiceMessage).then((outcome) => { if (outcome) setChoiceMessage(outcome); });
   };
   return <section className="assessment-panel pretest-panel" aria-label="Pretest" data-status={pretest.status}>
     <div className="assessment-head">
@@ -169,7 +172,15 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       {/* A pretest that ended by itself keeps its last question: its outcome comes before the summary. */}
       {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} showQuestion />}
       <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? `Pretest concluso dopo ${pretest.limit} risposte.` : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
-      {pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" className="primary" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui<Icon name="arrowRight" /></button></p>}
+      {proposalNode && pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">
+        Proposta: {proposalNode.title}. {pretest.proposal.reason}{' '}
+        <button type="button" className={inConversation ? 'primary' : 'secondary'} data-testid={`pretest-start-here-${proposalNode.nodeId}`} onClick={() => pick(proposalNode.nodeId)}>Parti da qui<Icon name="arrowRight" /></button>
+      </p>}
+      {resume && <p className="assessment-lead">{resume.source === 'active' ? 'Stai studiando' : 'Hai messo in pausa'} <strong>{resume.title}</strong>.</p>}
+      {resume && pretest.proposal && resume.nodeId !== pretest.proposal.conceptId && <details>
+        <summary>Perché il pretest propone {title(pretest.proposal.conceptId)}?</summary>
+        <p>{pretest.proposal.reason}</p>
+      </details>}
       {(pretest.answered > 0 || pretest.orientations.length > 0) && <p className="muted">Il pretest indica il livello di partenza. Qui vedi le prove ancora valide, anche quelle precedenti. Solo gli esercizi fuori dal pretest contano per gli obiettivi appresi e i ripassi.</p>}
       <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => {
         const classification = pretest.classifications[target.id];
@@ -180,8 +191,12 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
           {basis && <small className="muted">La domanda sulle basi verifica solo questo obiettivo, non l’intero nodo.</small>}
         </li>;
       })}</ul>
-      <p className="muted">Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>
-      <ul className="assessment-nodes" aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" data-testid={`pretest-other-node-${concept.id}`} onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button></li>)}</ul>
+      {alternatives.length > 0 && <>
+        <p className="muted">Puoi scegliere un altro nodo dalla mappa o da qui:</p>
+        <ul className="assessment-nodes" aria-label="Altri nodi">{alternatives.map((concept) => <li key={concept.id}>
+          <button type="button" data-testid={`pretest-other-node-${concept.id}`} onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button>
+        </li>)}</ul>
+      </>}
       {restart}
     </>}
     <p role="status" aria-live="polite">{message || choiceMessage}</p>

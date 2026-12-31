@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { ProjectSnapshot, ReviewPlanView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
+import type { StudyStep } from './session-choice';
 import { Icon } from './icons';
 
 /**
@@ -37,22 +38,26 @@ export function StudyReviewCard({ snapshot, client, busy, onOpen }: {
   </section>;
 }
 
-/**
- * The project has an approved roadmap and no node in study: the nodes the roadmap recommends, each one command away, and the map for
- * any other. It is the thing to do, so it is the one card with the accent.
- */
-export function StudyStartCard({ nodes, busy, message, onPick, onMap }: {
+/** When the pretest has no starting point, offer the project's study step first, then alternatives and the map. */
+export function StudyStartCard({ step, nodes, busy, message, onPick, onMap }: {
+  step: StudyStep | null;
   nodes: readonly { readonly conceptId: string; readonly title: string; readonly access: 'recommendation' | 'learner_request' }[];
   busy: boolean; message: string;
   onPick: (conceptId: string, access: 'recommendation' | 'learner_request') => void; onMap: () => void;
 }) {
+  const resume = step?.source === 'paused' || step?.source === 'learning';
   return <section className="thread-card" data-level="active" aria-label="Da dove partire" data-testid="study-start-card">
     <div className="thread-card-body">
-      <p className="thread-card-kicker">Per iniziare</p>
-      <p className="thread-card-title">{nodes.length > 0 ? 'Da quale nodo vuoi partire?' : 'Scegli un nodo dalla mappa per iniziare.'}</p>
-      {nodes.length > 0 && <ul className="thread-card-choices" aria-label="Nodi consigliati">{nodes.map((node, index) => <li key={node.conceptId}>
-        <button type="button" className={index === 0 ? 'primary' : undefined} data-testid={`study-start-node-${node.conceptId}`} disabled={busy} onClick={() => onPick(node.conceptId, node.access)}>{node.title}<Icon name="arrowRight" /></button>
-      </li>)}</ul>}
+      <p className="thread-card-kicker">{resume ? 'Dove avevi lasciato' : 'Per iniziare'}</p>
+      <p className="thread-card-title">{resume ? 'Vuoi riprendere lo studio?' : step ? 'Da quale nodo vuoi partire?' : 'Scegli un nodo dalla mappa per iniziare.'}</p>
+      {step && <ul className="thread-card-choices" aria-label="Nodi di studio">
+        <li><button type="button" className="primary" data-testid={`study-start-node-${step.nodeId}`} disabled={busy} onClick={() => onPick(step.nodeId, 'recommendation')}>
+          {resume ? `Riprendi ${step.title}` : step.title}<Icon name="arrowRight" />
+        </button></li>
+        {nodes.map((node) => <li key={node.conceptId}>
+          <button type="button" data-testid={`study-start-node-${node.conceptId}`} disabled={busy} onClick={() => onPick(node.conceptId, node.access)}>{node.title}<Icon name="arrowRight" /></button>
+        </li>)}
+      </ul>}
       <div className="actions"><button type="button" className="ghost" data-testid="study-start-map" onClick={onMap}><Icon name="map" />Scegli dalla mappa</button></div>
       <p role="status">{busy ? 'Apertura del nodo in corso…' : message}</p>
     </div>

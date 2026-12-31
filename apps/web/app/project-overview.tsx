@@ -3,27 +3,11 @@
 import type { ProjectSnapshot } from '@mentat/contract';
 import { RingChart } from './progress-reading';
 import { learnedObjectives } from './project-state';
+import type { StudyStep } from './session-choice';
 
-type Availability = ProjectSnapshot['focus']['availability'][number];
-type Step = { readonly nodeId: string; readonly title: string; readonly state: string; readonly resume: boolean };
-
-/**
- * The node to study next, from the projection the backend calculated (the UI adds no rule of its own): the node of the active study
- * session, else the first node in roadmap order already begun, else the first one open to start. None once every node is learned.
- */
-function nextStep(snapshot: ProjectSnapshot, concepts: readonly { readonly id: string; readonly title: string }[]): Step | null {
-  const { focus } = snapshot;
-  const title = (nodeId: string) => concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
-  const active = focus.sessions.find((session) => session.sessionId === focus.activeSessionId && session.kind === 'study');
-  if (active) return { nodeId: active.nodeId, title: title(active.nodeId), state: 'Sessione di studio in corso', resume: true };
-  const projection = (id: string) => focus.availability.find((entry) => entry.conceptId === id);
-  const inOrder = concepts.map((concept) => ({ concept, entry: projection(concept.id) })).filter((item): item is { concept: typeof item.concept; entry: Availability } => item.entry !== undefined);
-  const begun = inOrder.find(({ entry }) => entry.progress === 'learning' && entry.availability !== 'locked');
-  if (begun) return { nodeId: begun.concept.id, title: begun.concept.title, state: 'In corso', resume: true };
-  const open = inOrder.find(({ entry }) => entry.progress === 'unseen' && entry.availability === 'available')
-    ?? inOrder.find(({ entry }) => entry.progress !== 'learned' && entry.recommendation);
-  return open ? { nodeId: open.concept.id, title: open.concept.title, state: 'Da iniziare', resume: false } : null;
-}
+const stepLabels = {
+  active: 'Sessione di studio in corso', paused: 'Sessione in pausa', pretest: 'Proposto dal pretest', learning: 'In corso', available: 'Da iniziare',
+} satisfies Record<StudyStep['source'], string>;
 
 /**
  * The project at a glance, at the top of «Roadmap»: how many nodes of the roadmap are learned, the next node to study with the one command
@@ -31,8 +15,9 @@ function nextStep(snapshot: ProjectSnapshot, concepts: readonly { readonly id: s
  * the roadmap is approved; an archived project keeps the
  * figures and loses the commands. `reviewsDue` is the count of today's plan for this project when the caller has it.
  */
-export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
+export function ProjectOverview({ snapshot, step, onStudy, onReview, reviewsDue }: {
   snapshot: ProjectSnapshot;
+  step: StudyStep | null;
   onStudy: (nodeId: string) => void;
   onReview: () => void;
   reviewsDue?: number | null;
@@ -41,14 +26,14 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
   if (!proposal || proposal.concepts.length === 0) return null;
   const { projectId } = snapshot;
   const readOnly = Boolean(snapshot.archivedAt);
-  const entries = proposal.concepts.map((concept) => snapshot.focus.availability.find((entry) => entry.conceptId === concept.id));
+  const readiness = new Map(snapshot.focus.availability.map((entry) => [entry.conceptId, entry]));
+  const entries = proposal.concepts.map((concept) => readiness.get(concept.id));
   const learned = entries.filter((entry) => entry?.progress === 'learned').length;
   const total = proposal.concepts.length;
   const targets = entries.reduce((sum, entry) => sum + (entry?.targetCount ?? 0), 0);
   const learnedTargets = entries.reduce((sum, entry) => sum + (entry?.learnedTargetCount ?? 0), 0);
   const objectives = learnedObjectives(learnedTargets, targets);
   const reconfirm = entries.reduce((sum, entry) => sum + (entry?.reconfirmTargetIds.length ?? 0), 0);
-  const step = nextStep(snapshot, proposal.concepts);
   const review = snapshot.review?.status === 'started' ? snapshot.review : null;
   const queued = review ? null : reviewsDue && reviewsDue > 0 ? reviewsDue : null;
 
@@ -66,15 +51,17 @@ export function ProjectOverview({ snapshot, onStudy, onReview, reviewsDue }: {
         <p className="overview-label">Prossimo passo</p>
         {step ? (
           <>
-            <p className="overview-title"><strong>{step.title}</strong><span className="overview-state">{step.state}</span></p>
+            <p className="overview-title"><strong>{step.title}</strong><span className="overview-state">{stepLabels[step.source]}</span></p>
             {!readOnly && (
               <button type="button" className="primary" data-testid={`project-overview-study-${projectId}`} onClick={() => onStudy(step.nodeId)}>
-                {step.resume ? 'Riprendi' : 'Studia ora'}
+                {step.source === 'pretest' || step.source === 'available' ? 'Studia ora' : 'Riprendi'}
               </button>
             )}
           </>
-        ) : (
+        ) : learned === total ? (
           <p className="overview-title"><strong>Tutti i nodi appresi</strong><span className="overview-state">I ripassi tengono vivo il ricordo.</span></p>
+        ) : (
+          <p className="overview-title">Scegli un nodo dalla mappa.</p>
         )}
       </div>
       {(review || queued) && (
