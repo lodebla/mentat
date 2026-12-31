@@ -35,7 +35,6 @@ sources:
   - "apps/web/src/lib/telemetry.ts | 377dee3f1b8de1c5a494f206a31948aa7c75b5ca9e4df8a0522b87ceb8d991a1"
   - "apps/web/src/lib/runtime.ts | 1face8aaf46ad948561d399f196c53bd9db6aa6a26e782113d78171b21e58fe9"
   - "packages/db/migrations/0004_accounts_telemetry.sql | 1fb34f4ea0339992c6962fc07dc0c14ca4455653af18d26a5c3e984dc59aa6f1"
-  - "packages/contract/src/index.ts | 49892636e234a87f7933dcd6486a314ed02276d22b8e13312af5529564351703"
   - "packages/sdk/src/index.ts | 6e71c867660c3204e6c9732771855b2072bb6ea9dd54ab969b0f1fa010c868a7"
   - "packages/db/migrations/0002_accounts_auth.sql | 696a4e9f7d1153840b109ac0fc52dcb0a9ed403d9c7155c3e2a48db0c5e4ff8c | lines 1-24"
   - "packages/db/migrations/0003_account_security.sql | bb0f85e2e2742751ba4bd393e73dd28628a68add6afb512fb8b43fbd5e0b6e03"
@@ -62,10 +61,10 @@ sources:
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
   - "packages/db/src/index.ts | e16d53cda539b8fc487b7027a7adcb041424e1b2"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
-  - "packages/contract/src/index.ts | f2523a86fb660374c53779e104efb582f7537f05"
+  - "packages/contract/src/index.ts | 34716fcacf6fe2ac7dc210d802dc852372b2069e"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
   - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
-  - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"
+  - "apps/web/src/lib/projects.ts | 2160efb21253936b3ac2856d5f462ad55093a49b"
   - "apps/web/src/lib/project-events.ts | ecbf9595845c994c10128f65824150079e566adb"
   - "apps/web/src/lib/runtime.ts | 684fb4311b0ee6d69544bb43a241cc2e9c26156a"
   - "apps/web/app/page.tsx | 3b43fe614a94ab70ae8e8f5efb060cec120e93a7"
@@ -88,6 +87,13 @@ sources:
   - "apps/web/app/api/account/sessions/route.ts | ab5d4c284a2aee0796279774fb072c6884900bdf"
   - "apps/web/app/api/account/sessions/[sessionId]/route.ts | ee1653d16e84fcef7fddf09bbc492a9c23905e9c"
   - "apps/web/app/api/admin/accounts/[accountId]/route.ts | 6ddfb3a2c3de8a25fc7fe99aa9985cd0a3173607"
+  - "packages/db/src/assessment-runs.ts | 47e696f5e0f86c7d60599e74deedab2517132e1e"
+  - "packages/db/src/pretest-guidance.ts | 3466fc5a27ca750a7abde1baca924acc7cdd86d0"
+  - "apps/web/app/assessment-panels.tsx | 6c6d3b0ef1c8bbfde4e8d2cf21f378add1503625"
+  - "tests/PRETEST-probe.test.ts | 7de31631fd388db9009ac9e0209e83f2ba7a4778"
+  - "tests/R09-pretest.test.ts | 179768739562607a7c574bc6ded4e34dabfd6f46"
+  - "tests/e2e/FIXR9-assessment-events.spec.ts | 38c8c742be9cb056fc70a33dea052e69518cc358"
+  - "tests/e2e/R09-pretest.spec.ts | dfc464204af3a8c66fefa8e54a40ca3f1aefc1aa"
 ---
 
 # Sviluppo
@@ -412,6 +418,8 @@ Le citazioni sono dati pubblici della conversazione in `tutor_entries.citations`
 - Persistire in un’unica transazione comando, ricevuta, fatto e sequenza. L’accodamento del lavoro avviene dopo il commit; se l’invio alla coda fallisce, il client ripete lo stesso comando e l’API riaccoda il lavoro accettato.
 - `200 completed` conferma un effetto già committato e include `commandId`, `projectId`, `refs` (mappa di nomi a UUID), `seq` e `completedAt`. `202 accepted` significa soltanto che il lavoro è stato acquisito: include `commandId`, `projectId`, `refs`, `seq`, `acceptedAt` e almeno `workId` o `evaluationRunId`; non contiene mai l’esito. La creazione progetto oggi restituisce `202 accepted` con `workId`.
 - Il `seq` ordina i fatti confermati e serve da cursore di progetto; non è una precondizione globale dei comandi. Ogni comando verifica solo le versioni pertinenti alla propria operazione. La risposta POST non aggiorna la vista: il client conserva la ricevuta, ma mostra lo stato solo da snapshot o SSE.
+- Nel pretest, `choose_pretest` con `choice: skip` o `choice: start` senza predecessore vale solo per l’offerta iniziale. Per rifarlo, inviare `start` con `restartAfter: 'skip'` se si è saltata l’offerta senza mai iniziare, altrimenti con l’ID dell’ultimo tentativo concluso. `stop_pretest` richiede il `runId` visualizzato. Per `choice: next` servono `runId` e `afterExerciseId`, l’ID della domanda corrente o `null` se la prima non è ancora comparsa. Vale anche per l’avanzamento dopo «Non lo so». Non usare le vecchie richieste prive di questi dati. Se la scelta non corrisponde più al pretest, leggere lo stato dopo il `409` e non applicarla a un altro tentativo.
+- Il contatore appartiene all’ultimo tentativo. La proposta di partenza e gli esiti leggono le prove ancora valide, anche precedenti. Contestare un voto ritira il relativo motivo, non riscrive il suggerimento registrato alla conclusione. La seconda domanda copre al più l’obiettivo di base. Nessuna risposta del pretest assegna padronanza, punti Elo o ripassi.
 
 | Caso | Risposta del protocollo |
 | --- | --- |

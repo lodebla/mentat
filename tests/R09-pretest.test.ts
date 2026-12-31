@@ -261,8 +261,8 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
       await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
       await started.promise;
       const first = (await client.getProject(projectId)).pretest!.runId;
-      await client.stopPretest(projectId, { commandId: newCommandId() });
-      await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+      await client.stopPretest(projectId, { commandId: newCommandId(), runId: first! });
+      await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start', restartAfter: first! });
       const second = (await client.getProject(projectId)).pretest!.runId;
       expect(second).not.toBe(first);
 
@@ -298,14 +298,14 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(afterPass.focus.sessions).toEqual([]);
 
     // a passed: b, its child, comes next.
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId: afterPass.pretest!.runId!, afterExerciseId: first.exerciseId });
     const second = await openQuestion(projectId, 'pretest', [first.exerciseId]);
     expect(second).toMatchObject({ targetId: 'tb', item: { level: 2 } });
     expect((await answer(projectId, second, true)).evidence?.outcome).toBe('pass');
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications.tb === 'verified_l2', 'b was not verified.');
 
     // c requires L3: the pretest still asks L2, and its pass is not enough to learn the target.
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId: afterPass.pretest!.runId!, afterExerciseId: second.exerciseId });
     const third = await openQuestion(projectId, 'pretest', [first.exerciseId, second.exerciseId]);
     expect(third).toMatchObject({ targetId: 'tc', item: { level: 2 } });
     expect((await answer(projectId, third, true)).evidence?.outcome).toBe('pass');
@@ -345,24 +345,36 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(pretestEvents.at(-1)!.data).toMatchObject({ choice: 'start', conclusionReason: 'exhausted', proposal: { conceptId: 'a' } });
 
     // The menu can start a new pretest later.
-    await expect(client.stopPretest(projectId, { commandId: newCommandId() })).rejects.toThrow();
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    await expect(client.stopPretest(projectId, { commandId: newCommandId(), runId: concluded.pretest!.runId! })).rejects.toThrow();
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start', restartAfter: concluded.pretest!.runId! });
     const rerun = await client.getProject(projectId);
     expect(rerun.pretest?.status).toBe('running');
     expect(rerun.pretest?.runId).not.toBe(concluded.pretest!.runId);
-    await client.stopPretest(projectId, { commandId: newCommandId() });
+    await client.stopPretest(projectId, { commandId: newCommandId(), runId: rerun.pretest!.runId! });
   }, 180_000);
 
   // QA F-03: a pretest answer never updates Elo (`feedsLearning`), so the tester view must say it was left out, not that its outcome is awaited.
   it('shows the graded pretest answers in the tester Elo as not applied because they belong to the pretest, never as awaiting their outcome', async () => {
     const projectId = await approvedProject('Pretest ed Elo', chain);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const first = await openQuestion(projectId, 'pretest');
     expect((await answer(projectId, first, true)).evidence?.outcome).toBe('pass');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: first.exerciseId });
     const second = await openQuestion(projectId, 'pretest', [first.exerciseId]);
     expect((await answer(projectId, second, false)).evidence?.outcome).toBe('fail');
+
+    const mixed = await approvedProject('Pretest sulle basi ed Elo', { concepts: single.concepts, targets: [
+      ...single.targets, { id: 'tc', conceptId: 'a', revision: '1', statement: 'Applicare una join', requiredLevel: 3 },
+    ] });
+    const mixedRun = (await client.choosePretest(mixed, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
+    const primary = await openQuestion(mixed, 'pretest');
+    expect(primary.targetId).toBe('tc');
+    await answer(mixed, primary, false);
+    await client.choosePretest(mixed, { commandId: newCommandId(), choice: 'next', runId: mixedRun, afterExerciseId: primary.exerciseId });
+    const base = await openQuestion(mixed, 'pretest', [primary.exerciseId]);
+    expect(base.targetId).toBe('ta');
+    await answer(mixed, base, true);
     const self = (await client.listAccounts()).find((account) => account.email === 'r09p@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
@@ -370,6 +382,9 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
       const view = await client.getTesterElo(projectId);
       const rows = [first, second].map(({ exerciseId }) => view.administrations.find((row) => row.exerciseId === exerciseId));
       expect(rows).toMatchObject([{ grade: 'pass', state: 'skipped', reason: 'pretest' }, { grade: 'fail', state: 'skipped', reason: 'pretest' }]);
+      const basics = await client.getTesterElo(mixed);
+      expect(basics.administrations.find((row) => row.exerciseId === base.exerciseId)).toMatchObject({ grade: 'pass', state: 'skipped', reason: 'pretest' });
+      expect(targetProgress(await client.getProject(mixed), 'ta')).not.toBe('learned');
     } finally {
       await client.setTesterView({ active: false });
     }
@@ -378,12 +393,12 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
   it('a prerequisite not passed stops the climb: its descendants are never asked and the run concludes', async () => {
     const projectId = await approvedProject('Pretest bloccato', chain);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const first = await openQuestion(projectId, 'pretest');
     expect(first).toMatchObject({ targetId: 'ta' });
     expect((await answer(projectId, first, true)).evidence?.outcome).toBe('pass');
     // The next question is chosen once the answer is evaluated: a passed, so b comes next.
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: first.exerciseId });
     const second = await openQuestion(projectId, 'pretest', [first.exerciseId]);
     expect(second).toMatchObject({ targetId: 'tb' });
     expect((await answer(projectId, second, false)).evidence?.outcome).toBe('fail');
@@ -417,14 +432,14 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
   it('a contested pass supports no climb: the run stops at that node as the orientation does', async () => {
     const projectId = await approvedProject('Pretest contestato', chain);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const first = await openQuestion(projectId, 'pretest');
     expect(first).toMatchObject({ targetId: 'ta' });
     expect((await answer(projectId, first, true)).evidence?.outcome).toBe('pass');
     await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: first.exerciseId, reason: 'Domanda ambigua' });
 
     // The contested pass no longer orients a, so it opens nothing above it: b is never asked and the run ends.
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: first.exerciseId });
     const concluded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded', 'Pretest did not conclude.');
     expect(concluded.pretest).toMatchObject({ conclusionReason: 'exhausted', answered: 1, classifications: { ta: 'unassessed' } });
     expect(concluded.exercises!.map((exercise) => exercise.targetId)).toEqual(['ta']);
@@ -433,10 +448,10 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
   it('a probe failed in an earlier pretest and passed when the pretest is done again orients the node today, keeping the earlier answer in history', async () => {
     const projectId = await approvedProject('Pretest rifatto', chain);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const firstRun = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const firstA = await openQuestion(projectId, 'pretest');
     expect((await answer(projectId, firstA, true)).evidence?.outcome).toBe('pass');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId: firstRun, afterExerciseId: firstA.exerciseId });
     const firstB = await openQuestion(projectId, 'pretest', [firstA.exerciseId]);
     expect(firstB).toMatchObject({ targetId: 'tb' });
     const failed = await answer(projectId, firstB, false);
@@ -444,15 +459,15 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded' && snapshot.pretest.classifications.tb === 'needs_check', 'The first run did not conclude on b.');
 
     // Done again from the menu, the same probe of b passes.
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start', restartAfter: firstRun })).refs.runId!;
     const secondA = await openQuestion(projectId, 'pretest', [firstA.exerciseId, firstB.exerciseId]);
     expect((await answer(projectId, secondA, true)).evidence?.outcome).toBe('pass');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: secondA.exerciseId });
     const secondB = await openQuestion(projectId, 'pretest', [firstA.exerciseId, firstB.exerciseId, secondA.exerciseId]);
     expect(secondB).toMatchObject({ targetId: 'tb' });
     const passed = await answer(projectId, secondB, true);
     expect(passed.evidence?.outcome).toBe('pass');
-    await client.stopPretest(projectId, { commandId: newCommandId() });
+    await client.stopPretest(projectId, { commandId: newCommandId(), runId });
 
     const redone = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'concluded' && snapshot.pretest.answered === 2, 'The second run did not stop.');
     expect(redone.pretest!.classifications).toMatchObject({ ta: 'verified_l2', tb: 'verified_l2' });
@@ -467,13 +482,13 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
   it('asks real L2 pool questions, and stopping mid-way classifies only what was observed', async () => {
     const projectId = await approvedProject('Pretest interrotto', pair);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const exercise = await openQuestion(projectId, 'pretest');
     // A real administration of a validated L2 item, tied to the target and revision it observes.
     // The learner view hides the item's knowledgeTarget; the administration carries the real target and revision.
     expect(exercise).toMatchObject({ targetId: 't1', targetRevision: '1', sessionId: null, item: { level: 2 } });
     expect((await answer(projectId, exercise, true)).phase).toBe('evaluated');
-    await client.stopPretest(projectId, { commandId: newCommandId() });
+    await client.stopPretest(projectId, { commandId: newCommandId(), runId });
     const stopped = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status !== 'running' && snapshot.pretest?.status !== 'offered', 'Pretest did not stop.');
     expect(stopped.pretest?.classifications?.t1).toBe('verified_l2');
     // t2 was never asked: no answer and no verification for it (its requiredLevel is 3, an L2 pass could not satisfy it anyway).
@@ -492,10 +507,10 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     const projectId = await approvedProject('Pretest al limite', wide);
     await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
     expect((await client.getProject(projectId)).pretest?.limit).toBe(15);
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const asked: string[] = [];
     for (let index = 0; index < 15; index++) {
-      if (index > 0) await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' });
+      if (index > 0) await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: asked.at(-1)! });
       const exercise = await openQuestion(projectId, 'pretest', asked);
       asked.push(exercise.exerciseId);
       await answer(projectId, exercise, true);
@@ -511,7 +526,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     const n1 = { title: 'Nodo n1', targets: [2, 3].map((requiredLevel) => ({ id: `n1-l${requiredLevel}`, statement: `Obiettivo L${requiredLevel} di n1`, requiredLevel })) };
     expect(probeConcepts.filter((entry) => entry.targetId === 'n1-l3').map(({ tool, concept }) => ({ tool, concept })))
       .toEqual(expect.arrayContaining([{ tool: 'submit_exercise_draft', concept: n1 }, { tool: 'submit_exercise_decision', concept: n1 }]));
-    await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next' })).rejects.toThrow();
+    await expect(client.choosePretest(projectId, { commandId: newCommandId(), choice: 'next', runId, afterExerciseId: asked.at(-1)! })).rejects.toThrow();
   }, 300_000);
 
   it('a technical evaluation failure leaves the target unassessed, never needs_check', async () => {

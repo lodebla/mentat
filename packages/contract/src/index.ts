@@ -1447,12 +1447,14 @@ export const TestProjectResetReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type TestProjectResetReceipt = Static<typeof TestProjectResetReceiptSchema>;
 
-export const ChoosePretestRequestSchema = Type.Object({
-  commandId: UuidV7Schema,
-  choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Literal('next')]),
-}, { additionalProperties: false });
+// Only the first offer can be started without a predecessor. A restart refers to the skip or run the learner saw.
+export const ChoosePretestRequestSchema = Type.Union([
+  Type.Object({ commandId: UuidV7Schema, choice: Type.Literal('skip') }, { additionalProperties: false }),
+  Type.Object({ commandId: UuidV7Schema, choice: Type.Literal('start'), restartAfter: Type.Optional(Type.Union([Type.Literal('skip'), UuidSchema])) }, { additionalProperties: false }),
+  Type.Object({ commandId: UuidV7Schema, choice: Type.Literal('next'), runId: UuidSchema, afterExerciseId: Type.Union([UuidSchema, Type.Null()]) }, { additionalProperties: false }),
+]);
 export type ChoosePretestRequest = Static<typeof ChoosePretestRequestSchema>;
-export const StopPretestRequestSchema = Type.Object({ commandId: UuidV7Schema }, { additionalProperties: false });
+export const StopPretestRequestSchema = Type.Object({ commandId: UuidV7Schema, runId: UuidSchema }, { additionalProperties: false });
 export type StopPretestRequest = Static<typeof StopPretestRequestSchema>;
 export const RequestTestOutRequestSchema = Type.Object({
   commandId: UuidV7Schema,

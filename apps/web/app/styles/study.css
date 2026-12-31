@@ -575,6 +575,8 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .assessment-proposal > button { margin-inline-start: auto; }
 .assessment-outcomes > li { justify-content: space-between; flex-wrap: nowrap; }
 .assessment-outcomes .badge { flex: none; }
+.pretest-panel .assessment-outcomes > li { flex-wrap: wrap; overflow-wrap: anywhere; }
+.pretest-panel .assessment-outcomes small { flex-basis: 100%; }
 .assessment-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .assessment-nodes > li { margin: 0; }
 .assessment-nodes button { margin: 0; }

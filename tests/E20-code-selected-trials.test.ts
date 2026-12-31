@@ -432,12 +432,12 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
     const projectId = await approvedProject('Pretest interrotto prima della risposta', [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }]);
     await expect.poll(async () => (await client.getProject(projectId)).pretest?.status, { timeout: 60_000 }).toBe('offered');
 
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
     const first = await pretestQuestion(projectId);
     expect(first).toMatchObject({ targetId: 't1', targetRevision: '1', sessionId: null, phase: 'awaiting_answer', item: { level: 2 } });
 
     const evaluationsBeforeStop = await evaluated(projectId);
-    await client.stopPretest(projectId, { commandId: newCommandId() });
+    await client.stopPretest(projectId, { commandId: newCommandId(), runId });
     await expect.poll(async () => {
       const pretest = (await client.getProject(projectId)).pretest;
       return pretest?.status === 'concluded' && pretest.conclusionReason === 'stopped';
@@ -449,7 +449,7 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
     expect(await client.getExercise(projectId, first.exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
     expect(await evaluated(projectId)).toEqual(evaluationsBeforeStop);
 
-    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start', restartAfter: runId });
     const repeated = await pretestQuestion(projectId, [first.exerciseId]);
     expect(repeated.exerciseId).not.toBe(first.exerciseId);
     expect(repeated).toMatchObject({ targetId: 't1', targetRevision: '1', sessionId: null, phase: 'awaiting_answer', item: { level: 2 } });

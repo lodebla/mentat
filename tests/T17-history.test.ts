@@ -461,7 +461,7 @@ describe('T17 history tools', () => {
     let question: { exerciseId: string; prompt: string; outcome: string } | undefined;
     const { id, sessionId } = await roadmapProject('Con pretest', async (projectId) => {
       await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
-      await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+      const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
       const exerciseId = (await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest question missing.')).pretest!.currentExerciseId!;
       const shown = await client.getExercise(projectId, exerciseId);
       if (shown.item?.type !== 'open_short') throw new Error('The pretest item is expected to be an open short question.');
@@ -470,7 +470,7 @@ describe('T17 history tools', () => {
       const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
       if (evaluated.phase !== 'evaluated') throw new Error('unreachable');
       question = { exerciseId, prompt: shown.item.prompt, outcome: evaluated.evidence.outcome };
-      await client.stopPretest(projectId, { commandId: newCommandId() });
+      await client.stopPretest(projectId, { commandId: newCommandId(), runId });
     });
     // The session log never holds the pretest: it has no session.
     const log = await consult(client, id, sessionId, { name: 'read_history', args: { sessionId, limit: 100 } });

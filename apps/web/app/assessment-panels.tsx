@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
-import { newCommandId, type MentatClient } from '@mentat/sdk';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
@@ -20,19 +20,16 @@ export const classificationLabels: Record<Pretest['classifications'][string], st
   unassessed: 'non valutato',
 };
 
-/** `key` names the control that started the command, so only that control shows the work in flight. */
 function useCommand(client: MentatClient, projectId: string, onReload: (snapshot: ProjectSnapshot) => void) {
   const [busy, setBusy] = useState(false);
-  const [working, setWorking] = useState('');
   const [message, setMessage] = useState('');
-  const run = (command: () => Promise<unknown>, failure: string, key = '') => {
+  const run = (command: () => Promise<unknown>, failure: string) => {
     setBusy(true);
-    setWorking(key);
     setMessage('');
     void command().then(() => client.getProject(projectId)).then(onReload)
       .catch(() => setMessage(failure)).finally(() => setBusy(false));
   };
-  return { busy, working, message, run };
+  return { busy, message, run };
 }
 
 /**
@@ -65,13 +62,30 @@ export function ExplainAgain({ offer, snapshot, client, onReload, showReply = tr
 
 const classificationTones: Record<Pretest['classifications'][string], Tone> = { verified_l2: 'success', presumed_known: 'info', needs_check: 'warning', unassessed: 'neutral' };
 
+type PretestAction = 'start' | 'skip' | 'next' | 'stop';
+
+function sendPretestAction(client: MentatClient, projectId: string, pretest: Pretest, choice: PretestAction) {
+  const commandId = newCommandId();
+  switch (choice) {
+    case 'skip': return client.choosePretest(projectId, { commandId, choice });
+    case 'start': {
+      const restartAfter = pretest.runId ?? (pretest.status === 'skipped' ? 'skip' : undefined);
+      return client.choosePretest(projectId, { commandId, choice, ...(restartAfter && { restartAfter }) });
+    }
+    case 'next': return client.choosePretest(projectId, { commandId, choice, runId: pretest.runId!, afterExerciseId: pretest.currentExerciseId });
+    case 'stop': return client.stopPretest(projectId, { commandId, runId: pretest.runId! });
+  }
+}
+
 /**
  * `startHere`: «Parti da qui», which also opens the study view once the change is confirmed.
  * After «Non lo so» the next question comes by itself: there is no answer to look at, so «Prossima domanda» would be an empty step.
  * «Spiegami di nuovo questo» still waits for the learner, and a failed advance leaves «Prossima domanda» to retry.
  */
 export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', startHere: boolean, onConfirmation: (message: string) => void) => Promise<string> }) {
-  const { busy, working, message, run } = useCommand(client, snapshot.projectId, onReload);
+  const [working, setWorking] = useState<PretestAction>();
+  const [message, setMessage] = useState('');
+  const busy = working !== undefined;
   const [choiceMessage, setChoiceMessage] = useState('');
   const [declined, setDeclined] = useState<string>();
   const advanced = useRef<string | undefined>(undefined);
@@ -79,19 +93,41 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
   const proposal = snapshot.roadmap?.proposal;
   const answered = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest?.currentExerciseId);
   const advance = pretest?.status === 'running' && !pretest.preparing && !pretest.explainAgain && answered?.phase === 'evaluated' && declined === answered.exerciseId ? answered.exerciseId : undefined;
+  async function choose(choice: PretestAction) {
+    if (!pretest || busy) return;
+    setWorking(choice);
+    setMessage('');
+    setChoiceMessage('');
+    let notice = '';
+    try {
+      await sendPretestAction(client, snapshot.projectId, pretest, choice);
+    } catch (error) {
+      notice = error instanceof MentatApiError && error.status === 409
+        ? 'Il pretest è cambiato. Controlla la scelta attuale.'
+        : 'Conferma non ricevuta. Controlla lo stato del pretest prima di ripetere la scelta.';
+    }
+    // A reply may be lost after the server saved the choice. Read the result even then, never send a second command.
+    try {
+      onReload(await client.getProject(snapshot.projectId));
+      setMessage(notice);
+    } catch {
+      setMessage('Non riesco ad aggiornare il pretest. Ricarica la pagina per vedere lo stato attuale.');
+    } finally {
+      setWorking(undefined);
+    }
+  }
   useEffect(() => {
-    if (!advance || advanced.current === advance) return;
+    if (busy || !advance || advanced.current === advance) return;
     advanced.current = advance;
-    run(() => client.choosePretest(snapshot.projectId, { commandId: newCommandId(), choice: 'next' }), 'Il pretest non è disponibile in questo momento. Riprova.', 'next');
+    void choose('next');
   });
   const advancing = advance !== undefined && !message;
   if (!pretest || !proposal) return null;
-  const choose = (choice: 'start' | 'skip' | 'next') => run(() => client.choosePretest(snapshot.projectId, { commandId: newCommandId(), choice }), 'Il pretest non è disponibile in questo momento. Riprova.', choice);
   const title = (conceptId: string) => proposal.concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
   const available = snapshot.focus.availability.filter((entry) => entry.availability !== 'locked');
   const current = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest.currentExerciseId);
   const open = current && (current.phase === 'awaiting_answer' || current.phase === 'difficulty_pending' || current.phase === 'evaluating');
-  const restart = <div className="actions"><button type="button" className="ghost" data-testid={`pretest-restart-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => choose('start')}><Icon name="repeat" />Rifai il pretest</button></div>;
+  const restart = <div className="actions"><button type="button" className="ghost" data-testid={`pretest-restart-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => void choose('start')}><Icon name="repeat" />Rifai il pretest</button></div>;
   const locked = (conceptId: string) => snapshot.focus.availability.find((item) => item.conceptId === conceptId)?.availability === 'locked';
   const pick = (conceptId: string, startHere = false) => {
     void onChoose(conceptId, locked(conceptId) ? 'learner_request' : 'recommendation', startHere, setChoiceMessage).then((outcome) => { if (outcome) setChoiceMessage(outcome); });
@@ -108,10 +144,10 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       <span className="pretest-offer-icon" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
       <div className="pretest-offer-body">
         <p className="assessment-lead">{pretest.offer.message}</p>
-        <p className="muted">Serve a scegliere da dove partire. Non assegna obiettivi appresi.</p>
+        <p className="muted">Serve a scegliere da dove partire. Non assegna obiettivi appresi né punti Elo.</p>
         <div className="actions">
-          <button type="button" data-testid={`pretest-start-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => choose('start')}>{pretest.offer.actions[0]}</button>
-          <button type="button" className="ghost" data-testid={`pretest-skip-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'skip'} onClick={() => choose('skip')}>{pretest.offer.actions[1]}</button>
+          <button type="button" data-testid={`pretest-start-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'start'} onClick={() => void choose('start')}>{pretest.offer.actions[0]}</button>
+          <button type="button" className="ghost" data-testid={`pretest-skip-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'skip'} onClick={() => void choose('skip')}>{pretest.offer.actions[1]}</button>
         </div>
       </div>
     </div>}
@@ -125,8 +161,8 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       {current && !advancing && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} onAnswered={(answer) => { if (answer.kind === 'dont_know') setDeclined(current.exerciseId); }} />}
       {!open && !pretest.preparing && pretest.explainAgain && <ExplainAgain offer={pretest.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       <div className="assessment-bar">
-        {!open && !pretest.preparing && !advancing && <button type="button" className="primary large" data-testid={`pretest-next-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'next'} onClick={() => choose('next')}>Prossima domanda<Icon name="arrowRight" /></button>}
-        <button type="button" className="ghost" data-testid={`pretest-stop-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'stop'} onClick={() => run(() => client.stopPretest(snapshot.projectId, { commandId: newCommandId() }), 'Il pretest non è stato interrotto. Riprova.', 'stop')}>Interrompi</button>
+        {!open && !pretest.preparing && !advancing && <button type="button" className="primary large" data-testid={`pretest-next-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'next'} onClick={() => void choose('next')}>Prossima domanda<Icon name="arrowRight" /></button>}
+        <button type="button" className="ghost" data-testid={`pretest-stop-${snapshot.projectId}`} disabled={busy} aria-busy={busy && working === 'stop'} onClick={() => void choose('stop')}>Interrompi</button>
       </div>
     </>}
     {pretest.status === 'concluded' && <>
@@ -134,8 +170,16 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       {current?.phase === 'evaluated' && <ExercisePanel key={current.exerciseId} exercise={current} client={client} showQuestion />}
       <p className="assessment-lead">{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? `Pretest concluso dopo ${pretest.limit} risposte.` : 'Pretest concluso: per ora non ci sono altre domande utili.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       {pretest.proposal && <p className="assessment-proposal" data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" className="primary" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui<Icon name="arrowRight" /></button></p>}
-      {pretest.answered > 0 && <p className="muted">Il pretest indica il livello di partenza. Solo gli esercizi fuori dal pretest contano per gli obiettivi appresi e i ripassi.</p>}
-      <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => { const classification = pretest.classifications[target.id]; return <li key={target.id}>{target.statement}: <Badge tone={classification ? classificationTones[classification] : 'neutral'}>{classification ? classificationLabels[classification] : 'materiale non valutato'}</Badge></li>; })}</ul>
+      {(pretest.answered > 0 || pretest.orientations.length > 0) && <p className="muted">Il pretest indica il livello di partenza. Qui vedi le prove ancora valide, anche quelle precedenti. Solo gli esercizi fuori dal pretest contano per gli obiettivi appresi e i ripassi.</p>}
+      <ul className="list-rows assessment-outcomes" aria-label="Esito del pretest">{proposal.targets.map((target) => {
+        const classification = pretest.classifications[target.id];
+        const basis = classification === 'verified_l2' && pretest.orientations.some((entry) => entry.origin === 'direct' && entry.supportResponses.some((response) =>
+          response.followUp && response.targetId === target.id && response.targetRevision === target.revision && response.verdict === 'pass'));
+        return <li key={target.id}>
+          {target.statement}: <Badge tone={classification ? classificationTones[classification] : 'neutral'}>{classification ? classificationLabels[classification] : 'materiale non valutato'}</Badge>
+          {basis && <small className="muted">La domanda sulle basi verifica solo questo obiettivo, non l’intero nodo.</small>}
+        </li>;
+      })}</ul>
       <p className="muted">Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>
       <ul className="assessment-nodes" aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" data-testid={`pretest-other-node-${concept.id}`} onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button></li>)}</ul>
       {restart}

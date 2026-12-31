@@ -265,11 +265,22 @@ test.describe('a second probe on the basics', () => {
     await expect(pretest.getByTestId('pretest-proposal')).toContainText('Riconoscere le join');
     await expect(pretest.getByRole('button', { name: 'Parti da qui' })).toBeVisible();
     await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Individuare la chiave comune: verificato a livello 2');
+    await expect(pretest.getByRole('listitem').filter({ hasText: 'Individuare la chiave comune' })).toContainText('solo questo obiettivo');
     const result = await client.getProject(id);
     expect(result.coveredTargets).toEqual(['base']);
     expect(result.pretest?.classifications).toEqual({ t1: 'needs_check', base: 'verified_l2' });
     const learning = result.learning as { projections: { targets: { progress: string }[]; availability: { conceptId: string; availability: string }[] } };
     expect(learning.projections.targets.some(({ progress }) => progress === 'learned')).toBe(false);
     expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')?.availability).toBe('locked');
+
+    // Revoke the only support for the base. Keep the primary gap, not the former verification of the base.
+    await panel.getByTestId('exercise-contest').click();
+    await panel.getByTestId('exercise-contest-submit').click();
+    await expect(panel.getByTestId('exercise-contested')).toBeVisible();
+    await page.reload();
+    await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Individuare la chiave comune: non valutato');
+    await expect(pretest).not.toContainText('solo questo obiettivo');
+    await expect(pretest.getByTestId('pretest-proposal')).toContainText('Riconoscere le join');
+    expect((await client.getProject(id)).coveredTargets ?? []).toEqual([]);
   });
 });
