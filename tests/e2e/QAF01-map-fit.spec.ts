@@ -1,7 +1,6 @@
 // QA F-01: on a desktop window «Adatta» left the first node of a four-level roadmap partly above the edge of the map.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import type { Locator } from '@playwright/test';
 import { expect, test } from './support/audited-test';
 
 test('«Adatta» brings every node of the roadmap whole inside the map area', async ({ page }) => {
@@ -64,20 +63,17 @@ test('«Adatta» brings every node of the roadmap whole inside the map area', as
     const area = map.getByTestId('roadmap-map-viewport');
     const fit = map.getByTestId('roadmap-zoom-fit');
 
-    /** Every node's box against the visible box of the map area (its client box, inside border and scrollbars). */
-    const outside = async () => {
-      const inner = await area.evaluate((element) => {
-        const box = element.getBoundingClientRect();
-        return { top: box.top + element.clientTop, left: box.left + element.clientLeft, bottom: box.top + element.clientTop + element.clientHeight, right: box.left + element.clientLeft + element.clientWidth };
-      });
-      const cut: string[] = [];
-      for (const concept of concepts) {
-        const node: Locator = map.getByTestId(`roadmap-map-node-${concept.id}`);
-        const box = (await node.boundingBox())!;
-        if (box.y < inner.top - 0.5 || box.x < inner.left - 0.5 || box.y + box.height > inner.bottom + 0.5 || box.x + box.width > inner.right + 0.5) cut.push(`${concept.title} ${JSON.stringify(box)} in ${JSON.stringify(inner)}`);
-      }
-      return cut;
-    };
+    const outside = () => area.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const top = box.top + element.clientTop;
+      const left = box.left + element.clientLeft;
+      return [...element.querySelectorAll<HTMLElement>('[data-node]')].filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.top < top - 0.5 || rect.left < left - 0.5 ||
+          rect.bottom > top + element.clientHeight + 0.5 || rect.right > left + element.clientWidth + 0.5;
+      }).map((node) => node.dataset.node);
+    });
+    for (const concept of concepts) await expect(map.getByTestId(`roadmap-map-node-${concept.id}`)).toBeVisible();
 
     // As in the report: a node low in the chain selected and left, then «Adatta»; and again after zooming in.
     await map.getByTestId('roadmap-map-node-d').click();
@@ -86,9 +82,29 @@ test('«Adatta» brings every node of the roadmap whole inside the map area', as
     await fit.click();
     await expect(fit).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(outside).toEqual([]);
-    // A drag after fitting changes the visible part without changing the zoom.
-    await area.evaluate((element) => element.scrollBy(0, 100));
-    expect((await outside()).length).toBeGreaterThan(0);
+    const preference = page.getByRole('checkbox', { name: 'Escludi dalla ricerca dagli altri progetti' });
+    const save = Promise.withResolvers<void>();
+    await page.route('**/commands/set_search_exclusion', async (route) => {
+      await save.promise;
+      await route.continue();
+    }, { times: 1 });
+    const position = () => area.evaluate((element) => ({ x: element.scrollLeft, y: element.scrollTop }));
+    let panned;
+    try {
+      await preference.click();
+      await expect(preference).toBeDisabled();
+      await fit.click();
+      await expect.poll(outside).toEqual([]);
+      await area.press('ArrowDown');
+      expect((await outside()).length).toBeGreaterThan(0);
+      panned = await position();
+    } finally {
+      save.resolve();
+    }
+    await expect(preference).toBeChecked();
+    await expect(page.getByText('Preferenza salvata.', { exact: true })).toBeVisible();
+    expect.soft(await position()).toEqual(panned);
+    await expect.soft(fit).toHaveAttribute('aria-pressed', 'false');
     await fit.click();
     await expect.poll(outside).toEqual([]);
     await map.getByTestId('roadmap-zoom-in').click();
@@ -106,6 +122,18 @@ test('«Adatta» brings every node of the roadmap whole inside the map area', as
         .map((line) => `${line.left},${line.top}`);
     });
     expect(detached).toEqual([]);
+
+    await page.setViewportSize({ width: 1360, height: 690 });
+    await fit.click();
+    await expect.poll(outside).toEqual([]);
+    const scale = map.getByLabel('Scala della mappa');
+    await expect.poll(async () => parseInt(await scale.innerText(), 10)).toBeLessThan(40);
+    const overview = await scale.innerText();
+    await expect(map.getByTestId('roadmap-zoom-out')).toBeDisabled();
+    await area.press('-');
+    await expect(scale).toHaveText(overview);
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    expect(await outside()).toEqual([]);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

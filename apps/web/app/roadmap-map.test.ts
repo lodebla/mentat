@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { recommendedNextNodes } from '@mentat/engine';
-import { archivedTargetStatement, describeMapState, nodeState, prerequisiteReadiness, type NodeState } from './roadmap-map';
+import { archivedTargetStatement, describeMapState, nextMapZoom, nodeState, prerequisiteReadiness, type NodeState } from './roadmap-map';
 
 describe('accessible roadmap state', () => {
   it('keeps history, availability, current facts and recommendation distinct', () => {
@@ -60,5 +60,25 @@ describe('prerequisite readiness in the node detail', () => {
     for (const [index, text] of texts.entries()) expect(text).not.toMatch(new RegExp(`${codes[index]}|_`));
     expect(new Set(texts).size).toBe(codes.length);
     expect(prerequisiteReadiness({ ...prerequisite, pretestClassification: null })).not.toMatch(/pretest/i);
+  });
+});
+
+describe('zoom from a whole roadmap overview', () => {
+  it('never reverses the requested direction, even for an unrounded fit or a small pinch', () => {
+    for (const overview of [0.29, 0.312, 0.399, 0.4]) {
+      expect(nextMapZoom(overview, 1 / 1.25)).toBe(overview);
+      expect(nextMapZoom(overview, 1 / 1.1)).toBe(overview);
+      expect(nextMapZoom(overview, 1)).toBe(overview);
+    }
+    expect(nextMapZoom(0.704, 1.001)).toBe(0.704);
+    expect(nextMapZoom(0.706, 0.999)).toBe(0.706);
+  });
+
+  it('allows zooming in from an overview and bounds manual zoom in both directions', () => {
+    expect(nextMapZoom(0.29, 1.25)).toBe(0.4);
+    expect(nextMapZoom(0.5, 1.25)).toBe(0.63);
+    expect(nextMapZoom(1, 1 / 1.25)).toBe(0.8);
+    expect(nextMapZoom(0.41, 0.9)).toBe(0.4);
+    expect(nextMapZoom(1.5, 1.25)).toBe(1.6);
   });
 });
