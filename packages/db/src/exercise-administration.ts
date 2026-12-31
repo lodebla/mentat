@@ -8,7 +8,7 @@ import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifi
 import { blockedPreparations, lastPreparationStopped, requestExercisePreparation } from './exercise-preparations';
 import { readCoveredTargetIds } from './target-coverage';
 import { chatLeftTargetNode } from './learning-sessions';
-import { exerciseLeftBehind } from './tutor-conversation';
+import { exerciseLeftBehind, readTakenMessages } from './tutor-conversation';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -42,10 +42,11 @@ interface AdministrationInput {
   review?: { maxDurationSeconds: number; targetRevision: string };
   /**
    * TAUGHT: the learner says they already know the target, so a study exercise starts on it even if nothing covered it. `true`: the
-   * learner's own command (the side panel's «Lo so già»); a quote: the words the Tutor's `exercise` action passed, checked like a learner
-   * request against the learner's messages since the last exercise.
+   * learner's own command (the side panel's «Lo so già»); a quote: an assertion in the last learner message this turn takes.
    */
   alreadyKnown?: true | { quote: string };
+  /** The panel’s click belongs to the activation it was made on. */
+  expectedActivationVersion?: number;
   /** Accepted claim carried through preparation without persisting a second copy of the message. */
   claimOrigin?: 'panel' | 'tutor';
   /**
@@ -87,8 +88,14 @@ function sameContinuation(a: ContinuationIntent, b: ContinuationIntent): boolean
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
-  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}), ...(input.alreadyKnown === true ? { alreadyKnown: true } : {}) };
+  const payload = { targetId: input.targetId, ...(input.level === undefined ? {} : { level: input.level }), ...(input.testOut ? { testOut: true } : {}),
+    ...(input.alreadyKnown === true ? { alreadyKnown: true } : {}), ...(input.expectedActivationVersion === undefined ? {} : { expectedActivationVersion: input.expectedActivationVersion }) };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
+    if (input.expectedActivationVersion !== undefined) {
+      const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [input.projectId]);
+      const currentVersion = project.rows[0]!.activation_version;
+      if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
+    }
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
     // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
@@ -104,7 +111,7 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
  * `preparationCompleted`: the continuation of a preparation, which delivers what was admitted when it was asked for (the gate is not asked
  * again). `afterOutcome`: the decision an evaluated outcome takes for the next exercise (D28), which a failed or held preparation does not block.
  */
-interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; afterOutcome?: boolean }
+interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; tutorTurnId?: string; preparationCompleted?: boolean; afterOutcome?: boolean }
 
 /**
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
@@ -127,17 +134,19 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
-/** Only what the learner wrote after the last exercise can carry a request or a claim the Tutor quotes; the engine checks the quote against these. */
+/** Only what the learner wrote after the last exercise can carry a request to change difficulty. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
   const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 
 /** TAUGHT: the learner says they already know the target: their own command, or their words as the Tutor quoted them. */
-async function learnerClaimHolds(client: Pool | PoolClient, input: Pick<AdministrationInput, 'projectId' | 'alreadyKnown'>, lastExercise: { sequence: number } | null): Promise<boolean> {
+async function learnerClaimHolds(client: Pool | PoolClient, input: Pick<DecisionInput, 'sessionId' | 'tutorTurnId' | 'alreadyKnown'>, lastExercise: { sequence: number } | null): Promise<boolean> {
   if (input.alreadyKnown === undefined) return false;
   if (input.alreadyKnown === true) return true;
-  return learnerClaimVerified(input.alreadyKnown.quote, await learnerMessagesSince(client, input.projectId, lastExercise), lastExercise);
+  if (!input.sessionId || !input.tutorTurnId) return false;
+  const messages = await readTakenMessages(client, input.sessionId, input.tutorTurnId);
+  return learnerClaimVerified(input.alreadyKnown.quote, messages, 'exercise', lastExercise);
 }
 
 /** Reads only: target, session, level and the engine's selection for this request. */
@@ -151,7 +160,10 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     if (input.review && target.revision !== input.review.targetRevision) {
       return { conflict: { kind: 'conflict', conflictType: 'target_revision_changed', factId: input.projectId, message: 'The planned revision of this target is no longer current.' } satisfies CommandOutcome };
     }
-    const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+    const session = await client.query<{ id: string; kind: 'study' | 'review'; node_id: string }>("SELECT id, kind, node_id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+    if (input.expectedActivationVersion !== undefined && session.rows[0]?.node_id !== target.conceptId) {
+      return { conflict: { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un obiettivo del nodo attivo.' } satisfies CommandOutcome };
+    }
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
     // A review session serves only its plan: any other administration waits for a study session.
     if (sessionId && !input.review) {

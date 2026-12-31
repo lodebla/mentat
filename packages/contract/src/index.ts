@@ -880,14 +880,16 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
-/** No level: the code chooses it (the next step of the target's ladder for a study exercise, the required level for a test-out). */
-export const AdministerExerciseRequestSchema = Type.Object({
-  commandId: UuidV7Schema,
-  targetId: PrepareExerciseRequestSchema.properties.targetId,
-  testOut: Type.Optional(Type.Boolean()),
-  /** TAUGHT: the learner says they already know the target (the side panel's «Lo so già»): a study exercise starts even if nothing covered it. */
-  alreadyKnown: Type.Optional(Type.Literal(true)),
-}, { additionalProperties: false });
+const exerciseTarget = { commandId: UuidV7Schema, targetId: PrepareExerciseRequestSchema.properties.targetId };
+/** No level: the code chooses it. Only a click tied to the current study activation can bypass coverage. */
+export const AdministerExerciseRequestSchema = Type.Union([
+  Type.Object({ ...exerciseTarget, testOut: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+  Type.Object({
+    ...exerciseTarget,
+    expectedActivationVersion: Type.Integer({ minimum: 1 }),
+    alreadyKnown: Type.Optional(Type.Literal(true)),
+  }, { additionalProperties: false }),
+]);
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const RetireExerciseItemRequestSchema = Type.Object({
   commandId: UuidV7Schema,

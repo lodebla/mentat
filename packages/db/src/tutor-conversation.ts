@@ -16,6 +16,32 @@ import { ARTIFACT_NOTES, interactiveChartNote, predictionSummary, resumptionLabe
 
 type Queryable = Pool | PoolClient;
 
+/**
+ * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
+ * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes; `explain_again`: a «Spiegami di nuovo questo».
+ */
+export type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null; explain_again: boolean };
+
+/**
+ * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
+ * queued behind a running turn is delivered to the next one, whatever its seq), and, for a retry or the next message after a failure,
+ * those of a failed turn that no completed turn of the chat and no change of node followed. Turns are in the order they took their
+ * messages (`ordinal`); a change of node follows the failed turn when it comes after the turn's last event, its failure. A message an
+ * earlier completed turn took belongs to that turn. Exclude the current turn from the barrier: it is marked completed before
+ * its exercise is administered, in the same transaction.
+ */
+export async function readTakenMessages(db: Queryable, sessionId: string, turnId: string): Promise<TakenMessage[]> {
+  const taken = await db.query<TakenMessage>(
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+     WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
+       AND (t.id = $2 OR (t.status = 'failed'
+         AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal AND c.id <> $2)
+         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1
+           AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id = t.project_id AND ev.refs->>'turnId' = t.id::text))))
+     ORDER BY e.seq`, [sessionId, turnId]);
+  return taken.rows.map((row) => ({ ...row, seq: Number(row.seq) }));
+}
+
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
 

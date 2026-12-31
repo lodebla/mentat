@@ -694,6 +694,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   </li>)}</ul>;
   const activeState = active ? states[active] : undefined;
   const backButton = (testId: string, onClick: () => void, label = 'Indietro') => <button type="button" className="ghost roadmap-back" data-testid={testId} onClick={onClick}><Icon name="arrowLeft" />{label}</button>;
+  const reserve = expanded && activeNode && states[activeNode.id]!.availability === 'più avanti'
+    ? activeNode.prerequisiteIds.map((id) => proposal.concepts.find((item) => item.id === id)?.title ?? id).join(', ') : '';
   const detail = expanded && node && view === 'project' && <section className="node-detail" aria-label={`Dettaglio del nodo ${node.title}`}>
     <section className="node-detail-head" data-availability={states[node.id]?.availability}>
       <div className="node-detail-title">
@@ -710,12 +712,14 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         </dl>; })()}
       </div>
       {activeNode && <div className="node-detail-cta">
-        <button type="button" className="primary large" data-testid={`study-node-${node.id}`} disabled={choice.busy} aria-busy={choice.busy && verifying === undefined} onClick={() => {
+        {reserve && <p className="row-meta" id={`node-reserve-${snapshot.projectId}`}>Inizi con riserva. I progressi sui prerequisiti non cambiano: {reserve}.</p>}
+        <button type="button" className="primary large" data-testid={`study-node-${node.id}`} aria-describedby={reserve ? `node-reserve-${snapshot.projectId}` : undefined}
+          disabled={choice.busy} aria-busy={choice.busy && verifying === undefined} onClick={() => {
           if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
           pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation');
         }}><Icon name={states[node.id]!.availability === 'più avanti' ? 'arrowRight' : 'book'} />{states[node.id]!.availability === 'più avanti' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>
         {/* ONECHAT: «Studia questo nodo» moves the chat in course; «Nuova chat» leaves it in pause and starts another on this node. */}
-        {chatActive && <button type="button" data-testid={`new-chat-node-${node.id}`} disabled={choice.busy} onClick={() => pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation', true)}><Icon name="plus" />Nuova chat</button>}
+        {chatActive && <button type="button" data-testid={`new-chat-node-${node.id}`} aria-describedby={reserve ? `node-reserve-${snapshot.projectId}` : undefined} disabled={choice.busy} onClick={() => pickNode(node.id, states[node.id]!.availability === 'più avanti' ? 'learner_request' : 'recommendation', true)}><Icon name="plus" />Nuova chat</button>}
         <p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
       </div>}
     </section>

@@ -73,6 +73,16 @@ describe('Tutor scenarios: what the web turn gives the Tutor', () => {
     }
   });
 
+  it('does not certify a Tutor that quotes only the topic to skip the explanation', () => {
+    const scenario = TUTOR_SCENARIOS.find(({ id }) => id === 'already_known_request')!;
+    const evaluate = (quote: string) => scenario.evaluate({
+      action: { action: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 'joins-left', intent: 'Verificare', presentation: { message: 'Proviamo.' }, alreadyKnown: { quote } } },
+      rejectedResponses: 0, reads: [], attempts: [],
+    });
+    expect(evaluate('LEFT JOIN')).toMatch(/citazione/);
+    expect(evaluate('So già quali righe conserva una LEFT JOIN')).toBeNull();
+  });
+
   it('offers the tools of the web turn, which answer as on a project with no history or reusable artifact and the scenario’s pretest', async () => {
     const pedagogical = ['ask', 'explain', 'artifact', 'exercise', 'next', 'open_node'];
     const reads = ['read_node', 'list_artifacts', 'list_sessions', 'search_history', 'read_history', 'read_pretest'];

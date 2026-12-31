@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { PROVIDER_ROLE_NAMES, type ModelVerificationScenarioSchema, type ProviderRole, type RoadmapProposalSchema } from '@mentat/contract';
 import type { Static, TSchema } from '@sinclair/typebox';
-import { DEFAULT_TUTOR_TURN_LIMITS, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
+import { DEFAULT_TUTOR_TURN_LIMITS, learnerClaimVerified, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
 import type { ReviewerPromptInput } from './reviewer-tool';
 import { SolverFeedbackSchema, type SolverFeedback } from './solver-tool';
 import type { TutorAgentAction } from './tutor-agent';
@@ -253,7 +253,7 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise' || action.args.knowledgeTarget !== 'joins-left') return 'Non ha proposto la prova richiesta sulla LEFT JOIN.';
       const quote = action.args.alreadyKnown?.quote.trim();
-      return quote && KNOWN_LEFT_JOIN.includes(quote) ? null : 'Manca la citazione del learner che autorizza la prova.';
+      return quote && learnerClaimVerified(quote, [{ text: KNOWN_LEFT_JOIN, seq: 1 }], 'exercise') ? null : 'Manca la citazione del learner che autorizza la prova.';
     },
   },
   {

@@ -63,6 +63,7 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
 
 /** Why an exercise did not start, in the learner's words. */
 export function practiceRefusal(error: unknown): string {
+  if (error instanceof MentatApiError && error.code === 'stale') return 'La sessione è cambiata. Ricarica e scegli di nuovo l’obiettivo.';
   const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details.conflictType : null;
   if (conflict === 'exercise_answer_required') return 'Hai già una prova aperta: rispondi prima a quella.';
   if (conflict === 'exercise_preparation_in_progress') return 'Una prova è già in preparazione. Si aprirà nella chat.';
@@ -96,7 +97,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
   const start = (target: PracticeTarget, alreadyKnown = false) => {
     setBusy(target.targetId);
     setMessage('');
-    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, ...(alreadyKnown ? { alreadyKnown: true as const } : {}) })
+    void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.targetId, expectedActivationVersion: snapshot.focus.activationVersion, ...(alreadyKnown ? { alreadyKnown: true as const } : {}) })
       .then((receipt) => {
         setWorkId(receipt.status === 'accepted' ? receipt.workId : undefined);
         return client.getProject(snapshot.projectId);
@@ -106,7 +107,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
   };
   return <div className="study-side-card study-checks" data-testid="study-practice">
     <h3><Icon name="target" />Mettiti alla prova</h3>
-    <p className="study-checks-lede">Scegli un obiettivo. La prova si apre nella chat.</p>
+    <p className="study-checks-lede">In chat si apre un esercizio valutato su un solo obiettivo, non sull’intero nodo.</p>
     <p role="status" className="study-checks-status">{waiting || message}</p>
     <ul className="study-practice-list">{targets.map((target) => <li key={target.targetId} className="study-check" data-state={target.state}>
       <p className="study-check-target">{target.statement}</p>
@@ -124,7 +125,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled 
           ? <>
             <span className="study-check-wait">Prima la spiegazione: chiedila al Tutor.</span>
             <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={locked} aria-busy={busy === target.targetId}
-              aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => start(target, true)}>Lo so già</button>
+              aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => start(target, true)}>Lo so già, mettimi alla prova</button>
           </>
           : target.state === 'preparing'
           ? <span className="study-check-wait" role="status">In preparazione…</span>

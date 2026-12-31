@@ -257,8 +257,72 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
 
     const panel = await study('Lo so già dal pannello');
     await expect(client.administerExercise(panel.id, { commandId: newCommandId(), targetId: 't1' })).rejects.toMatchObject(refusal('target_not_covered'));
-    const exerciseId = await administeredExerciseId(client, panel.id, { commandId: newCommandId(), targetId: 't1', alreadyKnown: true });
+    const exerciseId = await administeredExerciseId(client, panel.id, { commandId: newCommandId(), targetId: 't1', expectedActivationVersion: panel.activationVersion, alreadyKnown: true });
     expect((await database.pool.query("SELECT selection_decision->>'claimOrigin' AS origin FROM exercise_administrations WHERE id = $1", [exerciseId])).rows[0]).toEqual({ origin: 'panel' });
+  }, 240_000);
+
+  it('refuses real words from a denial, a quotation or a previous turn, then admits the current claim', async () => {
+    const { id, sessionId, activationVersion } = await study('Di chi è la richiesta?');
+    const quote = 'So già quali righe conserva una LEFT JOIN';
+    const propose = () => exerciseAction('t1', { alreadyKnown: { quote } });
+    const say = (text: string) => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text });
+    tutorScript.push(explainAction('Ne riparliamo.'));
+    await say(quote);
+    await tutorTurnDone(client, id);
+    const messages = [
+      `Non è vero che ${quote.toLowerCase()}.`,
+      `Il collega dice «${quote}». A me serve un esempio.`,
+      'Voglio prima la spiegazione.',
+    ];
+    for (const [index, text] of messages.entries()) {
+      const answer = `Vediamo insieme il caso ${index + 1}.`;
+      tutorScript.push(propose(), explainAction(answer));
+      await say(text);
+      await tutorTurnDone(client, id);
+      const view = await client.getProject(id);
+      expect(view.conversation?.entries.at(-1)?.text).toBe(answer);
+      expect(view.exercises ?? []).toEqual([]);
+      expect(view.coveredTargets).toEqual([]);
+    }
+    tutorScript.push(propose());
+    await say(`${quote}. Mettimi alla prova.`);
+    await tutorTurnDone(client, id);
+    expect((await client.getProject(id)).exercises).toMatchObject([{ targetId: 't1', phase: 'awaiting_answer' }]);
+  }, 240_000);
+
+  it('keeps a claim on retry of the failed turn, including at the commit of the exercise', async () => {
+    const { id, sessionId, activationVersion } = await study('La mia richiesta interrotta');
+    const quote = 'La LEFT JOIN la so già';
+    failTutorRequests = () => true;
+    try {
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: `${quote}: fammi provare.` });
+      await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'failed', 'The turn did not fail.');
+    } finally { failTutorRequests = null; }
+    tutorScript.push(exerciseAction('t1', { alreadyKnown: { quote } }));
+    await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    await tutorTurnDone(client, id);
+    expect((await client.getProject(id)).exercises).toMatchObject([{ targetId: 't1', phase: 'awaiting_answer' }]);
+  }, 240_000);
+
+  it('refuses a delayed panel command even after a return to the same node, without consuming the new choice', async () => {
+    const { id, activationVersion } = await study('Clic tra due schede');
+    const request = { commandId: newCommandId(), targetId: 't1', alreadyKnown: true as const, expectedActivationVersion: activationVersion };
+    const move = async (nodeId: string) => client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, nodeId });
+    const unbound = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/administer_exercise`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), targetId: 't1', alreadyKnown: true }),
+    });
+    expect(unbound.status).toBe(400);
+    await expect(client.administerExercise(id, { ...request, targetId: 's1' })).rejects.toMatchObject(refusal('target_unavailable'));
+    await move('subquery');
+    await expect(client.administerExercise(id, request)).rejects.toMatchObject({ status: 409, code: 'stale' });
+    await move('joins');
+    await expect(client.administerExercise(id, request)).rejects.toMatchObject({ status: 409, code: 'stale' });
+    expect((await client.getProject(id)).exercises ?? []).toEqual([]);
+    const current = { ...request, commandId: newCommandId(), expectedActivationVersion: (await client.getProject(id)).focus.activationVersion };
+    const first = await client.administerExercise(id, current);
+    expect(await client.administerExercise(id, current)).toEqual(first);
+    await expect(client.administerExercise(id, { ...current, expectedActivationVersion: activationVersion })).rejects.toMatchObject({ status: 409, code: 'command_id_reused' });
+    expect((await client.getProject(id)).exercises).toMatchObject([{ targetId: 't1', phase: 'awaiting_answer' }]);
   }, 240_000);
 
   /** The trial a command admitted past the gate: an administration of the project, or a preparation that will administer it (its request). */
@@ -623,7 +687,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: activationVersion, nodeId: 'joins', newChat: true });
       const other = (await client.getProject(id)).focus;
       expect(other.activeSessionId).not.toBe(sessionId);
-      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', alreadyKnown: true })).rejects.toMatchObject(refusal('exercise_preparation_in_progress'));
+      await expect(client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', expectedActivationVersion: other.activationVersion, alreadyKnown: true })).rejects.toMatchObject(refusal('exercise_preparation_in_progress'));
       await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: other.activationVersion, nodeId: 'joins', sessionId });
       draftGate.release.resolve();
       const delivered = await eventually(() => client.getProject(id), (view) => !!view.exercises?.some((exercise) => exercise.phase === 'awaiting_answer'), 'No trial delivered.');
@@ -765,7 +829,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
   }, 300_000);
 
   it('without a configured Tutor an outcome starts no turn and the next exercise is not held', async () => {
-    const { id } = await study('Senza Tutor', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
+    const { id, activationVersion } = await study('Senza Tutor', explainAction('Una LEFT JOIN conserva le righe.', ['t1']));
     const removed = await database.pool.query<{ row: object }>("DELETE FROM model_role_configurations WHERE role = 'tutor' RETURNING to_jsonb(model_role_configurations.*) AS row");
     try {
       const before = tutorRequests.length;
@@ -775,7 +839,7 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
       await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'The exercise was not evaluated.');
       expect(await returnTurns(exerciseId)).toEqual([]);
       // The next exercise (t2 has a ready item; the learner says to know it) opens at once.
-      expect(await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2', alreadyKnown: true })).toBeTruthy();
+      expect(await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't2', expectedActivationVersion: activationVersion, alreadyKnown: true })).toBeTruthy();
       expect(tutorRequests.length - before).toBe(0);
     } finally {
       for (const { row } of removed.rows) await database.pool.query('INSERT INTO model_role_configurations SELECT * FROM jsonb_populate_record(NULL::model_role_configurations, $1::jsonb)', [JSON.stringify(row)]);

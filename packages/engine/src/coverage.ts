@@ -2,7 +2,6 @@ import { compareTrials, validEvidence } from './explain-again';
 import { passedItemIds, studyExerciseLevel } from './selection';
 import { normalizeCitation } from './exercises';
 import { feedsLearning, type Evidence, type EvidenceValidityEvent } from './evidence';
-import type { LearnerMessage } from './selection';
 import type { PretestOrientation } from './progress';
 
 /** Where an evidence comes from: the exercise of a study or review session, a pretest question, a test-out trial. */
@@ -68,13 +67,30 @@ export function coveredTargetIds(input: CoverageInput): Set<string> {
 }
 
 /**
- * The learner's claim that they already know a target, as the Tutor quotes it: valid only if a learner message written after the last
- * exercise holds those words (the same check as a learner request of the selection, through `normalizeCitation`).
+ * A real substring may belong to a denial or to someone else. The last learner message taken by the
+ * turn must itself be direct. The Tutor still decides which target or node the words refer to.
  */
-export function learnerClaimVerified(quote: string, messages: readonly LearnerMessage[], lastExercise: { readonly sequence: number } | null): boolean {
-  const normalized = normalizeCitation(quote);
-  return normalized.length > 0 && messages.some((message) => message.role === 'learner'
-    && (lastExercise === null || message.sequence > lastExercise.sequence) && normalizeCitation(message.content).includes(normalized));
+export function learnerClaimVerified(quote: string, messages: readonly { seq: number; text: string }[], action: 'exercise' | 'open_node', lastExercise?: { readonly sequence: number } | null): boolean {
+  const latest = messages.at(-1);
+  if (!latest || (lastExercise && latest.seq <= lastExercise.sequence)) return false;
+  const text = latest.text.trim().toLowerCase().replace(/\s+/gu, ' ');
+  if (/[«»“”„"`<>]|(?:^|\s)['‘’]|(?:^|[^\p{L}])(?:non|forse|se|ma|però)(?!\p{L})/u.test(text)) return false;
+  const cited = normalizeCitation(quote);
+  const whole = normalizeCitation(text);
+  if (action === 'open_node') {
+    const request = whole.replace(/^per favore /u, '');
+    const move = /^(?:passiamo|andiamo|torniamo|apri|facciamo|studiamo|spostiamoci|portami) /u.test(request);
+    const ask = /^(?:possiamo|posso|vorrei|voglio) (?:passare|andare|tornare|aprire|fare|studiare|affrontare) /u.test(request);
+    return cited === whole && (move || ask);
+  }
+
+  // One assertion, optionally followed by an invitation to test it. Otherwise explain first.
+  const [claim, request, extra] = text.replace(/^(?:guarda|sì|ok), /u, '').replace(/[.!]+$/u, '').split(/[.,;:!]\s*/u);
+  if (!claim || extra !== undefined || text.includes('?')) return false;
+  if (request && !/^(?:fammi provare|mettimi alla prova|(?:fammi|dammi|proponimi) (?:un esercizio|una prova))\b/u.test(request)) return false;
+  const direct = /^(?:io )?(?:so già |(?:l[aoie] )?conosco (?:già|bene|benissimo)(?: |$))/u.test(claim);
+  const topical = /^(?:(?:il|la|lo|i|le|gli) [\p{L}\p{N} ]+ )?l[aoie] so già$/u.test(claim);
+  return (direct || topical) && (cited === normalizeCitation(claim) || cited === whole);
 }
 
 /** The exercises of one target as the Tutor reads them in every turn of its node (D8). */

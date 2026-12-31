@@ -49,11 +49,11 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
   const context = scenario.context as { readonly conversation: { readonly entries: readonly { author: string; text: string; seq: number }[] } };
   const { entries } = context.conversation;
   const lastTutorSeq = Math.max(0, ...entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.seq));
-  const answered = entries.filter((entry) => entry.author === 'learner' && entry.seq > lastTutorSeq).map((entry) => ({ role: 'learner' as const, content: entry.text, sequence: entry.seq }));
+  const answered = entries.filter((entry) => entry.author === 'learner' && entry.seq > lastTutorSeq);
   const openNode = async ({ conceptId, learnerRequest }: OpenNodeArgs) => {
     const concept = TUTOR_SCENARIO_ROADMAP.concepts.find((item) => item.id === conceptId);
     return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, known: concept !== undefined, locked: (concept?.prerequisiteIds.length ?? 0) > 0, idleSection: false,
-      activeLearned: false, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, answered, null) });
+      activeLearned: false, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, answered, 'open_node') });
   };
   return { registry, offered, internalTools, readNode, openNode };
 }

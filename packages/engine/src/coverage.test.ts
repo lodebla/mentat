@@ -60,15 +60,46 @@ describe('TAUGHT: covered targets', () => {
   });
 });
 
-describe('TAUGHT: the learner says they already know it', () => {
-  const messages = [{ role: 'learner' as const, content: 'Lo so già, fammi una prova!', sequence: 5 }];
+describe('TAUGHT: the learner’s own words in the current turn', () => {
+  const messages = [{ text: 'Lo so già, fammi una prova!', seq: 5 }];
 
-  it('holds only with the learner’s words, written after the last exercise', () => {
-    expect(learnerClaimVerified('lo so già', messages, null)).toBe(true);
-    expect(learnerClaimVerified('lo so già', messages, { sequence: 4 })).toBe(true);
-    expect(learnerClaimVerified('lo so già', messages, { sequence: 5 })).toBe(false);
-    expect(learnerClaimVerified('lo conosco benissimo', messages, null)).toBe(false);
-    expect(learnerClaimVerified(' … ', messages, null)).toBe(false);
+  it('accepts a complete declaration after, not at, the last exercise', () => {
+    expect(learnerClaimVerified('lo so già', messages, 'exercise')).toBe(true);
+    expect(learnerClaimVerified('lo so già', messages, 'exercise', { sequence: 4 })).toBe(true);
+    expect(learnerClaimVerified('lo so già', messages, 'exercise', { sequence: 5 })).toBe(false);
+    expect(learnerClaimVerified('lo conosco benissimo', messages, 'exercise')).toBe(false);
+    expect(learnerClaimVerified(' … ', messages, 'exercise')).toBe(false);
+  });
+
+  it.each([
+    ['Lo so già.', 'Lo so già'],
+    ['Guarda, la INNER JOIN la so già: fammi provare.', 'la INNER JOIN la so già'],
+    ['So già quali righe conserva una LEFT JOIN. Mettimi alla prova senza spiegarmelo di nuovo.', 'SO già quali righe  conserva una LEFT JOIN'],
+    ['Conosco già le join.', 'Conosco già le join.'],
+  ])('allows an explicit assertion in «%s»', (text, quote) => {
+    expect(learnerClaimVerified(quote, [{ text, seq: 1 }], 'exercise')).toBe(true);
+  });
+
+  it.each([
+    'Non lo so già.', 'Non è vero che lo so già.', '«Lo so già»', 'Il collega dice: “Lo so già”.', 'Lo so già?',
+    'Se lo so già posso saltare?', 'Forse lo so già.', 'Lo so già, ma non voglio provare.', 'Lo so già. Era solo un esempio.',
+    'Fammi provare.', 'So già che non so rispondere.', 'Lo so già. Non ora.',
+  ])('rejects both a cherry-picked fragment and the whole non-assertion «%s»', (text) => {
+    for (const quote of ['lo so già', text]) expect(learnerClaimVerified(quote, [{ text, seq: 1 }], 'exercise')).toBe(false);
+  });
+
+  it('does not lend the preceding message to a later correction or to an empty turn', () => {
+    const corrected = [...messages, { text: 'Anzi, prima spiegamelo.', seq: 6 }];
+    expect(learnerClaimVerified('lo so già', corrected, 'exercise')).toBe(false);
+    expect(learnerClaimVerified('lo so già', [], 'exercise')).toBe(false);
+  });
+
+  it('distinguishes a request to change node from a reported one or a claim of knowledge', () => {
+    const quote = 'Possiamo fare le subquery?';
+    expect(learnerClaimVerified(quote, [{ text: quote, seq: 5 }], 'open_node')).toBe(true);
+    expect(learnerClaimVerified(quote, [{ text: quote, seq: 5 }], 'exercise')).toBe(false);
+    expect(learnerClaimVerified(quote, [{ text: `Il mio collega chiede «${quote}»`, seq: 5 }], 'open_node')).toBe(false);
+    expect(learnerClaimVerified('lo so già', messages, 'open_node')).toBe(false);
   });
 });
 
