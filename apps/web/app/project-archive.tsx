@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProjectArchiveImpact, ProjectSnapshot, ProjectSummary } from '@mentat/contract';
-import { MentatClient, newCommandId } from '@mentat/sdk';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { Icon } from './icons';
 import { Spinner } from './ui';
 
@@ -22,7 +22,12 @@ export function ArchiveProjectControl({ client, projectId, topic, onArchived }: 
     setMessage('');
     try {
       setImpact(await client.getProjectArchiveImpact(projectId));
-    } catch {
+    } catch (error) {
+      // A missing preview alone does not distinguish an archived project from an unavailable one.
+      if (error instanceof MentatApiError && error.status === 404) {
+        const snapshot = await client.getProject(projectId, { includeArchived: true }).catch(() => null);
+        if (snapshot?.archivedAt) { onArchived(projectId); return; }
+      }
       setMessage('Impossibile preparare la conferma. Riprova.');
     } finally { setBusy(false); }
   }
@@ -55,33 +60,48 @@ export function ArchiveProjectControl({ client, projectId, topic, onArchived }: 
   </section>;
 }
 
+type Consultation = { loading: string } | { snapshot: ProjectSnapshot } | { error: string };
+
 /** The archive area: the archived projects stay readable, never as current activity. */
 export function ArchivedProjects({ client, revision }: { client: MentatClient; revision: number }) {
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<readonly ProjectSummary[] | null>(null);
-  const [selected, setSelected] = useState<ProjectSnapshot | null>(null);
-  const [message, setMessage] = useState('');
-  const load = useCallback(async () => {
-    try {
-      const all = await client.listProjects({ includeArchived: true });
-      setProjects(all.filter((project) => project.archivedAt));
-      setMessage('');
-    } catch {
-      setMessage('Impossibile leggere i progetti archiviati. Riprova.');
-    }
-  }, [client]);
+  const [listError, setListError] = useState('');
+  const [detail, setDetail] = useState<Consultation | null>(null);
+  const choice = useRef(0);
 
-  async function consult(projectId: string) {
+  // A list read before a new archiving (or before closing the archive) cannot replace its successor.
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    void client.listProjects({ includeArchived: true }).then((all) => {
+      if (!current) return;
+      setListError('');
+      setProjects(all.filter((project) => project.archivedAt));
+    }, () => {
+      if (current) setListError('Impossibile leggere i progetti archiviati. Riprova.');
+    });
+    return () => { current = false; };
+  }, [open, revision, client]);
+
+  async function consult(project: ProjectSummary) {
+    const request = ++choice.current;
+    setDetail({ loading: project.topic });
     try {
-      setSelected(await client.getProject(projectId, { includeArchived: true }));
-      setMessage('');
+      const snapshot = await client.getProject(project.projectId, { includeArchived: true });
+      if (request === choice.current) setDetail({ snapshot });
     } catch {
-      setMessage('Impossibile aprire il progetto archiviato. Riprova.');
+      if (request === choice.current) setDetail({ error: `Impossibile aprire «${project.topic}». Riprova.` });
     }
   }
 
-  // Opened, and again whenever a project is archived from the active list.
-  useEffect(() => { if (open) void load(); }, [open, revision, load]);
+  function toggle() {
+    choice.current++;
+    setDetail(null);
+    setProjects(null);
+    setListError('');
+    setOpen(!open);
+  }
 
   return <section className="archive-area" aria-label="Progetti in archivio">
     <header className="archive-area-head">
@@ -90,22 +110,24 @@ export function ArchivedProjects({ client, revision }: { client: MentatClient; r
         <h2>Progetti archiviati</h2>
         <p>Restano leggibili qui, senza nuove attività.</p>
       </div>
-      <button type="button" className="ghost small" data-testid="archived-projects-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setSelected(null); }}>
+      <button type="button" className="ghost small" data-testid="archived-projects-toggle" aria-expanded={open} onClick={toggle}>
         <Icon name={open ? 'chevronDown' : 'chevronRight'} />{open ? 'Nascondi i progetti archiviati' : 'Mostra i progetti archiviati'}
       </button>
     </header>
-    <p role="alert">{message}</p>
-    {open && projects === null && !message && <p className="archive-area-loading"><Spinner />Caricamento dei progetti archiviati…</p>}
+    <p role="alert">{listError}</p>
+    {open && projects === null && !listError && <p className="archive-area-loading"><Spinner />Caricamento dei progetti archiviati…</p>}
     {open && projects !== null && (projects.length === 0 ? <p className="archive-area-empty">Nessun progetto archiviato.</p> : <ul className="list-rows">
-      {projects.map((project) => <li key={project.projectId} aria-current={selected?.projectId === project.projectId || undefined}>
+      {projects.map((project) => <li key={project.projectId} aria-current={(detail && 'snapshot' in detail && detail.snapshot.projectId === project.projectId) || undefined}>
         <span className="row-main">
           <strong className="row-title">{project.topic}</strong>
           <span className="row-meta"><span className="visually-hidden"> — </span>archiviato il {dateFormat.format(new Date(project.archivedAt!))}</span>
         </span>
-        <button type="button" className="small" data-testid={`archived-project-consult-${project.projectId}`} onClick={() => void consult(project.projectId)}>Consulta</button>
+        <button type="button" className="small" data-testid={`archived-project-consult-${project.projectId}`} onClick={() => void consult(project)}>Consulta</button>
       </li>)}
     </ul>)}
-    {open && selected && <ArchivedProjectView snapshot={selected} />}
+    {detail && 'loading' in detail && <p className="archive-area-loading" role="status"><Spinner />Apertura di «{detail.loading}»…</p>}
+    {detail && 'error' in detail && <p role="alert">{detail.error}</p>}
+    {detail && 'snapshot' in detail && <ArchivedProjectView snapshot={detail.snapshot} />}
   </section>;
 }
 

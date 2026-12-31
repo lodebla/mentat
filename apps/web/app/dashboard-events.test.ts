@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { refreshesSnapshot } from './dashboard-events';
+import { projectListChanges, refreshesSnapshot } from './dashboard-events';
 
 describe('which facts reload the dashboard snapshot', () => {
   it('reloads after exercise, pretest and test-out facts', () => {
@@ -28,5 +28,24 @@ describe('which facts reload the dashboard snapshot', () => {
 
   it('does not reload after unrelated facts', () => {
     expect(refreshesSnapshot('tutor_message_sent')).toBe(false);
+  });
+});
+
+describe('projects when the tab becomes visible', () => {
+  const sql = { projectId: 'sql', topic: 'SQL', status: 'ready', asOfSeq: 2 } as const;
+  const other = { ...sql, projectId: 'index', topic: 'Indici' };
+  const archived = { ...sql, archivedAt: '2026-01-02T03:04:05.000Z', asOfSeq: 3 };
+
+  it('does not reopen an archived project from an earlier list, or rewind a newer project', () => {
+    const updated = { ...other, asOfSeq: 4 };
+    expect(projectListChanges([sql, other], [updated], new Set([sql.projectId])))
+      .toEqual({ active: [updated], withdrawn: [] });
+  });
+
+  it('withdraws a previously active project, without announcing old archives or treating a missing project as archived', () => {
+    const history = { ...archived, projectId: 'history' };
+    const missing = { ...sql, projectId: 'missing' };
+    expect(projectListChanges([history, other, archived], [sql, missing], new Set()))
+      .toEqual({ active: [other], withdrawn: ['sql'] });
   });
 });
