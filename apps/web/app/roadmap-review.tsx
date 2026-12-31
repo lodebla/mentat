@@ -98,7 +98,12 @@ function RoadmapWait({ projectId, performances, client }: { projectId: string; p
   </div>;
 }
 
-export function RoadmapReview({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
+export function RoadmapReview({ snapshot, client, onReload, hasDraft = false }: {
+  snapshot: ProjectSnapshot;
+  client: MentatClient;
+  onReload: (snapshot: ProjectSnapshot) => void;
+  hasDraft?: boolean;
+}) {
   const [modification, setModification] = useState('');
   // The command in flight: its button shows the spinner, and every command waits for it.
   const [busy, setBusy] = useState<Pending['kind'] | null>(null);
@@ -170,6 +175,8 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
   const roadmapState = `${roadmap?.version ?? 'none'}:${roadmap?.status ?? 'none'}`;
   const feedback = WAITING_LINES.has(message) && waitingOn !== null && waitingOn !== roadmapState ? '' : message;
   const hasPerformances = Boolean(snapshot.performances?.confirmed.length);
+  const outdated = proposed && roadmap.performanceVersion !== snapshot.performances?.version;
+  const blocked = busy !== null || hasDraft;
   const blocking = roadmap?.issues.some((issue) => issue.severity === 'blocking') ?? false;
   const titleOf = (id: string) => proposal?.concepts.find((concept) => concept.id === id)?.title ?? id;
   const coverage = proposal ? proposal.performances.map((performance) => ({ performance, conceptIds: performanceConcepts(proposal, performance) })) : [];
@@ -186,7 +193,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     </div>
   </li>)}</ul>;
   // The roadmap waits for the learner once the performances are confirmed, until it is approved.
-  const level = !approved && (snapshot.performances?.confirmed.length ?? 0) > 0 ? 'active' : undefined;
+  const level = !approved && !hasDraft && hasPerformances ? 'active' : undefined;
   return <section className="card setup-step" data-level={level} aria-label={`Roadmap per ${snapshot.topic}`}>
     <header className="card-header">
       <div className="card-heading">
@@ -236,7 +243,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
           aria-describedby={fieldHintIds(modificationId, { hint: true })} onChange={(event) => setModification(event.target.value)} />
       </Field>
       <div className="actions">
-        <button type="button" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances}
+        <button type="button" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={blocked || !hasPerformances}
           aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Richiedi modifica</button>
       </div>
     </div>}
@@ -244,7 +251,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     <div className="roadmap-decide" data-sticky={proposed || undefined}>
       <div className="actions">
         {proposed && <>
-          <button type="button" className="primary" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy !== null || blocking}
+          <button type="button" className="primary" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={blocked || blocking || outdated}
             aria-busy={busy === 'approve'} onClick={() => void issue('approve')}><Icon name="check" />Approva roadmap</button>
           <button type="button" className="ghost" data-testid={`roadmap-change-${snapshot.projectId}`} onClick={() => {
             const field = document.getElementById(modificationId);
@@ -252,12 +259,14 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
             field?.focus({ preventScroll: true });
           }}>Voglio cambiare qualcosa</button>
         </>}
-        {(!roadmap || roadmap.status === 'failed') && <button type="button" className="primary" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy !== null || !hasPerformances}
+        {(!roadmap || roadmap.status === 'failed') && <button type="button" className="primary" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={blocked || !hasPerformances}
           aria-busy={busy === 'generate'} onClick={() => void issue('generate')}>Crea la roadmap</button>}
-        {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy !== null} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di creazione'} non confermata</button>}
+        {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={blocked} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di creazione'} non confermata</button>}
         <p className="setup-feedback" aria-live="polite">{feedback}</p>
       </div>
+      {hasDraft && hasPerformances && <p className="setup-meta">Prima di continuare, conferma le competenze o annulla le modifiche.</p>}
       {!approved && !hasPerformances && <p className="setup-meta">Serve almeno una competenza confermata per creare la roadmap.</p>}
+      {!hasDraft && outdated && <p className="setup-meta">Questa roadmap usa le competenze precedenti. Scegli «Richiedi modifica» per aggiornarla.</p>}
       {proposed && blocking && <p className="setup-meta">L’approvazione sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>}
     </div>
   </section>;

@@ -22,12 +22,22 @@ interface ExistingCommand {
   work_id: string | null;
 }
 
+function rejectChangedAccount(request: Request, accountId: string): Response | null {
+  const expected = request.headers.get('x-mentat-account');
+  if (expected === null || expected === accountId) return null;
+  const denied = errorResponse('forbidden', 'Ricarica la pagina per usare l’account corrente.', 403);
+  denied.headers.set('x-mentat-account-changed', '1');
+  return denied;
+}
+
 export async function GET(request: Request): Promise<Response> {
   const runtimeState = await getRuntime();
   const session = await authenticatedSession(runtimeState, request);
   if (!session) {
     return errorResponse('unauthorized', 'Sign in to continue.', 401);
   }
+  const denied = rejectChangedAccount(request, session.accountId);
+  if (denied) return denied;
 
   const includeArchivedText = new URL(request.url).searchParams.get('includeArchived');
   if (includeArchivedText !== null && includeArchivedText !== 'true' && includeArchivedText !== 'false') {
@@ -46,6 +56,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!session) {
     return errorResponse('unauthorized', 'Sign in to continue.', 401);
   }
+  const denied = rejectChangedAccount(request, session.accountId);
+  if (denied) return denied;
 
   const input: unknown = await readJson(request);
   if (!Value.Check(CreateProjectRequestSchema, input)) {

@@ -264,7 +264,7 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 /* Locked by the approved roadmap: a plain read-only list, and the one way to change it beside the inactive confirm. */
 .setup-locked { display: grid; gap: 0.6rem; margin: 0; }
 .setup-locked-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--r-inner); counter-reset: performance; }
-.setup-locked-list > li { counter-increment: performance; display: flex; gap: 0.6rem; margin: 0; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--border); color: var(--fg-strong); overflow-wrap: anywhere; }
+.setup-locked-list > li { counter-increment: performance; display: flex; gap: 0.6rem; margin: 0; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--border); color: var(--fg-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .setup-locked-list > li:last-child { border-bottom: 0; }
 .setup-locked-list > li::before { content: counter(performance); flex: none; min-inline-size: 1.2rem; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
 .setup-locked-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
