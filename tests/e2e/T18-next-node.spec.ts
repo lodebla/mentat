@@ -223,6 +223,35 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('query');
     await expect.soft(composer).toHaveValue('', { timeout: 2500 });
     await expect.soft(screen.getByRole('list', { name: 'File da inviare' })).toHaveCount(0, { timeout: 2500 });
+    await expect.soft(attachment).toHaveValue('', { timeout: 2500 });
+
+    // A second tab moves this very chat while an ordinary message is still on the wire. The real server rejects the old version.
+    const queued = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/commands/send_tutor_message', async (route) => {
+      queued.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    const question = 'Perché serve la clausola WHERE?';
+    await composer.fill(question);
+    await screen.getByRole('button', { name: 'Invia', exact: true }).click();
+    await queued.promise;
+    const switchTo = async (nodeId: string, title: string) => {
+      const receipt = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await snapshot()).focus.activationVersion, nodeId });
+      expect(receipt.refs.sessionId).toBe(newSession);
+      await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${title}`);
+    };
+    await switchTo('joins', 'Join');
+    const responseToMessage = page.waitForResponse('**/commands/send_tutor_message');
+    release.resolve();
+    expect(await (await responseToMessage).json()).toMatchObject({ error: 'stale' });
+    await switchTo('query', 'Query');
+    await expect(composer).toHaveValue(question);
+    await switchTo('joins', 'Join');
+    await expect(composer).toHaveValue('');
+    await expect(screen.getByRole('list', { name: 'Messaggi non inviati' })).toHaveCount(0);
+    expect((await snapshot()).conversation?.entries.some((entry) => entry.text === question)).toBe(false);
   } finally {
     server.closeAllConnections();
     const closed = once(server, 'close');

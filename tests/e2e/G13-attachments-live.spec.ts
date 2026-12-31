@@ -130,10 +130,15 @@ test('retries a failed message with the file selected now: the same bytes keep t
   await context.addCookies(signedIn);
   const page = await context.newPage();
   const sent: { commandId: string; attachments: { name: string; contentBase64: string }[] }[] = [];
+  const confirm = Promise.withResolvers<void>();
   await page.route('**/commands/send_tutor_message', async (route) => {
     sent.push(route.request().postDataJSON());
     if (sent.length <= 2) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'unavailable', message: 'Temporarily unavailable.' }) });
-    else await route.continue();
+    else {
+      const response = await route.fetch();
+      await confirm.promise;
+      await route.fulfill({ response });
+    }
   });
   await openOnlyProject(page);
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
@@ -154,7 +159,15 @@ test('retries a failed message with the file selected now: the same bytes keep t
   await expect.poll(() => sent.length).toBe(3);
   expect(sent[2]!.commandId).not.toBe(sent[0]!.commandId);
   expect(Buffer.from(sent[2]!.attachments[0]!.contentBase64, 'base64').toString('utf8')).toBe('seconda versione');
+  // The earlier upload's receipt must not clear a selection made in the meantime, even when the file name is the same.
+  await select('terza versione');
+  const received = page.waitForResponse('**/commands/send_tutor_message');
+  confirm.resolve();
+  expect((await received).ok()).toBe(true);
   await expect(chat.getByText('Ecco il ripasso')).toBeVisible();
+  await expect(chat.getByTestId('tutor-ask-exercise')).toBeEnabled();
+  await expect(chat.getByRole('list', { name: 'File da inviare' })).toContainText('ripasso.txt');
+  expect(await picker.evaluate((input: HTMLInputElement) => input.files?.[0]?.text())).toBe('terza versione');
   await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
   const attachments = page.getByRole('complementary', { name: 'Mappa ed esercizi' }).getByRole('region', { name: 'Allegati' });
   await expect(attachments.getByRole('listitem').filter({ hasText: 'allegati/ripasso.txt · attivo' })).toHaveCount(1);

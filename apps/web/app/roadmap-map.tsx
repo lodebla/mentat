@@ -467,6 +467,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     restoring.current = true;
   }, [hasProposal, snapshot.projectId]);
   useEffect(() => {
+    // While the roadmap is in preparation there is no study screen to show. Read its address on approval.
+    if (!hasProposal) return;
     const onPop = () => {
       leaving.current = false;
       const base = workspaceHash(snapshot.projectId);
@@ -485,7 +487,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
       window.removeEventListener('popstate', onPop);
       window.removeEventListener('hashchange', onPop);
     };
-  }, [snapshot.projectId]);
+  }, [hasProposal, snapshot.projectId]);
   // The views of a flow in progress (the next node, the closing of a session, a resumed review) have no address of their own.
   const screenOnView = view === 'study' ? 'studio' : view === 'project' && !inNextChoice ? (expanded ? `nodo/${encodeURIComponent(selected)}` : '') : undefined;
   useLayoutEffect(() => {

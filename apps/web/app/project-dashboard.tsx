@@ -7,6 +7,7 @@ import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { PreparationConversation } from './preparation-conversation';
+import { TutorDraftContext, TutorDrafts } from './tutor-drafts';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
@@ -181,6 +182,7 @@ function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | nul
 
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled, testerViewEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
+  const [drafts] = useState(() => new TutorDrafts());
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   useEffect(() => { announceProjects(projects); }, [projects]);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
@@ -483,6 +485,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'performances_confirmed') {
         setMessage('Competenze confermate.');
       } else if (event.type === 'roadmap_approved') {
+        drafts.closePreparation(event.projectId);
         // The page changes from preparation to study: what the line said about a step of the preparation is no longer the news.
         setMessage('');
       } else if (event.type === 'performance_proposal_accepted' || event.type === 'performance_proposal_completed'
@@ -625,7 +628,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
     if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione in pausa.');
-  }, [applySnapshot, client, forgetArchivedProject, refreshProject, reloadTesterReadings]);
+  }, [applySnapshot, client, drafts, forgetArchivedProject, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -1102,12 +1105,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const currentRoadmapStatus = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.status ?? null : null;
   const seenRoadmap = useRef<{ projectId: string | null; status: string | null }>({ projectId: null, status: null });
   useEffect(() => {
+    // On reload or reconnect the approval event may have happened while the dashboard was gone.
+    if (currentProjectId && currentRoadmapStatus === 'approved') drafts.closePreparation(currentProjectId);
     const previous = seenRoadmap.current;
     seenRoadmap.current = { projectId: currentProjectId, status: currentRoadmapStatus };
     if (previous.projectId !== currentProjectId || previous.status !== 'proposed' || currentRoadmapStatus !== 'approved') return;
     window.scrollTo({ top: 0 });
     document.querySelector<HTMLElement>(`[data-testid="project-overview-study-${currentProjectId}"]`)?.focus({ preventScroll: true });
-  }, [currentProjectId, currentRoadmapStatus]);
+  }, [currentProjectId, currentRoadmapStatus, drafts]);
   // The command palette lists the nodes of the project in view: titles only, read from the approved roadmap.
   const currentConcepts = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.proposal?.concepts : undefined;
   const nodesSignature = currentConcepts?.map((concept) => `${concept.id}\u0000${concept.title}`).join('\u0001') ?? '';
@@ -1330,6 +1335,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <div className="project-group" data-group="percorso" data-setup={setup || undefined}>
                     {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
                     {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
+                    <TutorDraftContext.Provider value={drafts}>
                     {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
                         opened before the approval (possible on a test account) ends that conversation. */}
                     {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}
@@ -1344,6 +1350,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
                       qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
+                    </TutorDraftContext.Provider>
                     {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
                       const { activationVersion, activeSessionId, sessions } = snapshot.focus;
                       // The node already being studied opens its study view; another one is activated first, then opened.

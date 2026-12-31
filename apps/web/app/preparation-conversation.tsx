@@ -1,7 +1,9 @@
 'use client';
 
 import { useComposer } from './use-composer';
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react';
+import { retryMessage, TutorDraftContext, type UnsentMessage } from './tutor-drafts';
+import { UnsentMessages } from './unsent-messages';
 import type { Conversation, ProjectSnapshot, SendPreparationMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
@@ -62,37 +64,32 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const client = useMemo(() => new MentatClient(), []);
   const conversation = snapshot.preparation;
   const sessionId = conversation?.sessionId ?? null;
-  const [text, setText] = useState('');
+  const draft = useContext(TutorDraftContext)!.preparation(snapshot.projectId);
+  const { text, unsent, sending } = useSyncExternalStore(draft.subscribe, draft.snapshot, draft.snapshot);
   const composer = useComposer(text);
-  const [pending, setPending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const pending = retrying || sending > 0;
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState('');
-  // A message that failed for a transient reason is sent again with its own command; one the server refused is a new request.
-  const failedCommand = useRef<SendPreparationMessageRequest | null>(null);
   const retryCommand = useRef<StartTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
   const responding = conversation?.status === 'responding';
   const version = snapshot.focus.activationVersion;
-  async function send() {
-    const value = text;
-    if (!value.trim() || pending) return;
-    setPending(true);
+  async function send(entry?: UnsentMessage<SendPreparationMessageRequest>) {
+    if (pending || (!entry && !text.trim())) return;
     setMessage('');
-    const previous = failedCommand.current;
-    const command = previous && previous.text === value && previous.expectedActivationVersion === version ? previous : { commandId: newCommandId(), expectedActivationVersion: version, text: value };
-    setText('');
+    const command = entry ? retryMessage(entry, version)
+      : draft.previous((old) => old.text === text && old.expectedActivationVersion === version)
+        ?? { commandId: newCommandId(), expectedActivationVersion: version, text };
     try {
-      await client.sendPreparationMessage(snapshot.projectId, command);
-      failedCommand.current = null;
+      await draft.deliver(command, entry ?? 'composer', (request) => client.sendPreparationMessage(snapshot.projectId, request));
     } catch (error) {
-      failedCommand.current = !(error instanceof MentatApiError) || error.status >= 500 ? command : null;
-      setText((current) => current === '' ? value : current);
       setMessage(error instanceof MentatApiError && error.code === 'conflict' ? PREPARATION_CLOSED : 'Il messaggio non è stato inviato. Riprova.');
-    } finally { setPending(false); }
+    }
   }
   async function retryTurn() {
     if (!sessionId || pending || responding) return;
-    setPending(true);
+    setRetrying(true);
     setMessage('');
     try {
       const previous = retryCommand.current;
@@ -102,7 +99,7 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       retryCommand.current = null;
     } catch {
       setMessage('Non è stato possibile riprovare. Riprova.');
-    } finally { setPending(false); }
+    } finally { setRetrying(false); }
   }
   async function stopTurn() {
     const turnId = conversation?.turnId;
@@ -146,16 +143,17 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
       <div className="tutor-composer-box">
         <div className="tutor-composer-row">
-          <textarea ref={composer} id={composerId} data-testid="preparation-message" rows={1} placeholder="Scrivi al Tutor…" aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+          <textarea ref={composer} id={composerId} data-testid="preparation-message" rows={1} placeholder="Scrivi al Tutor…" aria-describedby={`${composerId}-hint`} value={text} onChange={(event) => draft.edit(event.target.value)} onKeyDown={keyDown} />
           <div className="tutor-composer-actions">
             {responding && <button type="button" className="ghost" data-testid="preparation-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-            <button type="submit" className="tutor-send" data-testid="preparation-send" disabled={!text.trim()} aria-busy={pending}><Icon name="arrowRight" />Invia</button>
+            <button type="submit" className="tutor-send" data-testid="preparation-send" disabled={pending || !text.trim()} aria-busy={pending}><Icon name="arrowRight" />Invia</button>
           </div>
         </div>
       </div>
       <div className="tutor-composer-meta">
         <p id={`${composerId}-hint`} className="tutor-composer-hint">Invio per inviare · Maiusc+Invio per andare a capo · Alt+. per fermare il Tutor</p>
       </div>
+      <UnsentMessages messages={unsent} pending={pending} onRetry={(entry) => void send(entry)} />
     </div></form>
   </section>;
 }

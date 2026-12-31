@@ -42,6 +42,8 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 Nella chat di studio, `InlineMarkdown` mostra la formattazione delle opzioni sia nei pulsanti sia nella risposta collegata quando il testo coincide con una delle opzioni della domanda caricata.
 Il testo salvato rimane invariato e i messaggi liberi restano testo semplice.
 In preparazione e nello studio il campo cresce da una a otto righe, poi scorre.
+Il testo da inviare rimane nella scheda anche dopo una ricarica, se il browser consente il salvataggio. In preparazione la bozza è del progetto: all’approvazione della roadmap viene eliminata, non entra nella prima chat di studio.
+Se un invio fallisce mentre scrivi altro, trovi il messaggio precedente sotto il campo e puoi scegliere «Reinvia» senza perdere quello nuovo. I messaggi in quell’elenco e i file restano solo in memoria, non sopravvivono a una ricarica.
 Quando lo spazio è ridotto, i comandi passano sotto il campo.
 
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`.
@@ -163,6 +165,8 @@ Quando la finestra consente di affiancare il pannello alla chat, resta visibile 
 Il focus e `list_sessions` danno `nodes`, i nodi toccati in ordine, per una chat che ha cambiato nodo; «Sessioni» li mostra.
 L'esportazione dei dati del learner porta `nodeId` sulle voci e `sections` nelle conversazioni strutturate; il Markdown della sessione ha un'intestazione «Nodo» per ogni sezione.
 La bozza del composer è della chat e del nodo (`mentat-tutor-draft:<sessione>:<nodo>`); la vecchia chiave per sessione è letta una volta e spostata sul nodo della chat.
+Scorrere fino a una sezione precedente non cambia dove scrivi. Al cambio di nodo ritrovi il testo e gli eventuali messaggi non inviati di quel nodo nella stessa chat. Seleziona di nuovo i file da allegare alla bozza.
+Un rifiuto tardivo restituisce il messaggio alla chat e al nodo da cui è partito. Una conferma non toglie i file che hai selezionato nel frattempo.
 
 Una sezione nuova parte vuota: il client chiede l'apertura del Tutor (`start_tutor`, una per sezione) e il primo turno riceve nel contesto `cambioNodo` (`{ daNodo, da: 'learner' | 'tutor' }`); le voci di un altro nodo portano `nodeId`, quelle del nodo attivo no.
 Una domanda (`ask`) senza risposta fatta prima di un cambio diventa aperta (`open: true`): il learner può ancora rispondere a quella domanda, ma un suo messaggio non vi si aggancia da solo.
@@ -219,6 +223,7 @@ Non entra nel focus (`readProjectSessionFocus` la esclude): lo snapshot la porta
   Con FPRINT il blocco `preparazione` è costruito da `tutorPreparationContext` (`apps/web/src/lib/tutor-context.ts`) con `preparationContext`, entrambi nell'impronta del Tutor: `tutor-prompt-v4`.
 - Chiusura: `approve_roadmap` chiude la sessione (`suspended`, mai ripresa) nella stessa transazione e fa fallire un turno ancora in corso; lo stesso fa un'attivazione di nodo prima dell'approvazione.
   I messaggi ancora in coda passano a `delivered` sul turno che li tratteneva, rimasto senza risposta: una sessione di studio li tiene per il turno che la riprende, questa non riprende mai.
+  Se si entra da «Oggi» prima dell’approvazione, il collegamento allo studio apre la conversazione appena la roadmap è approvata, anche se la si approva in un’altra scheda. Entrando invece sulla pagina del progetto si usa «Apri conversazione».
   I messaggi restano leggibili: in cima alla prima conversazione di studio (e dove nessun nodo è ancora in studio), chiusi dal separatore «Fine della preparazione · roadmap approvata», nel consumo per sessione e nell'esportazione (`Tipo: preparazione`).
 - Strumenti di storico del Tutor (`list_sessions`, `search_history`, `read_history`): la sessione di preparazione compare come le altre, con `kind: 'preparation'` e `nodeId: null`; ogni sessione e risultato riporta il proprio `kind` (`study`, `review`, `preparation`).
   Un segnaposto di un altro progetto nomina «preparazione» al posto del nodo.
