@@ -179,7 +179,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const openById = useMemo(() => previousQuestions && new Map(previousQuestions.map((question) => [question.entryId, question])), [previousQuestions]);
   const everyEntry = [...loadedBefore.map((entry) => {
     const open = openById?.has(entry.entryId) ?? false;
-    return !!entry.open === open ? entry : { ...entry, open };
+    return !!entry.open === open ? entry : { ...entry, open: open ? true as const : undefined };
   }), ...conversation];
   const replyTo = citedId ? conversation.find((entry) => entry.entryId === citedId && entry.open) ?? openById?.get(citedId) : undefined;
   const clearCitation = () => { draft.cite(); composer.current?.focus(); };
