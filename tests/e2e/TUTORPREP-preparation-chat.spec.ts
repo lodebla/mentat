@@ -77,10 +77,10 @@ test('writes to the Tutor while the project is in preparation and reads the conv
     page.context().on('request', (r) => {
       if (r.url().endsWith('/commands/send_preparation_message')) sent.push(r.postDataJSON().text);
     });
-    const input = preparation.getByLabel('Messaggio al Tutor');
-    await input.fill('/verify tema privato');
-    await input.press('Enter');
-    await expect(input).toHaveValue('/verify tema privato');
+    const composer = preparation.getByLabel('Messaggio al Tutor');
+    await composer.fill('/verify tema privato');
+    await composer.press('Enter');
+    await expect(composer).toHaveValue('/verify tema privato');
     await expect(preparation.getByRole('alert')).toContainText('studio');
     const other = await page.context().newPage();
     await other.goto(page.url());
@@ -95,20 +95,55 @@ test('writes to the Tutor while the project is in preparation and reads the conv
     await expect(notebook.getByTestId('preparation-send')).toBeEnabled();
     await other.close();
     expect(sent).toEqual([]);
-    await preparation.getByLabel('Messaggio al Tutor').fill('Perché Join viene prima?');
+    const question = 'Perché Join viene prima?';
+    await composer.fill(question);
+    await page.reload();
+    await expect(composer).toHaveValue(question);
+
+    // A second question typed during the failed request must not replace the first or be submitted with its retry.
+    const next = 'Cosa devo sapere sulle sottoquery?';
+    const held = Promise.withResolvers<void>();
+    const attempts: string[] = [];
+    await page.route('**/commands/send_preparation_message', async (route) => {
+      attempts.push((route.request().postDataJSON() as { commandId: string }).commandId);
+      if (attempts.length > 1) return route.continue();
+      await held.promise;
+      await route.abort('failed');
+    });
     await preparation.getByRole('button', { name: 'Invia', exact: true }).click();
+    await expect(composer).toHaveValue('');
+    await composer.fill(next);
+    held.resolve();
+    await expect(preparation.getByRole('alert')).toContainText('non è stato inviato');
+    await expect(composer).toHaveValue(next);
+    await preparation.getByRole('button', { name: `Reinvia il messaggio: ${question}` }).click();
     // The message and the answer arrive through the live stream: no reload.
     await expect(preparation.getByText('Perché Join viene prima?', { exact: true })).toBeVisible();
     await expect(preparation.getByText(answer, { exact: true })).toBeVisible();
-    await expect(preparation.getByLabel('Messaggio al Tutor')).toHaveValue('');
+    await expect(composer).toHaveValue(next);
+    await expect(preparation.getByRole('list', { name: 'Messaggi non inviati' })).toHaveCount(0);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toBe(attempts[0]);
     expect(tutorTools).toEqual([['explain']]);
     // Nothing happened from the text: the roadmap still waits for the learner's approval.
     expect((await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+
+    // «Oggi» points at :studio even during preparation. This tab never reloads: it must open the conversation
+    // when the approval makes the study view available, not mount a hidden chat under «Studia ora».
+    const fromHome = await page.context().newPage();
+    await fromHome.goto('/');
+    await fromHome.getByTestId(`home-project-${projectId}`).click();
+    await expect(fromHome.getByLabel('Messaggio al Tutor')).toBeEditable();
+    await expect(fromHome).toHaveURL(/:studio$/);
 
     // The cards keep their commands: the approval is the card's button.
     await page.getByTestId(`roadmap-approve-${projectId}`).click();
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('approved');
     await expect(preparation).toHaveCount(0);
+    const opened = fromHome.getByRole('region', { name: 'Conversazione di studio' });
+    await expect(opened.getByText(answer, { exact: true })).toBeVisible();
+    await expect(opened.getByTestId('study-start-node-joins')).toBeVisible();
+    await fromHome.close();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const study = page.getByRole('region', { name: 'Conversazione di studio' });
     const history = study.getByRole('region', { name: 'Conversazione della preparazione' });
@@ -116,6 +151,8 @@ test('writes to the Tutor while the project is in preparation and reads the conv
     await expect(history.getByText(answer, { exact: true })).toBeVisible();
     await expect(history.getByText('Fine della preparazione · roadmap approvata')).toBeVisible();
     await expect(history.getByLabel('Messaggio al Tutor')).toHaveCount(0);
+    await expect(history.getByText(next)).toHaveCount(0);
+    expect(await page.evaluate((value) => Object.values(sessionStorage).includes(value), next)).toBe(false);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());

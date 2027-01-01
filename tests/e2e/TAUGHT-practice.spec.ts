@@ -1,8 +1,8 @@
 // TAUGHT in the browser, with coverage read from the facts (`specEnvironments` in packages/testing/src/run-playwright.ts): a target the
 // Tutor has not explained has no «Inizia» in «Mettiti alla prova», which says the explanation comes first and offers «Lo so già», also
 // while its item is still being prepared; a question of the Tutor that declares a target covers it only once the learner answers it
-// (D27: neither an exercise answer nor the composer's exercise request is an answer; LEARNQA: a message sent with «Rispondi» is one at
-// once, a typed one only when the Tutor's verdict confirms it), and the panel follows that message without a reload; the exercise started with «Lo so già» gets
+// (neither an exercise answer nor the composer's exercise request counts; a validated option does, even before a verdict), and the
+// panel follows that message without a reload; the exercise started with «Lo so già» gets
 // the Tutor's comment, during which nothing new starts and the panel and the composer button say why; the old «Esercizio pronto» card is
 // gone; the composer button sends its request alone (no draft text, files or question being answered), and the explanation it gets opens
 // the target's exercise in the open panel without a reload; on a phone the composer button keeps the send button in its row.
@@ -37,14 +37,14 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
       let args: unknown;
       if (names.includes('ask')) {
         tutorBodies.push(body);
-        // The opening asks a question that declares t3 (it covers t3 only once the learner writes); the second turn is the comment of the
+        // The opening asks a question that declares t3 (t3 is covered only once the learner answers); the second turn is the comment of the
         // outcome, held at the provider (it leaves the question open); the third answers the exercise request by explaining t2 first, and
         // declares it.
         if (tutorBodies.length === 2) await commentGate.promise;
         if (tutorBodies.length === 3) await explainGate.promise;
         if (tutorBodies.length >= 4) await laterGate.promise;
         name = tutorBodies.length === 1 ? 'ask' : 'explain';
-        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'free_text' }, targetIds: ['t3'] }
+        args = tutorBodies.length === 1 ? { conceptId: 'joins', intent: 'Capire', presentation: { message: 'Benvenuto: quale join usi di solito?' }, response: { kind: 'choice', options: ['Di solito uso la LEFT JOIN.', 'Uso la INNER JOIN.'] }, targetIds: ['t3'] }
           : tutorBodies.length === 2 ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Commento del Tutor sull’esito della prova.' }, targetIds: [] }
           : { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Prima vediamo la FULL JOIN.' }, targetIds: ['t2'] };
       } else if (name === 'propose_roadmap') args = { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Usare la FULL JOIN', requiredLevel: 2 }, { id: 't3', conceptId: 'joins', revision: '1', statement: 'Scrivere una CROSS JOIN', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
@@ -202,11 +202,10 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     explainGate.resolve();
     await expect(chat.getByText('Prima vediamo la FULL JOIN.')).toBeVisible();
     await expect.poll(() => held).toBeGreaterThan(0);
-    // A later learner message moves the shown conversation past the read the explanation started. It answers the opening question as
-    // «Rispondi» does, with the question it replies to: a typed message alone would wait for the Tutor's verdict.
+    // A validated choice moves the conversation past the read the explanation started. It covers t3 without waiting for a verdict.
     const focus = (await client.getProject(projectId)).focus;
     const opening = (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Benvenuto: quale join usi di solito?')!;
-    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Di solito uso la LEFT JOIN.', replyToEntryId: opening.entryId });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Di solito uso la LEFT JOIN.', replyToEntryId: opening.entryId, selectedOption: true });
     await expect(chat.getByText('Di solito uso la LEFT JOIN.', { exact: true })).toBeVisible();
     await expect(practice.getByTestId('practice-known-t2')).toBeVisible();
     await expect(practice.getByTestId('practice-known-t3')).toBeVisible();

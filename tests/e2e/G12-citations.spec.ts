@@ -22,9 +22,10 @@ const provider = createServer((request, response) => {
     const roadmap = body.includes('"name":"propose_roadmap"');
     const name = roadmap ? 'propose_roadmap' : 'explain';
     const args = roadmap ? { version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `replica-${n}`, conceptId: 'replica', revision: '1', statement: `Replica ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Modificare il ritardo', conceptIds: ['replica'] }] }
+      : body.includes('richiesta_riformulazione') ? { conceptId: 'replica', intent: 'Collegare la riga', presentation: { message: 'Qui il fattore è due.', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }] } }
       : { conceptId: 'replica', intent: 'Comprendere', presentation: { message: 'Il modello inventa return ms * 3;', codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 2 }] } };
     const serialized = JSON.stringify(args);
-    const split = roadmap ? serialized.length : serialized.indexOf('3;') + 2;
+    const split = roadmap || !serialized.includes('3;') ? serialized.length : serialized.indexOf('3;') + 2;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'repo-browser', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: serialized.slice(0, split) } }] }, finish_reason: null }] })}\n\n`);
     const finish = () => {
@@ -95,7 +96,18 @@ test('publishes numbered copy citations only after commit and opens the file rea
   expect(await citations.textContent()).not.toMatch(/[\uFEFF\r]/);
   await reloadConversation(page);
   await expect(citations).toBeVisible();
-  await citations.getByRole('link', { name: 'src/replica.ts:1–2' }).click();
+  await chat.getByRole('button', { name: 'Riformula', exact: true }).click();
+  const code = chat.getByRole('button', { name: 'mostrami il codice', exact: true });
+  await expect(code).toBeVisible();
+  await code.click();
+  await expect(chat.getByText('↻ mostrami il codice', { exact: true })).toBeVisible();
+  await expect(citations).toHaveCount(2);
+  await reloadConversation(page);
+  const variant = chat.locator('.tutor-entry').last();
+  await expect(variant).toContainText('Riformulazione di: «Il modello inventa return ms * 3;»');
+  await expect(variant.getByRole('listitem')).toHaveText(['  return ms * 2 + 4193;']);
+  await expect(variant.locator('ol')).toHaveAttribute('start', '2');
+  await variant.getByRole('link', { name: 'src/replica.ts:2' }).click();
   await expect(page.getByRole('heading', { name: 'src/replica.ts' })).toBeVisible();
   await expect(page.getByRole('listitem')).toContainText(['export function replicaLag(ms: number) {', 'return ms * 2 + 4193;', '}']);
 });

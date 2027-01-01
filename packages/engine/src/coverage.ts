@@ -68,22 +68,15 @@ export function coveredTargetIds(input: CoverageInput): Set<string> {
 
 /**
  * A real substring may belong to a denial or to someone else. The last learner message taken by the
- * turn must itself be direct. The Tutor still decides which target or node the words refer to.
+ * turn must itself be direct. The Tutor still decides which target the words refer to.
  */
-export function learnerClaimVerified(quote: string, messages: readonly { seq: number; text: string }[], action: 'exercise' | 'open_node', lastExercise?: { readonly sequence: number } | null): boolean {
+export function learnerClaimVerified(quote: string, messages: readonly { seq: number; text: string }[], lastExercise?: { readonly sequence: number } | null): boolean {
   const latest = messages.at(-1);
   if (!latest || (lastExercise && latest.seq <= lastExercise.sequence)) return false;
   const text = latest.text.trim().toLowerCase().replace(/\s+/gu, ' ');
   if (/[«»“”„"`<>]|(?:^|\s)['‘’]|(?:^|[^\p{L}])(?:non|forse|se|ma|però)(?!\p{L})/u.test(text)) return false;
   const cited = normalizeCitation(quote);
   const whole = normalizeCitation(text);
-  if (action === 'open_node') {
-    const request = whole.replace(/^per favore /u, '');
-    const move = /^(?:passiamo|andiamo|torniamo|apri|facciamo|studiamo|spostiamoci|portami) /u.test(request);
-    const ask = /^(?:possiamo|posso|vorrei|voglio) (?:passare|andare|tornare|aprire|fare|studiare|affrontare) /u.test(request);
-    return cited === whole && (move || ask);
-  }
-
   // One assertion, optionally followed by an invitation to test it. Otherwise explain first.
   const [claim, request, extra] = text.replace(/^(?:guarda|sì|ok), /u, '').replace(/[.!]+$/u, '').split(/[.,;:!]\s*/u);
   if (!claim || extra !== undefined || text.includes('?')) return false;

@@ -70,6 +70,14 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse({ ...rephrase, internalReads: 0 }, [read])).toMatchObject({ decision: 'run_internal_tool' });
   });
 
+  it('T06: a rephrasing cannot introduce another structured question, even in a review', () => {
+    for (const mode of ['study', 'review'] as const) {
+      const state = { ...study, mode, rephrase: true };
+      expect(judgeTutorResponse(state, [{ kind: 'pedagogical', action: 'explain', asksQuestion: true }])).toMatchObject({ decision: 'reject', reason: 'blocked_in_rephrase' });
+      expect(judgeTutorResponse(state, [action('explain')])).toEqual({ decision: 'confirm_action', action: 'explain' });
+    }
+  });
+
   it('admits only explain during a clarification', () => {
     const clarification = { ...study, mode: 'clarification' as const };
     expect(judgeTutorResponse(clarification, [action('explain')])).toMatchObject({ decision: 'confirm_action' });
@@ -85,6 +93,17 @@ describe('judgeTutorResponse', () => {
     }
     for (const name of ['ask', 'exercise', 'next'] as const) {
       expect(judgeTutorResponse(again, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_explain_again' });
+    }
+  });
+
+  it('T05: the comment on a requested exercise allows explanations and reads but no new task', () => {
+    const comment = { ...study, mode: 'exercise_comment' as const };
+    expect(judgeTutorResponse(comment, [read])).toMatchObject({ decision: 'run_internal_tool' });
+    for (const name of ['explain', 'artifact'] as const) {
+      expect(judgeTutorResponse(comment, [action(name)])).toMatchObject({ decision: 'confirm_action', action: name });
+    }
+    for (const name of ['ask', 'exercise', 'next', 'open_node'] as const) {
+      expect(judgeTutorResponse(comment, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_exercise_comment' });
     }
   });
 

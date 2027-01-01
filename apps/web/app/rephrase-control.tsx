@@ -4,8 +4,8 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import { InlineMarkdown } from './tutor-markdown';
 import { ISOLATED, isIsolated, TOPIC_MAX_LENGTH, REPHRASE_COMMANDS, type CommandTarget, type Isolated, type ParsedDraft, type RephraseCommand, type TutorCommand } from './tutor-commands';
 
-export function RephraseControl({ entryId, latest, simplifyBlock, onChoose }: {
-  entryId: string; latest: boolean; simplifyBlock: string | undefined; onChoose: (command: RephraseCommand) => void;
+export function RephraseControl({ entryId, latest, hasRepository, simplifyBlock, onChoose }: {
+  entryId: string; latest: boolean; hasRepository: boolean; simplifyBlock: string | undefined; onChoose: (command: RephraseCommand) => void;
 }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -18,9 +18,9 @@ export function RephraseControl({ entryId, latest, simplifyBlock, onChoose }: {
     toggle.current?.focus();
   }
   return <div className={latest ? 'tutor-rephrase tutor-rephrase-latest' : 'tutor-rephrase'} onKeyDown={keyDown}>
-    <button ref={toggle} type="button" data-testid={`tutor-rephrase-${entryId}`} aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
-    {open && <div role="group" aria-label="Forma della riformulazione">
-      {REPHRASE_COMMANDS.map((command) => <button key={command.choice} type="button" data-testid={`tutor-rephrase-${entryId}-${command.choice}`}
+    <button ref={toggle} type="button" data-testid={`tutor-rephrase-${entryId}`} aria-label="Riformula" aria-expanded={open} aria-controls={open ? `tutor-forms-${entryId}` : undefined} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
+    {open && <div id={`tutor-forms-${entryId}`} role="group" aria-label="Forma della riformulazione">
+      {REPHRASE_COMMANDS.map((command) => command.choice === 'code' && !hasRepository ? null : <button key={command.choice} type="button" data-testid={`tutor-rephrase-${entryId}-${command.choice}`}
         disabled={command.choice === 'simplify' && !!simplifyBlock}
         aria-describedby={command.choice === 'simplify' && simplifyBlock ? `simplify-block-${entryId}` : undefined}
         onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(command); }}>{command.label}</button>)}

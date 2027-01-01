@@ -10,7 +10,6 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
   const finishRetry = Promise.withResolvers<void>();
   const roadmapSent = Promise.withResolvers<void>();
   const tutorSent = Promise.withResolvers<void>();
-  const retrySent = Promise.withResolvers<void>();
   const provider = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -18,6 +17,11 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
     request.on('end', () => {
       const tutor = body.includes('"name":"ask"');
       const call = tutor ? ++tutorCalls : 0;
+      if (call === 3) {
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Invalid credentials' } }));
+        return;
+      }
       if (call === 2) {
         response.writeHead(503, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message: 'Provider temporarily unavailable' } }));
@@ -32,7 +36,6 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(chunk({ tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: args.slice(0, split) } }] }));
       if (call === 1) tutorSent.resolve();
-      if (call === 3) retrySent.resolve();
       void (tutor ? (call === 1 ? breakStream.promise : finishRetry.promise) : Promise.resolve()).then(() => {
         if (call === 1) { response.destroy(); return; }
         if (tutor) response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split) } }] }));
@@ -96,19 +99,39 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
     const interrupted = chat.locator('div').filter({ has: page.getByText('risposta interrotta', { exact: true }) }).last();
     await expect(interrupted).toHaveCSS('opacity', '0.65');
     await expect(interrupted.getByText('Una risposta parziale', { exact: false })).toBeVisible();
-    await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
-    await retrySent.promise;
+    const retry = chat.getByRole('button', { name: 'Riprova', exact: true });
+    const commands: string[] = [];
+    await page.route('**/commands/retry_tutor', async (route) => {
+      commands.push((route.request().postDataJSON() as { commandId: string }).commandId);
+      if (commands.length === 1) return route.abort('failed');
+      if (commands.length === 2) {
+        // The server started the retry, but its receipt never reached the browser.
+        const receipt = await route.fetch();
+        expect(receipt.status()).toBe(202);
+        return route.abort('failed');
+      }
+      return route.continue();
+    });
+    await retry.click();
+    const unconfirmed = chat.getByText('Non ho ricevuto conferma', { exact: false });
+    await expect(unconfirmed).toBeVisible();
+    await retry.click();
+    await expect(chat.getByText('Il tuo account non risponde più', { exact: false })).toBeVisible();
+    await expect(unconfirmed).toHaveCount(0);
+    expect(commands[1]).toBe(commands[0]);
+    await retry.click();
     await expect(chat.getByText('Quale replica', { exact: false })).toBeVisible();
     await expect(interrupted).toBeVisible();
+    expect(commands[2]).not.toBe(commands[1]);
     finishRetry.resolve();
     await expect(chat.getByText('Quale replica leggeresti adesso?', { exact: true })).toHaveCount(1);
     await expect(chat.getByText('risposta interrotta', { exact: true })).toHaveCount(1);
     await expect(chat.getByRole('button', { name: 'Riprova', exact: true })).toHaveCount(0);
-    expect(tutorCalls).toBe(3);
+    expect(tutorCalls).toBe(4);
     await reloadConversation(page);
     await expect(chat.getByText('risposta interrotta', { exact: true })).toHaveCount(1);
     await expect(chat.getByText('Quale replica leggeresti adesso?', { exact: true })).toHaveCount(1);
-    expect(tutorCalls).toBe(3);
+    expect(tutorCalls).toBe(4);
   } finally {
     breakStream.resolve();
     finishRetry.resolve();

@@ -540,6 +540,7 @@ describe('T17 history tools', () => {
       return { resumed: conversation.entries.some((entry) => entry.action === 'ask' && entry.seq > question.seq), status: conversation.status };
     }, { timeout: 60_000 }).toEqual({ resumed: true, status: 'idle' });
 
+    tutorScript.push({ name: 'ask', args: { ...ask('joins').args, previousAnswer: 'correct' } });
     await say(client, id, sessionId, 'Rispondo adesso', [], { replyToEntryId: question.entryId });
     const answer = (await entries()).find((entry) => entry.text === 'Rispondo adesso')!;
     expect(answer.replyToEntryId).toBe(question.entryId);

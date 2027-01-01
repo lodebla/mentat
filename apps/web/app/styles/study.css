@@ -160,7 +160,7 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 }
 .tutor-section-heading { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--accent-text); scroll-margin-top: 1.5rem; overflow-wrap: anywhere; }
 .tutor-section-heading::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-.tutor-section-heading:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
+.tutor-entry:focus-visible, .tutor-section-heading:focus-visible { outline: 2px solid var(--focus, currentColor); outline-offset: 2px; }
 /* On a phone the control sits in the session header (the conversation renders it into the header's slot) and opens the list on demand,
    under the header; a section reached stays below the sticky header (tutor-conversation.tsx). */
 @media (max-width: 700px) {
@@ -388,6 +388,8 @@ p[role="status"].tutor-typing:not(:empty)::before { content: none; }
 .tutor-earlier > button[aria-expanded="true"] > .icon { transform: rotate(90deg); }
 /* ↻ is always shown under the latest Tutor message; under the earlier ones it emerges with the mouse or the keyboard focus (never display:none, so it stays reachable by Tab). */
 .tutor-rephrase { display: flex; flex-wrap: wrap; gap: 0.5rem; opacity: 0; transition: opacity 120ms ease-out; }
+.tutor-original { display: flex; align-items: center; flex-wrap: wrap; column-gap: 0.5rem; }
+.tutor-original button { min-height: 44px; color: var(--accent-text); }
 .tutor-rephrase button { min-width: 44px; min-height: 44px; }
 .tutor-rephrase > button { padding-inline: 0.7rem; border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); font-size: 0.82rem; }
 .tutor-rephrase > button:hover:not(:disabled) { background: var(--hover); color: var(--fg-strong); }

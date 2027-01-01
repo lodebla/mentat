@@ -64,11 +64,11 @@ describe('TAUGHT: the learner’s own words in the current turn', () => {
   const messages = [{ text: 'Lo so già, fammi una prova!', seq: 5 }];
 
   it('accepts a complete declaration after, not at, the last exercise', () => {
-    expect(learnerClaimVerified('lo so già', messages, 'exercise')).toBe(true);
-    expect(learnerClaimVerified('lo so già', messages, 'exercise', { sequence: 4 })).toBe(true);
-    expect(learnerClaimVerified('lo so già', messages, 'exercise', { sequence: 5 })).toBe(false);
-    expect(learnerClaimVerified('lo conosco benissimo', messages, 'exercise')).toBe(false);
-    expect(learnerClaimVerified(' … ', messages, 'exercise')).toBe(false);
+    expect(learnerClaimVerified('lo so già', messages)).toBe(true);
+    expect(learnerClaimVerified('lo so già', messages, { sequence: 4 })).toBe(true);
+    expect(learnerClaimVerified('lo so già', messages, { sequence: 5 })).toBe(false);
+    expect(learnerClaimVerified('lo conosco benissimo', messages)).toBe(false);
+    expect(learnerClaimVerified(' … ', messages)).toBe(false);
   });
 
   it.each([
@@ -77,7 +77,7 @@ describe('TAUGHT: the learner’s own words in the current turn', () => {
     ['So già quali righe conserva una LEFT JOIN. Mettimi alla prova senza spiegarmelo di nuovo.', 'SO già quali righe  conserva una LEFT JOIN'],
     ['Conosco già le join.', 'Conosco già le join.'],
   ])('allows an explicit assertion in «%s»', (text, quote) => {
-    expect(learnerClaimVerified(quote, [{ text, seq: 1 }], 'exercise')).toBe(true);
+    expect(learnerClaimVerified(quote, [{ text, seq: 1 }])).toBe(true);
   });
 
   it.each([
@@ -85,21 +85,13 @@ describe('TAUGHT: the learner’s own words in the current turn', () => {
     'Se lo so già posso saltare?', 'Forse lo so già.', 'Lo so già, ma non voglio provare.', 'Lo so già. Era solo un esempio.',
     'Fammi provare.', 'So già che non so rispondere.', 'Lo so già. Non ora.',
   ])('rejects both a cherry-picked fragment and the whole non-assertion «%s»', (text) => {
-    for (const quote of ['lo so già', text]) expect(learnerClaimVerified(quote, [{ text, seq: 1 }], 'exercise')).toBe(false);
+    for (const quote of ['lo so già', text]) expect(learnerClaimVerified(quote, [{ text, seq: 1 }])).toBe(false);
   });
 
   it('does not lend the preceding message to a later correction or to an empty turn', () => {
     const corrected = [...messages, { text: 'Anzi, prima spiegamelo.', seq: 6 }];
-    expect(learnerClaimVerified('lo so già', corrected, 'exercise')).toBe(false);
-    expect(learnerClaimVerified('lo so già', [], 'exercise')).toBe(false);
-  });
-
-  it('distinguishes a request to change node from a reported one or a claim of knowledge', () => {
-    const quote = 'Possiamo fare le subquery?';
-    expect(learnerClaimVerified(quote, [{ text: quote, seq: 5 }], 'open_node')).toBe(true);
-    expect(learnerClaimVerified(quote, [{ text: quote, seq: 5 }], 'exercise')).toBe(false);
-    expect(learnerClaimVerified(quote, [{ text: `Il mio collega chiede «${quote}»`, seq: 5 }], 'open_node')).toBe(false);
-    expect(learnerClaimVerified('lo so già', messages, 'open_node')).toBe(false);
+    expect(learnerClaimVerified('lo so già', corrected)).toBe(false);
+    expect(learnerClaimVerified('lo so già', [])).toBe(false);
   });
 });
 

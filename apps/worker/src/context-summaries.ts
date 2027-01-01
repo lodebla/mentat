@@ -203,17 +203,18 @@ const summaryLockKey = (projectId: string, kind: EnsureSummaryInput['kind'], ses
 /**
  * The continuity summary of a suspended session, for the Tutor that resumes it, settling first the request the change left behind:
  * whoever gets here first (the generation started after the commit, or the Tutor that resumes) writes the summary under the lock of
- * its scope and closes the request; the other waits for the lock and finds it closed. A request is closed also when the summary could
- * not be written (the failed attempts are recorded), never when it was discarded: the next call builds it again from the log.
+ * its scope. A failed attempt closes that pause too, but neither a discarded result nor a late one may clear a newer request.
  */
 export async function settleContinuity(input: SummaryRuntime & { accountId: string; projectId: string; sessionId: string }): Promise<StoredSummary | null> {
   const { pool } = input;
   const release = await lockOutsidePool(pool, summaryLockKey(input.projectId, 'continuity', input.sessionId), input.signal);
   try {
-    const owed = await pool.query('SELECT 1 FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
-    if (owed.rowCount) {
+    const { rows: [request] } = await pool.query<{ generation: number }>('SELECT generation FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
+    if (request) {
       const result = await refreshSummary({ ...input, kind: 'continuity' });
-      if (result.outcome !== 'discarded') await pool.query('DELETE FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
+      if (result.outcome !== 'discarded') {
+        await pool.query('DELETE FROM continuity_summary_requests WHERE session_id=$1 AND generation=$2', [input.sessionId, request.generation]);
+      }
       return result.summary;
     }
     return await latestUsableSummary(pool, { projectId: input.projectId, kind: 'continuity', sessionId: input.sessionId, now: input.now() });

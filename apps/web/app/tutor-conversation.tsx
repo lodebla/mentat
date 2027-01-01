@@ -3,7 +3,9 @@
 import { useComposer } from './use-composer';
 import { Fragment, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { draftKeys } from './draft-keys';
+import { questionClosed, retryMessage, TutorDraftContext, type UnsentMessage } from './tutor-drafts';
+import { UnsentMessages } from './unsent-messages';
+import { TutorFailure } from './tutor-failure';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type NotebookPassage, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
@@ -24,7 +26,7 @@ import { PrepareCodeQuestion } from './coding-block';
 import { ArtifactSession, ArtifactsReadOnly } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
-import { cancelledDraft, canRephrase, commandDraft, commandTarget, foreignQuestion, isolatedOf, isVerificationDraft, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyEntry, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
+import { cancelledDraft, canRephrase, commandDraft, commandTarget, foreignQuestion, isolatedOf, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyEntry, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
 import { currentRephrase, studyPoint, useRephrases } from './pending-rephrase';
 import { ExampleGuide } from './worked-example';
 import { providerRecipients } from './attachments-view';
@@ -90,28 +92,8 @@ export function chatNodesSlotId(projectId: string): string {
   return `study-chat-nodes-${projectId}`;
 }
 
-/** A message that was not delivered, with the very command that failed. */
-interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
-
 /** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
-
-/** The draft of a chat on a node. A draft saved before ONECHAT, under the session's key, moves once to the node the chat is on. */
-function readDraft({ key, legacyKey }: { key: string; legacyKey: string }): string {
-  try {
-    const draft = window.sessionStorage.getItem(key);
-    if (draft !== null) return draft;
-    const legacy = window.sessionStorage.getItem(legacyKey);
-    if (legacy === null) return '';
-    window.sessionStorage.setItem(key, legacy);
-    window.sessionStorage.removeItem(legacyKey);
-    return legacy;
-  } catch { return ''; }
-}
-
-function readDraftQuestion(key: string) {
-  try { return window.sessionStorage.getItem(`question:${key}`); } catch { return null; }
-}
 
 /** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
 export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, onVerify, practice, holdStart = false, cards, start, notebook }: {
@@ -127,46 +109,21 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
   const client = useMemo(() => new MentatClient(), []);
-  // The message being written survives leaving the conversation (the map, a node, a reload): it is kept per session in this tab, and per
-  // node of a chat (ONECHAT): a real change of node gets a fresh composer, as a new session did.
-  const draftSession = away?.sessionId ?? snapshot.focus.activeSessionId ?? '';
-  const { key: draftKey, legacyKey: legacyDraftKey } = draftKeys(draftSession, snapshot.focus.sessions.find((session) => session.sessionId === draftSession)?.nodeId ?? '');
-  const [text, setText] = useState(() => readDraft({ key: draftKey, legacyKey: legacyDraftKey }));
-  const [draftQuestion, setDraftQuestion] = useState(() => readDraftQuestion(draftKey));
+  const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
+  const nodeId = away?.nodeId ?? snapshot.focus.sessions.find((session) => session.sessionId === sessionId)?.nodeId;
+  const draft = useContext(TutorDraftContext)!.study(sessionId ?? '', nodeId ?? '');
+  const { text, replyToEntryId: citedId, questionId: draftQuestion, unsent, sending } = useSyncExternalStore(draft.subscribe, draft.snapshot, draft.snapshot);
+  const draftSession = sessionId ?? '';
   const previousQuestionButton = useRef<HTMLButtonElement>(null);
-  const textKey = useRef(draftKey);
-  useEffect(() => {
-    if (textKey.current !== draftKey) return;
-    try {
-      const save = text && !isVerificationDraft(text);
-      if (save) window.sessionStorage.setItem(draftKey, text);
-      else window.sessionStorage.removeItem(draftKey);
-      if (save && draftQuestion) window.sessionStorage.setItem(`question:${draftKey}`, draftQuestion);
-      else window.sessionStorage.removeItem(`question:${draftKey}`);
-    } catch { /* the draft stays only on screen */ }
-  }, [draftKey, text, draftQuestion]);
-  // After the saving effect, so the text of the section left is never saved under the new one.
-  useEffect(() => {
-    if (textKey.current === draftKey) return;
-    textKey.current = draftKey;
-    setText(readDraft({ key: draftKey, legacyKey: legacyDraftKey }));
-    setDraftQuestion(readDraftQuestion(draftKey));
-    setFiles([]);
-    setReplyTo(null);
-    setActiveOption(null);
-  }, [draftKey, draftSession, legacyDraftKey]);
-  const composerText = useRef('');
-  composerText.current = text;
-  const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);
-  const [pending, setPending] = useState(false);
+  const visibleDraft = useRef<typeof draft | null>(draft);
+  const [busy, setBusy] = useState(false);
+  const pending = busy || sending > 0;
   const [message, setMessage] = useState('');
   const [showEarlier, setShowEarlier] = useState(false);
   const [files, setFiles] = useState<readonly File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const startingSession = useRef<string | null>(null);
-  const failedMessages = useRef<SendTutorMessageRequest[]>([]);
-  const retryTurnCommand = useRef<RetryTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
   const rephrases = useRephrases(draftSession);
   const [activeOption, setActiveOption] = useState<TutorCommand | null>(null);
@@ -176,8 +133,6 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // with the cursor of the page before the oldest one kept.
   const [loaded, setLoaded] = useState<{ sessionId: string | null; entries: Conversation['entries']; cursor: number | undefined } | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  // The open question the next message answers, cited above the composer.
-  const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
   // DOCK: «Chiedi un esercizio» pressed while a question waits for the learner: the dock asks first, and the request leaves only once confirmed.
   const [confirmingExercise, setConfirmingExercise] = useState(false);
   const [practiceTopic, setPracticeTopic] = useState<string>();
@@ -189,15 +144,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const atEnd = useRef(true);
   const conversationRef = useRef<HTMLElement>(null);
   const opening = useRef(false);
-  const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
   const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
-  // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab, and stays closed
-  // when the answer scrolls out of the latest page: the answers are read from everything loaded, not from the latest page alone.
-  const answered = new Set([...(loaded?.sessionId === sessionId ? loaded.entries : []), ...conversation].flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
-  const everyEntry = [...loadedBefore.map((entry) => (entry.open && answered.has(entry.entryId) ? { ...entry, open: undefined } : entry)), ...conversation];
+  // Use the latest server facts even for loaded history: a message asking for help also has a replyToEntryId.
+  const previousQuestions = shown?.sessionId === sessionId ? shown.earlierOpenQuestions : undefined;
+  const openById = useMemo(() => previousQuestions && new Map(previousQuestions.map((question) => [question.entryId, question])), [previousQuestions]);
+  const everyEntry = [...loadedBefore.map((entry) => {
+    const open = openById?.has(entry.entryId) ?? false;
+    return !!entry.open === open ? entry : { ...entry, open };
+  }), ...conversation];
+  const replyTo = citedId ? conversation.find((entry) => entry.entryId === citedId && entry.open) ?? openById?.get(citedId) : undefined;
+  const clearCitation = () => { draft.cite(); composer.current?.focus(); };
+  const unavailable = !!citedId && !replyTo;
   const concepts = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.concepts ?? [] : [];
   const nodeTitle = (nodeId: string | undefined) => concepts.find((concept) => concept.id === nodeId)?.title ?? nodeId;
   // ONECHAT: a chat that crossed nodes is in sections, one per run of entries of a node. A section's heading stands once the page that
@@ -230,9 +190,11 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [workedOn, setWorkedOn] = useState<string>();
   if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast(canRephrase);
-  // A question in an explanation counts for clarification, but does not by itself require confirmation before an exercise.
+  // The question waiting for the learner: the one the Tutor's last turn asks, also at the end of an explanation, else the latest one the
+  // conversation went past («domanda aperta»).
   const currentQuestion = latest?.author === 'tutor' && (latest.action === 'ask' || latest.hasQuestion) ? latest : undefined;
-  const waitingQuestion = currentQuestion?.action === 'ask' ? currentQuestion : everyEntry.findLast((entry) => entry.open);
+  const waitingQuestion = currentQuestion ?? everyEntry.findLast((entry) => entry.open);
+  const hintQuestion = waitingQuestion && (waitingQuestion.open || waitingQuestion.action === 'ask');
   const reserving = practice.gate.kind === 'preparing';
   const askBlocked = pending || practice.reserved || practice.busy || !!practice.recovery || shown?.commentingExercise === true;
   if (confirmingExercise && (!waitingQuestion || exerciseBlocking || askBlocked)) setConfirmingExercise(false);
@@ -246,16 +208,13 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   // The Tutor opens a chat, and each section the chat moves to (ONECHAT): it starts when the current section has no entry yet.
   const sectionStart = sections.at(-1)?.seq ?? 0;
   const parsed = parseDraft(text);
-  const draftTarget = latest?.hasQuestion ? latest : waitingQuestion;
   // A later clarification may ask another question without carrying the activity label.
-  // A reload may also have paged the original question out of the log; its id is still
-  // checked by the server when the learner explicitly chooses to answer it.
-  const newQuestion = draftTarget && draftTarget.seq > sectionStart ? draftTarget : undefined;
-  const originalId = newQuestion && draftQuestion !== newQuestion.entryId && !replyTo && text.trim() && parsed.kind === 'text' ? draftQuestion : null;
+  // A reload may also have paged the original question out of the log: `earlierOpenQuestions` still carries it while it is open.
+  const newQuestion = waitingQuestion && waitingQuestion.seq > sectionStart ? waitingQuestion : undefined;
+  const originalId = newQuestion && draftQuestion !== newQuestion.entryId && !citedId && text.trim() && parsed.kind === 'text' ? draftQuestion : undefined;
   const draftOrigin = originalId ? everyEntry.find((entry) => entry.entryId === originalId) : undefined;
-  const previousQuestion = draftOrigin
-    ? draftOrigin.open && newQuestion && draftOrigin.seq < newQuestion.seq ? draftOrigin : undefined
-    : originalId && olderCursor !== undefined ? { entryId: originalId, text: 'domanda precedente non caricata' } : undefined;
+  const previousQuestion = draftOrigin ? draftOrigin.open && newQuestion && draftOrigin.seq < newQuestion.seq ? draftOrigin : undefined
+    : originalId ? openById?.get(originalId) : undefined;
   const requests = rephrases.pending.filter(({ request }) => request.expectedActivationVersion === snapshot.focus.activationVersion);
   const commandPending = requests.some(({ request }) => rephrases.sending.has(request.commandId));
   const failure = requests.find(({ request }) => rephrases.sending.get(request.commandId) === 'retrying')
@@ -334,6 +293,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       : teaching ? teachBack.available ? { kind: 'teachback' as const }
         : { kind: 'unavailable' as const, reason: exerciseInFlight ? 'Concludi l’esercizio prima di aprire Teach Back.'
           : !study ? 'Teach Back si usa nello studio di un nodo.' : 'Termina il turno o verifica l’invio precedente prima di aprire Teach Back.' }
+      : parsed.kind === 'command' && parsed.command.choice === 'code' && !snapshot.repositorySource
+        ? { kind: 'unavailable' as const, reason: 'Collega un repository al progetto per vedere il suo codice.' }
       : commandTarget({ entries: studyCommand && replyTo ? everyEntry.filter((entry) => entry.entryId === replyTo.entryId) : everyEntry,
         sectionStart, study, responding, exerciseInFlight, studyCommand });
   const active = parsed.kind === 'menu' && target?.kind === 'ready' && activeOption && parsed.commands.includes(activeOption) ? activeOption : undefined;
@@ -341,16 +302,28 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   useEffect(() => {
     if (holdStart || exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.some((entry) => entry.seq > sectionStart) || snapshot.conversation.nextStep || startingSession.current === startKey) return;
     startingSession.current = startKey;
-    setPending(true);
+    setBusy(true);
     void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
       .then((receipt) => { setWaitingAfter(receipt.seq); })
       .catch((error: unknown) => {
         if (error instanceof MentatApiError && error.code === 'conflict') return;
         setMessage('Non è stato possibile avviare il Tutor.');
       })
-      .finally(() => setPending(false));
+      .finally(() => setBusy(false));
   }, [client, exerciseBlocking, holdStart, sectionStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId, startKey]);
-  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); setConfirmingExercise(false); }, [sessionId]);
+  // The log stays mounted across node changes. Only the draft and its citation can come back.
+  useLayoutEffect(() => {
+    visibleDraft.current = draft;
+    setWaitingAfter(null);
+    setMessage('');
+    setFiles([]);
+    setConfirmingExercise(false);
+    setActiveOption(null);
+    return () => { visibleDraft.current = null; };
+  }, [draft]);
+  useLayoutEffect(() => {
+    if (!files.length && fileInput.current) fileInput.current.value = '';
+  }, [files]);
   // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
   useEffect(() => {
     if (!sessionId || shown?.sessionId !== sessionId || !shown.entries.length) return;
@@ -360,10 +333,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       return { sessionId, entries: [...current.entries.filter((entry) => entry.seq < first), ...shown.entries], cursor: shown.olderCursor === undefined ? undefined : current.cursor };
     });
   }, [sessionId, shown]);
-  // The question stops being open when it is answered (here or in another tab): it is no longer cited.
+  // No draft to safeguard: retire an empty selection when somebody else answers the question.
   useEffect(() => {
-    if (replyTo && everyEntry.some((entry) => entry.entryId === replyTo.entryId && !entry.open)) setReplyTo(null);
-  }, [everyEntry, replyTo]);
+    if (unavailable && !text && !files.length) draft.cite();
+  }, [draft, unavailable, text, files.length]);
   const firstAttachment = !snapshot.hadAttachments;
   useEffect(() => {
     if (!firstAttachment) return;
@@ -397,14 +370,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setLoadingOlder(true);
       setMessage('');
       try {
-        let pages: Conversation['entries'] = [];
+        const pages: Conversation['entries'][] = [];
         let cursor: number | undefined = olderCursor;
-        while (cursor !== undefined && (before === 0 || (pages[0]?.seq ?? cursor) >= before)) {
+        while (cursor !== undefined && (before === 0 || (pages.at(-1)?.[0]?.seq ?? cursor) >= before)) {
           const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: cursor });
-          pages = [...page.entries, ...pages];
+          pages.push(page.entries);
           cursor = page.olderCursor;
         }
-        setLoaded((current) => ({ sessionId, entries: [...pages, ...(current?.sessionId === sessionId ? current.entries : conversation)], cursor }));
+        pages.reverse();
+        setLoaded((current) => ({ sessionId, entries: [...pages, current?.sessionId === sessionId ? current.entries : conversation].flat(), cursor }));
       } catch {
         setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
         return;
@@ -423,98 +397,75 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     focusPassage(heading);
   }, [jumpTo, sessionId, showReturn, clarification, rephrases]);
   async function send(value: string, optionFor?: string) {
-    if (exerciseBlocking || !sessionId || !value.trim()) return;
+    if (exerciseBlocking || !sessionId || !value.trim() || (!optionFor && unavailable)) return;
     if (!optionFor && previousQuestion) {
       previousQuestionButton.current?.focus();
       return;
     }
-    const replyToEntryId = optionFor ?? replyTo?.entryId;
+    const replyToEntryId = optionFor ?? citedId;
     // The learner's own message is always followed, wherever the log was scrolled.
     atEnd.current = true;
-    setPending(true);
+    setBusy(true);
     setMessage('');
-    const selected = files;
+    const selected = optionFor ? [] : files;
     let command: SendTutorMessageRequest;
     try {
-      const attachments = await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+      const attachments = selected.length ? await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) }))) : [];
       // A failed command is reused (same commandId) only for the very same request: same text and the same files, by name and by content.
-      const previous = failedMessages.current.find((entry) => entry.sessionId === sessionId && entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
-        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments) && entry.replyToEntryId === replyToEntryId);
-      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) };
+      const previous = draft.previous((entry) => entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
+        && entry.replyToEntryId === replyToEntryId && !!entry.selectedOption === !!optionFor && (entry.attachments?.length ?? 0) === attachments.length
+        && attachments.every((file, index) => entry.attachments?.[index]?.name === file.name && entry.attachments?.[index]?.contentBase64 === file.contentBase64));
+      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}),
+        ...(replyToEntryId ? { replyToEntryId } : {}), ...(optionFor ? { selectedOption: true } : {}) };
     } catch {
-      setMessage('Non è stato possibile leggere i file allegati.');
-      setPending(false);
+      if (visibleDraft.current === draft) setMessage('Non è stato possibile leggere i file allegati.');
       return;
-    }
-    await deliver(command, value, selected.length > 0, optionFor === undefined);
+    } finally { setBusy(false); }
+    await deliver(command, optionFor === undefined ? 'composer' : 'separate', selected);
   }
   /** A shortcut is its own message, not an answer. Keep the written draft, files and quoted question. */
   async function sendShortcut(value: typeof EXERCISE_REQUEST_MESSAGE | typeof HINT_REQUEST_MESSAGE) {
     if (exerciseBlocking || !sessionId) return;
     atEnd.current = true;
-    setPending(true);
     setMessage('');
-    await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, value, false, false);
+    await deliver({ commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value }, 'separate');
   }
   /** DOCK: «Rispondi prima» leaves the exercise for later and turns to the question, cited above the composer when it is an open one. */
   function answerFirst() {
     setConfirmingExercise(false);
-    if (waitingQuestion?.open) setReplyTo({ entryId: waitingQuestion.entryId, text: waitingQuestion.text });
+    if (waitingQuestion?.open) draft.cite(waitingQuestion.entryId);
     composer.current?.focus();
   }
-  async function resend(entry: UnsentMessage) {
+  async function resend(entry: UnsentMessage<SendTutorMessageRequest>) {
     if (exerciseBlocking) return;
-    setPending(true);
     setMessage('');
-    // A retryable failure keeps its command; one the server refused is a new request with the same content.
-    await deliver(entry.retryable ? entry.command : { ...entry.command, commandId: newCommandId() }, entry.command.text, false, false);
+    await deliver(retryMessage(entry, snapshot.focus.activationVersion), entry);
   }
-  /**
-   * Sends one prepared command. Every failed message keeps its own command: it goes back to the composer when this is free,
-   * otherwise it stays in the list of unsent messages, so concurrent failures never lose a message.
-   */
-  async function deliver(command: SendTutorMessageRequest, value: string, withFiles: boolean, fromComposer: boolean) {
-    setUnsent((list) => list.filter((entry) => entry.command.commandId !== command.commandId));
-    setConfirmingExercise(false);
-    if (fromComposer) setText((current) => current === value ? '' : current);
+  async function deliver(command: SendTutorMessageRequest, source: 'composer' | 'separate' | UnsentMessage<SendTutorMessageRequest>, selected?: readonly File[]) {
+    if (visibleDraft.current === draft) setConfirmingExercise(false);
     try {
-      await client.sendTutorMessage(snapshot.projectId, command);
-      if (command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
-      failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
-      if (withFiles) {
-        setFiles([]);
-        if (fileInput.current) fileInput.current.value = '';
+      await draft.deliver(command, source, (request) => client.sendTutorMessage(snapshot.projectId, request));
+      if (visibleDraft.current !== draft) return;
+      if (selected?.length) setFiles((current) => current === selected ? [] : current);
+    } catch (error) {
+      if (visibleDraft.current !== draft) return;
+      if (questionClosed(error)) {
+        // Refresh the open questions. The draft or its recovery action already explains the refusal.
+        onFollow(false);
+        return;
       }
-    } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') onFollow(true);
-      if (error instanceof MentatApiError && error.code === 'conflict' && command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
-      const retryable = !(error instanceof MentatApiError) || error.status >= 500;
-      if (retryable && !failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
-      if (fromComposer && (composerText.current === '' || composerText.current === value)) {
-        composerText.current = value;
-        setText(value);
-      } else setUnsent((list) => [...list.filter((entry) => entry.command.commandId !== command.commandId), { command, retryable }]);
       setMessage(error instanceof MentatApiError && error.code === 'attachment_refused' ? error.message : 'Il messaggio non è stato inviato. Riprova.');
-    } finally { setPending(false); }
+    }
   }
-  async function retryTurn() {
-    const failedTurnId = shown?.turnId;
-    if (!sessionId || !failedTurnId || pending || responding) return;
+  async function retryTurn(command: RetryTutorRequest) {
     atEnd.current = true;
-    setPending(true);
+    setBusy(true);
     setMessage('');
     try {
-      const previous = retryTurnCommand.current;
-      const command = previous && previous.failedTurnId === failedTurnId && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
-        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, failedTurnId };
-      retryTurnCommand.current = command;
       const receipt = await client.retryTutor(snapshot.projectId, command);
-      retryTurnCommand.current = null;
       setWaitingAfter(receipt.seq);
-    } catch (error) {
-      setMessage(error instanceof MentatApiError && error.status === 409
-        ? 'La chat è cambiata. Controlla la risposta da riprovare.' : 'Non è stato possibile riprovare. Riprova.');
-    } finally { setPending(false); }
+    } finally { setBusy(false); }
   }
   async function stopTurn() {
     const turnId = snapshot.conversation?.turnId;
@@ -531,37 +482,32 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile fermare il Tutor. Riprova.');
     } finally { setStopping(false); }
   }
-  async function rephrase(entryId: string, command: RephraseCommand, draft?: { topic?: string; guided?: true }) {
+  async function rephrase(entryId: string, command: RephraseCommand, options?: { topic?: string; guided?: true }) {
     if (!sessionId || exerciseInFlight || away) return;
     const { choice } = command;
-    const topic = draft?.topic;
-    const previous = requests.find(({ request }) => request.entryId === entryId && request.choice === choice && request.topic === topic && request.guided === draft?.guided);
+    const topic = options?.topic;
+    const previous = requests.find(({ request }) => request.entryId === entryId && request.choice === choice && request.topic === topic && request.guided === options?.guided);
     if (previous && rephrases.sending.has(previous.request.commandId)) return;
-    if ((draft || previous) && responding) return;
+    if ((options || previous) && responding) return;
     const request = previous?.result === 'uncertain' ? previous.request
       : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice,
-          ...(topic === undefined ? {} : { topic }), ...(draft?.guided ? { guided: true as const } : {}) };
+          ...(topic === undefined ? {} : { topic }), ...(options?.guided ? { guided: true as const } : {}) };
     // Chained clarifications keep their origin until the Tutor asks a new question, e.g. on resumption.
     const continuing = clarification && !replyTo && (!currentQuestion || currentQuestion.seq <= clarification.answer);
     const point = previous ? previous.origin : continuing ? clarification.origin
       : studyPoint(everyEntry, sectionStart, replyTo?.entryId, shown?.olderOpenQuestionSeq);
     rephrases.begin(request, point, previous !== undefined);
+    atEnd.current = true;
     setMessage('');
     try {
       const receipt = await client.rephraseTutorEntry(snapshot.projectId, request);
       rephrases.finish(request.commandId, receipt.seq);
-      if (textKey.current === draftKey) setWaitingAfter(receipt.seq);
+      if (visibleDraft.current === draft) setWaitingAfter(receipt.seq);
     } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') {
         rephrases.finish(request.commandId, 'discard');
         // The rejected topic belongs to the original node, never to the session we are about to follow.
-        if (topic) {
-          const restored = literalTopic(topic);
-          if (textKey.current === draftKey) setText((current) => current || restored);
-          try {
-            if (!sessionStorage.getItem(draftKey)) sessionStorage.setItem(draftKey, restored);
-          } catch { /* the draft stays only on screen */ }
-        }
+        if (topic && !draft.snapshot().text) draft.edit(literalTopic(topic));
         onFollow(true);
         return;
       }
@@ -579,7 +525,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setPracticeTopic(parsed.topic ?? '');
       return;
     }
-    setText('');
+    draft.edit('');
     if (parsed.command.choice === 'verify') {
       if (verifyAnchor) onVerify({ anchor: verifyAnchor, topic: parsed.topic, composer });
     } else if (parsed.command.choice === 'recall') {
@@ -587,7 +533,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     } else if (parsed.command.choice === 'project') {
       if (localAnchor) setCapstone({ anchor: localAnchor, topic: parsed.topic });
     } else if (parsed.command.choice === 'socratic') {
-      const point = !parsed.topic && studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined);
+      const point = !parsed.topic && studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion);
       const question = point && point.question && everyEntry.find((entry) => entry.seq === point.seq);
       teachBack.guide(question ? { title: nodeTitle(question.questionNodeId) ?? activeTitle ?? '',
         question: { entryId: question.entryId, text: question.questionText ?? question.text, ...(question.options ? { options: question.options } : {}) } }
@@ -597,12 +543,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     else if (target.kind === 'ready') void rephrase(target.entry.entryId, parsed.command, { topic: parsed.topic, guided: studyCommand === 'example' ? true : undefined });
   }
   function completeCommand(command: TutorCommand) {
-    setText(commandDraft(command));
+    draft.edit(commandDraft(command));
     setActiveOption(null);
     composer.current?.focus();
   }
   function cancelCommand() {
-    setText(cancelledDraft(text));
+    draft.edit(cancelledDraft(text));
     setActiveOption(null);
     composer.current?.focus();
   }
@@ -610,7 +556,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (!failedRequest) return;
     const { commandId, topic } = failedRequest;
     rephrases.finish(commandId, 'discard');
-    if (topic) setText((current) => current || literalTopic(topic));
+    if (topic && !draft.snapshot().text) draft.edit(literalTopic(topic));
     composer.current?.focus();
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -705,10 +651,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
     && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
   function prepareCodeQuestion(question: string) {
-    if (textKey.current !== draftKey || !composer.current) return 'Torna alla conversazione di questo esercizio.';
+    if (visibleDraft.current !== draft || !composer.current) return 'Torna alla conversazione di questo esercizio.';
     const combined = [text, question].filter(Boolean).join('\n\n');
     if (combined.length > 10_000) return 'La domanda e il testo già in chat superano 10.000 caratteri. Riduci la bozza.';
-    setText(combined);
+    draft.edit(combined);
     requestAnimationFrame(() => { composer.current?.focus(); composer.current?.scrollIntoView({ block: 'nearest' }); });
     return undefined;
   }
@@ -722,7 +668,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const guidedQuestion = latest?.teachBack && 'questionSeq' in latest.teachBack ? latest.teachBack.questionSeq : undefined;
   const returnPoint = latest?.teachBack && latest.seq > sectionStart && study && !exerciseInFlight && !responding
     ? guidedQuestion && guidedQuestion > sectionStart ? { seq: guidedQuestion, question: true }
-      : studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion ?? undefined)
+      : studyPoint(everyEntry, sectionStart, replyTo?.entryId ?? draftQuestion)
     : null;
   function answerOptions(entry: Conversation['entries'][number]) {
     return entry.options && <div className="tutor-options" aria-label="Opzioni di risposta">{entry.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${entry.entryId}-${index}`} onClick={() => void send(option, entry.entryId)}><span><InlineMarkdown text={option} /></span></button>)}</div>;
@@ -788,8 +734,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {returnPoint.question && <button data-testid="teach-back-return" className="small ghost" type="button" disabled={loadingOlder} onClick={() => void showLocation({ kind: 'entry', seq: returnPoint.seq })}>Riprendi la domanda</button>}
       </div>}
       {entry.open && (returnPoint?.seq === seq || answerableQuestion === entry) && answerOptions(entry)}
-      {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}
-      {canRephrase(entry) && !exerciseInFlight && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId}
+      {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { draft.cite(entry.entryId); composer.current?.focus(); }}>Rispondi</button></>}</p>}
+      {canRephrase(entry) && !exerciseInFlight && !away && <RephraseControl entryId={entry.entryId} hasRepository={!!snapshot.repositorySource} latest={entry.entryId === latestTutorEntry?.entryId}
         simplifyBlock={simplifyBlock ?? (seq <= sectionStart ? 'Per una spiegazione più semplice, torna a questa sezione.'
           : foreignQuestion(entry) ? 'Apri l’altro nodo per semplificare questa domanda.' : undefined)}
         onChoose={(command) => void rephrase(entry.entryId, command)} />}
@@ -842,13 +788,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   </div> : null;
   const reads = shown?.reads?.filter((read) => !provisionals.some((item) => item.state === 'reading' && item.turnId === read.turnId)) ?? [];
   const sources = [...new Set(reads.flatMap((read) => read.sources).filter((source) => !source.startsWith('quaderno:') && !source.startsWith('web:')))];
-  const retryBlocked = !!shown?.studyTurnId && verifyEntry === 'assessment';
-  const turnFailureNotice = !away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger">
-    <Icon name="error" />
-    <p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p>
-    {retryBlocked && <p>Concludi la prova prima di riprovare.</p>}
-    <button type="button" data-testid="tutor-retry-turn" disabled={pending || responding || retryBlocked} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button>
-  </div>;
+  const turnFailureNotice = !away && snapshot.conversation?.status === 'failed' && <TutorFailure key={`${snapshot.conversation.turnId}:${snapshot.focus.activationVersion}`}
+    conversation={snapshot.conversation} version={snapshot.focus.activationVersion} prefix="tutor" pending={pending || responding}
+    blockedReason={shown?.studyTurnId && verifyEntry === 'assessment' ? 'Concludi la prova prima di riprovare.' : undefined} onRetry={retryTurn} />;
   return <section ref={conversationRef} className="tutor-conversation" aria-label="Conversazione di studio"
     onKeyDown={(event) => {
       if (event.key !== 'Escape' || event.defaultPrevented || !spontaneous.reading) return;
@@ -862,7 +804,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       requestAnimationFrame(() => composer.current?.focus());
     }} />}
     {practiceTopic !== undefined && !away && <PracticePicker snapshot={snapshot} practice={practice} topic={practiceTopic} question={!!waitingQuestion}
-      onStart={() => setText('')} close={() => { practice.reset(); setPracticeTopic(undefined); if (!practice.locked) composer.current?.focus(); }} />}
+      onStart={() => draft.edit('')} close={() => { practice.reset(); setPracticeTopic(undefined); if (!practice.locked) composer.current?.focus(); }} />}
     <h2 className="visually-hidden">Conversazione</h2>
     {!spontaneous.reading && <SaveTutorSelection />}
     {phone && headSlot && sectionsControl ? createPortal(sectionsControl, headSlot) : sectionsControl}
@@ -910,7 +852,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           <strong>Riprendiamo la domanda</strong>
           <TutorMarkdown text={resume.text} />
           {resume.options?.map((option) => <button key={option} data-testid="tutor-resume-option" type="button" onClick={() => void send(option, resume.entryId)}><InlineMarkdown text={option} /></button>)}
-          <button type="button" data-testid="tutor-resume-reply" className="small" onClick={() => { setReplyTo({ entryId: resume.entryId, text: resume.text }); composer.current?.focus(); }}>Rispondi</button>
+          <button type="button" data-testid="tutor-resume-reply" className="small" onClick={() => { draft.cite(resume.entryId); composer.current?.focus(); }}>Rispondi</button>
         </section>}
         {cards && !exercise && <div className="tutor-cards">{cards}</div>}
         {phone && turnFailureNotice}
@@ -932,14 +874,18 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             <button type="button" className="ghost small" data-testid="tutor-return-close" aria-label="Chiudi il chiarimento"
               onClick={() => { rephrases.navigate(clarification.requestSeq, 'close'); composer.current?.focus(); }}><Icon name="x" /></button>
           </div>}
-          {replyTo && <p className="tutor-reply-to" aria-label="Domanda a cui rispondi"><Icon name="chat" /><span className="tutor-reply-text">Rispondi a: «{replyTo.text}»</span> <button type="button" className="ghost small" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}
+          {replyTo && <p className="tutor-reply-to" id={`${composerId}-citation`} aria-label="Domanda a cui rispondi"><Icon name="chat" /><span className="tutor-reply-text">Rispondi a: «{replyTo.text}»</span> <button type="button" className="ghost small" data-testid="tutor-reply-cancel" onClick={clearCitation}>Annulla</button></p>}
+          {unavailable && <div className="tutor-reply-to" id={`${composerId}-citation`}>
+            <span role="status">La domanda non è più aperta. Puoi sceglierne un’altra.</span>
+            <button type="button" className="ghost small" onClick={clearCitation}>Scrivi senza citazione</button>
+          </div>}
           {previousQuestion && newQuestion && <div className="tutor-exercise-confirm" role="group" aria-label="Destinazione della bozza">
             <p>La bozza era per «{previousQuestion.text}». La nuova domanda è «{newQuestion.text}». A quale rispondi?</p>
             <div className="tutor-exercise-confirm-actions">
-              <button data-testid="tutor-draft-previous" ref={previousQuestionButton} type="button" onClick={() => { setReplyTo({ entryId: previousQuestion.entryId, text: previousQuestion.text }); composer.current?.focus(); }}>Alla precedente</button>
+              <button data-testid="tutor-draft-previous" ref={previousQuestionButton} type="button" onClick={() => { draft.cite(previousQuestion.entryId); composer.current?.focus(); }}>Alla precedente</button>
               <button data-testid="tutor-draft-latest" type="button" onClick={() => {
-                if (newQuestion.open) setReplyTo({ entryId: newQuestion.entryId, text: newQuestion.text });
-                else setDraftQuestion(newQuestion.entryId);
+                if (newQuestion.open) draft.cite(newQuestion.entryId);
+                else draft.retarget(newQuestion.entryId);
                 composer.current?.focus();
               }}>Alla nuova</button>
             </div>
@@ -961,16 +907,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
             status={rephrases.sending.has(failedRequest.commandId) ? 'retrying' : failure.result} disabled={responding || commandPending}
             blockedReason={failedCommand.choice === 'simplify' ? assessmentBlock : undefined}
             onRetry={() => void rephrase(failedRequest.entryId, failedCommand, failedRequest)} onDiscard={discardFailedCommand} />}
-          {parsed.kind !== 'text' && target && <CommandPanel id={`${composerId}-command`} parsed={parsed} target={target} active={active} replying={replyTo !== null || currentQuestion !== undefined || waitingQuestion !== undefined} withFiles={files.length > 0}
+          {parsed.kind !== 'text' && target && <CommandPanel id={`${composerId}-command`} parsed={parsed} target={target} active={active} replying={replyTo !== undefined || currentQuestion !== undefined || waitingQuestion !== undefined} withFiles={files.length > 0}
             onComplete={completeCommand} onCancel={cancelCommand} />}
           <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>
           <div className="tutor-composer-box">
             {files.length > 0 && <ul className="tutor-files" aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}><Icon name="link" />{file.name}</li>)}</ul>}
             <div className="tutor-composer-row">
               <textarea ref={composer} id={composerId} data-testid="tutor-message" rows={1} placeholder={away ? undefined : activeSession?.kind === 'study' ? 'Scrivi al Tutor o digita /' : 'Scrivi al Tutor…'}
-                aria-describedby={parsed.kind === 'text' || away ? `${composerId}-hint` : `${composerId}-command-status`} value={text} onChange={(event) => {
-                  if (!text.trim()) setDraftQuestion(replyTo?.entryId ?? (draftTarget && draftTarget.seq > sectionStart ? draftTarget.entryId : null));
-                  setText(event.target.value); setActiveOption(null);
+                aria-describedby={`${citedId ? `${composerId}-citation ` : ''}${composerId}-${parsed.kind === 'text' || away ? 'hint' : 'command-status'}`} value={text} onChange={(event) => {
+                  draft.edit(event.target.value, citedId ?? newQuestion?.entryId ?? null); setActiveOption(null);
                 }} onKeyDown={keyDown}
                 aria-autocomplete="list" aria-controls={parsed.kind === 'menu' && target?.kind === 'ready' ? `${composerId}-command-list` : undefined} aria-activedescendant={active ? commandOptionId(`${composerId}-command`, active) : undefined} />
               {/* The real file input stays in the DOM (visually hidden, still focusable); its label is the visible icon button. */}
@@ -985,7 +930,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 onClick={() => { if (waitingQuestion) setConfirmingExercise(true); else void sendShortcut(EXERCISE_REQUEST_MESSAGE); }}><Icon name="target" /><span className="visually-hidden">{shown?.commentingExercise ? 'Chiedi un esercizio: il Tutor sta commentando la tua risposta' : 'Chiedi un esercizio'}</span></button>
               <div className="tutor-composer-actions">
                 {responding && !away && <button type="button" className="ghost" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} aria-busy={stopping} onClick={() => void stopTurn()}><Icon name="x" />Ferma</button>}
-                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={opensDialog ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || opensDialog ? 'Apri' : 'Invia'}</button>
+                <button type="submit" className="tutor-send" data-testid="tutor-send" disabled={parsed.kind === 'text' ? unavailable || !text.trim() : parsed.kind !== 'command' || !target || target.kind === 'unavailable'} aria-haspopup={opensDialog ? 'dialog' : undefined} aria-busy={(pending && text === '') || commandPending}><Icon name="arrowRight" />{teaching || opensDialog ? 'Apri' : 'Invia'}</button>
               </div>
             </div>
           </div>
@@ -995,13 +940,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
                 turnId: shown?.sessionId === activeSession.sessionId ? shown.turnId : undefined, ready: activityReady }} />}
             {study && <ArtifactLibraryButton key={snapshot.projectId} client={client} projectId={snapshot.projectId} />}
             {study && !exerciseInFlight && teachBack.trigger}
-            {!away && !responding && waitingQuestion && activeSession?.kind === 'study' && <button data-testid="tutor-hint" className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
+            {!away && !responding && hintQuestion && activeSession?.kind === 'study' && <button data-testid="tutor-hint" className="ghost small" type="button" disabled={pending} onClick={() => void sendShortcut(HINT_REQUEST_MESSAGE)}>Un indizio</button>}
             {text.length > 0 && <span className="tutor-composer-count" aria-hidden="true">{text.length} {text.length === 1 ? 'carattere' : 'caratteri'}</span>}
             <p id={`${composerId}-hint`} className="tutor-composer-hint">Invio per inviare · Maiusc+Invio per andare a capo · Ctrl/⌘+Invio per inviare sempre · Alt+. per fermare il Tutor{study && ' · / per i comandi'}</p>
           </div>
-          {unsent.length > 0 && <ul className="tutor-unsent" aria-label="Messaggi non inviati">{unsent.map((entry) => <li key={entry.command.commandId}>
-            <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" className="small" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}><Icon name="repeat" />Reinvia</button>
-          </li>)}</ul>}
+          <UnsentMessages messages={unsent} pending={pending} onRetry={(entry) => void resend(entry)}
+            recovery={{ disabled: !!text || !!citedId || files.length > 0, restore: (entry) => { draft.recover(entry); composer.current?.focus(); } }} />
         </fieldset></form>}
         {noteText && <div className="tutor-smallprint">
           <p ref={note} id={`${fileInputId}-note`} className="tutor-attach-note" data-open={noteOpen || undefined}>{noteText}</p>

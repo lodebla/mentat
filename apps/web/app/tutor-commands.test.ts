@@ -110,7 +110,7 @@ describe('parseDraft', () => {
 
   it('prepares /challenge with an optional point on one line, apart from «Riformula» and /contrast', () => {
     expect(REPHRASE_COMMANDS.map(({ choice }) => choice)).not.toContain('challenge');
-    expect(tokens('/c')).toEqual(['contrast', 'challenge']);
+    expect(tokens('/c')).toEqual(['code', 'contrast', 'challenge']);
     expect(tokens('/ch')).toEqual(['challenge']);
     const prepared = parseDraft('/ch');
     if (prepared.kind !== 'menu') throw new Error('/ch is not a menu');

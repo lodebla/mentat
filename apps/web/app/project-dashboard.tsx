@@ -10,6 +10,7 @@ import { PreparationSteps } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { PreparationConversation } from './preparation-conversation';
+import { TutorDraftContext, TutorDrafts } from './tutor-drafts';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import type { AwayView } from './tutor-conversation';
@@ -200,6 +201,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (response.status === 401 || response.headers.get('x-mentat-account-changed') === '1') closeAccountView();
     return response;
   } }), [account.accountId, closeAccountView]);
+  const [drafts] = useState(() => new TutorDrafts());
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
@@ -524,6 +526,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'repository_reference_refresh_failed') {
         setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
       } else if (event.type === 'performances_confirmed' || event.type === 'roadmap_approved' || event.type === 'roadmap_patch_applied') {
+        if (event.type === 'roadmap_approved') drafts.closePreparation(event.projectId);
         setMessage('');
       } else if (event.type === 'performance_proposal_accepted' || event.type === 'performance_proposal_completed'
         || event.type === 'roadmap_generation_accepted' || event.type === 'roadmap_generation_completed') {
@@ -694,7 +697,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
     if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione in pausa.');
-  }, [applySnapshot, client, forgetArchivedProject, refreshProject, reloadTesterReadings]);
+  }, [applySnapshot, client, drafts, forgetArchivedProject, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -1185,12 +1188,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const currentRoadmapStatus = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.status ?? null : null;
   const seenRoadmap = useRef<{ projectId: string | null; status: string | null }>({ projectId: null, status: null });
   useEffect(() => {
+    // On reload or reconnect the approval event may have happened while the dashboard was gone.
+    if (currentProjectId && currentRoadmapStatus === 'approved') drafts.closePreparation(currentProjectId);
     const previous = seenRoadmap.current;
     seenRoadmap.current = { projectId: currentProjectId, status: currentRoadmapStatus };
     if (previous.projectId !== currentProjectId || previous.status !== 'proposed' || currentRoadmapStatus !== 'approved') return;
     window.scrollTo({ top: 0 });
     document.querySelector<HTMLElement>(`[data-testid="project-overview-study-${currentProjectId}"]`)?.focus({ preventScroll: true });
-  }, [currentProjectId, currentRoadmapStatus]);
+  }, [currentProjectId, currentRoadmapStatus, drafts]);
   // The command palette lists the nodes of the project in view: titles only, read from the approved roadmap.
   const currentConcepts = currentProjectId ? projectSnapshots.get(currentProjectId)?.roadmap?.proposal?.concepts : undefined;
   const nodesSignature = currentConcepts?.map((concept) => `${concept.id}\u0000${concept.title}`).join('\u0001') ?? '';
@@ -1199,7 +1204,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [nodesSignature]);
 
   return (
-    <CapstoneAccount.Provider value={account.accountId}><main className="dashboard workspace">
+    <CapstoneAccount.Provider value={account.accountId}><TutorDraftContext.Provider value={drafts}><main className="dashboard workspace">
       {leaving && (
         <LeaveExerciseDialog
           busy={busy}
@@ -1843,6 +1848,6 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           {testerView.active && <TesterReviewerCalibration client={client} />}
         </section>
       )}
-    </main></CapstoneAccount.Provider>
+    </main></TutorDraftContext.Provider></CapstoneAccount.Provider>
   );
 }

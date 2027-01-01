@@ -2,7 +2,7 @@
 // refusal during an exercise.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -53,13 +53,18 @@ const provider = createServer((request, response) => {
   request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
     let call: Call;
-    if (input.model === 'tutor' && failNextTutorCall) {
+    if (input.model === 'tutor') {
+      tutorBodies.push(body);
+      const fail = failNextTutorCall;
       failNextTutorCall = false;
-      response.writeHead(401, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ error: { message: 'Invalid credentials' } }));
-      return;
+      call = tutorScript.shift() ?? explain('Spiegazione di riserva.');
+      await tutorGate;
+      if (fail) { 
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Invalid credentials' } }));
+        return;
+      }
     }
-    if (input.model === 'tutor') { tutorBodies.push(body); call = tutorScript.shift() ?? explain('Spiegazione di riserva.'); await tutorGate; }
     else if (input.model === 'generator') { generatorBodies.push(body); call = { name: 'submit_artifact', args: validDiagram }; }
     else call = exercisePipeline(input);
     const chunk = (payload: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, ...payload })}\n\n`;
@@ -134,6 +139,8 @@ describe('T15 «Riformula»', () => {
     provider.closeAllConnections();
     if (provider.listening) { const closed = once(provider, 'close'); provider.close(); await closed; }
   }, 60_000);
+
+  afterEach(() => { tutorScript.length = 0; });
 
   it('counts the choices of the recent window, from the injected clock, and passes them to the next calls', async () => {
     const { projectId, sessionId } = await studying('Finestra');
@@ -317,8 +324,10 @@ describe('T15 «Riformula»', () => {
     await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
     const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
     const generatorBefore = generatorBodies.length;
+    tutorScript.push(explain('Una promessa di diagramma senza diagramma.'));
     await rephrase(projectId, sessionId, original.entryId, 'diagram', explain('Ecco lo schema.', [{ type: 'diagram', goal: 'Mostrare il flusso delle scritture verso la replica' }]));
     expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'con un diagramma' } });
+    expect((await conversation(projectId)).entries.at(-1)?.text).toBe('Ecco lo schema.');
     await expect.poll(async () => JSON.stringify((await conversation(projectId)).entries.at(-1)), { timeout: 120_000 }).toContain(validDiagram.semanticSummary);
     const last = (await conversation(projectId)).entries.at(-1)!;
     expect(last).toMatchObject({ rephraseOf: original.entryId, artifacts: [{ type: 'diagram', status: 'ready' }] });
@@ -354,4 +363,119 @@ describe('T15 «Riformula»', () => {
     expect((await conversation(projectId)).entries).toHaveLength(count);
     expect(tutorBodies.length).toBe(tutorBefore);
   }, 240_000);
+
+  it('T06: does not revive a choice the learner stopped, on its retry too, when the chat resumes; a choice taken after a stop stays one', async () => {
+    const { projectId, sessionId } = await studying('Ferma e riprendi');
+    await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
+    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
+    const stop = (turnId: string) => client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId, expectedActivationVersion: 1 });
+    const settled = () => expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).not.toBe('responding');
+
+    const stopped = Promise.withResolvers<void>();
+    tutorGate = stopped.promise;
+    const heldBefore = tutorBodies.length;
+    tutorScript.push(explain('Risposta fermata.'), explain('Breve dopo lo stop.'));
+    const running = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Tre' });
+    await expect.poll(() => tutorBodies.length, { timeout: 120_000 }).toBe(heldBefore + 1);
+    await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'shorter' });
+    tutorGate = null;
+    await stop(running.refs.turnId!);
+    stopped.resolve();
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1), { timeout: 120_000 })
+      .toMatchObject({ author: 'tutor', text: 'Breve dopo lo stop.', rephraseOf: original.entryId });
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: ORIGINAL } });
+    await settled();
+
+    failNextTutorCall = true;
+    await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'example' });
+    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 120_000 }).toBe('failed');
+    const retried = Promise.withResolvers<void>();
+    tutorGate = retried.promise;
+    const retryBefore = tutorBodies.length;
+    tutorScript.push(explain('Esempio fermato.'));
+    const retry = await client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await expect.poll(() => tutorBodies.length, { timeout: 120_000 }).toBe(retryBefore + 1);
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'con un esempio', messaggioOriginale: ORIGINAL } });
+    tutorGate = null;
+    await stop(retry.refs.turnId!);
+    retried.resolve();
+    await settled();
+
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'node-a', newChat: true });
+    const resumedBefore = tutorBodies.length;
+    tutorScript.push(explain('Riprendiamo da dove eravamo.'));
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'node-a', sessionId });
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1), { timeout: 120_000 }).toMatchObject({ author: 'tutor', text: 'Riprendiamo da dove eravamo.' });
+    expect(tutorBodies).toHaveLength(resumedBefore + 1);
+    expect(contextOf(tutorBodies.at(-1)!)).not.toHaveProperty('richiesta_riformulazione');
+    expect((await conversation(projectId)).entries.at(-1)).not.toHaveProperty('rephraseOf');
+    expect(JSON.stringify(await conversation(projectId))).not.toContain('Esempio fermato.');
+  }, 240_000);
+
+  it('T06: retries the failed rephrasing before taking the next choice', async () => {
+    const { projectId, sessionId } = await studying('Riprova in coda');
+    const base = { sessionId, expectedActivationVersion: 1 };
+    await say(projectId, sessionId, 'Testo', explain(ORIGINAL));
+    const entryId = (await conversation(projectId)).entries.at(-1)!.entryId;
+    const prior = tutorBodies.length;
+    const held = Promise.withResolvers<void>();
+    tutorGate = held.promise;
+    failNextTutorCall = true;
+    try {
+      await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), entryId, choice: 'example' });
+      await expect.poll(() => tutorBodies.length).toBe(prior + 1);
+      await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), entryId, choice: 'shorter' });
+    } finally { tutorGate = null; held.resolve(); }
+    await expect.poll(async () => (await conversation(projectId)).status).toBe('failed');
+    tutorScript.push(explain('Un esempio.'), explain('In breve.'));
+    await client.retryTutor(projectId, { ...base, commandId: newCommandId() });
+    await expect.poll(async () => (await conversation(projectId)).status).toBe('idle');
+    expect(tutorBodies.slice(prior).map((body) => contextOf(body).richiesta_riformulazione)).toEqual([
+      { scelta: 'con un esempio', messaggioOriginale: ORIGINAL }, { scelta: 'con un esempio', messaggioOriginale: ORIGINAL },
+      { scelta: 'più breve', messaggioOriginale: ORIGINAL },
+    ]);
+    const entries = (await conversation(projectId)).entries;
+    expect(entries.filter((entry) => entry.choice).map((entry) => entry.choice)).toEqual(['example', 'shorter']);
+    expect(entries.slice(-2)).toMatchObject([{ rephraseOf: entryId, text: 'Un esempio.' }, { rephraseOf: entryId, text: 'In breve.' }]);
+  }, 120_000);
+
+  it('T06: attachments alone do not enable a request for the code of a project', async () => {
+    const { projectId, sessionId } = await studying('Solo appunti');
+    const base = { sessionId, expectedActivationVersion: 1 };
+    tutorScript.push(explain(ORIGINAL));
+    await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Spiega il mio appunto.', attachments: [{ name: 'appunto.txt', contentBase64: Buffer.from('Replica differita.').toString('base64') }] });
+    await expect.poll(async () => (await conversation(projectId)).entries.at(-1)?.text).toBe(ORIGINAL);
+    const before = (await conversation(projectId)).entries;
+    await expect(client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), entryId: before.at(-1)!.entryId, choice: 'code' })).rejects.toMatchObject({ status: 409 });
+    expect((await conversation(projectId)).entries).toEqual(before);
+  }, 120_000);
+
+  it('T06: answers two queued choices on different originals and then the free message, without conflating them', async () => {
+    const { projectId, sessionId } = await studying('Varianti in coda');
+    const base = { sessionId, expectedActivationVersion: 1 };
+    const second = 'La replica applica le scritture in ritardo.';
+    await say(projectId, sessionId, 'Uno', explain(ORIGINAL));
+    await say(projectId, sessionId, 'Due', explain(second));
+    const [first, other] = (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor');
+    const release = Promise.withResolvers<void>();
+    const prior = tutorBodies.length;
+    tutorGate = release.promise;
+    tutorScript.push(explain('Risposta in corso.'), explain('Riceve le scritture.'), explain('Applica la scrittura dopo due secondi.'), explain('Seguito.'));
+    try {
+      await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'Continua' });
+      await expect.poll(() => tutorBodies.length).toBe(prior + 1);
+      await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), choice: 'shorter', entryId: first!.entryId });
+      await client.rephraseTutorEntry(projectId, { ...base, commandId: newCommandId(), choice: 'detailed', entryId: other!.entryId });
+      await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: 'E col primario spento?' });
+    } finally { tutorGate = null; release.resolve(); }
+    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).toBe('idle');
+    const answers = (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').slice(2);
+    expect(answers.map(({ text, rephraseOf }) => [text, rephraseOf])).toEqual([
+      ['Risposta in corso.', undefined], ['Riceve le scritture.', first!.entryId],
+      ['Applica la scrittura dopo due secondi.', other!.entryId], ['Seguito.', undefined],
+    ]);
+    expect(tutorBodies.slice(prior + 1).map((body) => contextOf(body).richiesta_riformulazione)).toEqual([
+      { scelta: 'più breve', messaggioOriginale: ORIGINAL }, { scelta: 'più dettagliata', messaggioOriginale: second }, undefined,
+    ]);
+  }, 120_000);
 });

@@ -1655,8 +1655,10 @@ export const SendTutorMessageRequestSchema = Type.Object({
   passage: Type.Optional(NotebookPassageSchema),
   /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
   explainAgain: Type.Optional(ExplainAgainOfferSchema),
-  /** The open question this message answers («Rispondi»): an `ask` of this session that nobody answered and the conversation went past. */
+  /** A citation identifies the question. It is not a verdict on the message. */
   replyToEntryId: Type.Optional(UuidSchema),
+  /** The learner pressed an option. The server checks its text against this question's options. */
+  selectedOption: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 /**
  * Identity of anything that comes from an attachment. The original file has `derivation: 'original'`;
@@ -1704,6 +1706,7 @@ export const OpenTutorRequestSchema = Type.Object({
 export type OpenTutorRequest = Static<typeof OpenTutorRequestSchema>;
 export const RetryTutorRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
+  // A retry from a visible failure must identify it. Without a target the request concerns the current turn.
   failedTurnId: Type.Optional(UuidSchema),
 }, { additionalProperties: false });
 export type RetryTutorRequest = Static<typeof RetryTutorRequestSchema>;
@@ -1717,7 +1720,8 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast'), Type.Literal('challenge'), Type.Literal('simplify')]);
+/** The code form requires an imported repository copy. */
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('contrast'), Type.Literal('challenge'), Type.Literal('simplify'), Type.Literal('code')]);
 export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
 /** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
 export const RephraseTutorEntryRequestSchema = Type.Object({
@@ -1935,9 +1939,10 @@ export const ConversationEntrySchema = Type.Object({
   /** A learner message held behind an exercise the Tutor started. */
   deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
-  /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
-  open: Type.Optional(Type.Literal(true)),
+  /** A question within a message, even when its action is not `ask`. */
   hasQuestion: Type.Optional(Type.Literal(true)),
+  /** A Tutor question with no confirmed answer which the conversation went past. Shown plainly, never counted or repeated. */
+  open: Type.Optional(Type.Literal(true)),
   questionText: Type.Optional(Type.String()),
   activityLabel: Type.Optional(Type.String({ minLength: 1 })),
   teachBack: Type.Optional(TeachBackEntrySchema),
@@ -1963,6 +1968,8 @@ export const ConversationSchema = Type.Object({
   turnId: Type.Optional(UuidSchema),
   /** Last study turn when a comparison follows it. Commands still check turnId. */
   studyTurnId: Type.Optional(UuidSchema),
+  /** Open questions outside the latest page: the composer can resume a citation without copying the Tutor's words to disk. */
+  earlierOpenQuestions: Type.Optional(Type.Array(Type.Object({ entryId: UuidSchema, text: Type.String() }, { additionalProperties: false }))),
   pausedQuestion: Type.Optional(Type.Object({
     entryId: UuidSchema, exerciseId: UuidSchema, text: Type.String(), options: Type.Optional(Type.Array(Type.String())),
   }, { additionalProperties: false })),

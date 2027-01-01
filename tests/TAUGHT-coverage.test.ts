@@ -234,6 +234,120 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect(await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' })).toBeTruthy();
   }, 240_000);
 
+  it('T05: the exercise button cannot testify that the learner already knows an uncovered target', async () => {
+    const { id, sessionId, activationVersion } = await study('Una richiesta non è una dichiarazione');
+    const message = 'Una LEFT JOIN conserva le righe della tabella di sinistra.';
+    tutorScript.push(exerciseAction('t1', { alreadyKnown: { quote: 'fare un esercizio' } }), explainAction(message, ['t1']));
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    const view = await eventually(() => client.getProject(id), (state) => state.conversation?.status === 'idle' && state.conversation.entries.length > 1, 'No reply.');
+    expect(view.exercises ?? []).toHaveLength(0);
+    expect(view.conversation?.entries.at(-1)?.text).toBe(message);
+    expect(view.coveredTargets).toEqual(['t1']);
+  }, 240_000);
+
+  it('T06: quoting the label of a rephrasing cannot open an exercise on a new target', async () => {
+    const { id, sessionId, activationVersion } = await study('Un esempio non attesta conoscenza', explainAction('La LEFT JOIN conserva tutti i clienti.', ['t1']));
+    const original = (await client.getProject(id)).conversation!.entries.at(-1)!;
+    const base = { sessionId, expectedActivationVersion: activationVersion };
+    tutorScript.push(explainAction('Anche chi non ha ordini resta nel risultato.', ['t1']));
+    await client.rephraseTutorEntry(id, { ...base, commandId: newCommandId(), entryId: original.entryId, choice: 'example' });
+    await expect.poll(async () => (await client.getProject(id)).conversation?.entries.at(-1)?.author).toBe('tutor');
+    const message = 'Una INNER JOIN richiede una corrispondenza.';
+    tutorScript.push(exerciseAction('t2', { alreadyKnown: { quote: 'con un esempio' } }), explainAction(message, ['t2']));
+    await client.sendTutorMessage(id, { ...base, commandId: newCommandId(), text: 'E una INNER JOIN?' });
+    const view = await eventually(() => client.getProject(id), (state) => state.conversation?.status === 'idle', 'Tutor still responding.');
+    expect(view.exercises ?? []).toHaveLength(0);
+    expect(view.conversation?.entries.at(-1)?.text).toBe(message);
+  }, 120_000);
+
+  it('T05: the comment can illustrate the answer, not ask for a prediction through an existing or a new block', async () => {
+    const prediction = { type: 'predict', question: 'Quanti clienti senza ordini rimangono?', options: ['Tutti', 'Nessuno'], reveal: { text: 'Tutti quelli della tabella di sinistra.' } };
+    const opening = { name: 'artifact', args: { ...explainAction('La LEFT JOIN conserva i clienti a sinistra.', ['t1']).args, artifact: prediction } };
+    const { id, sessionId, activationVersion } = await study('Illustrare il commento', opening);
+    const previous = (await client.getProject(id)).conversation?.entries[0]?.artifacts?.[0];
+    expect(previous?.type).toBe('predict');
+    tutorScript.push(exerciseAction('t1'));
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    const view = await eventually(() => client.getProject(id), (state) => !!state.exercises?.length, 'Missing exercise.');
+    const before = tutorRequests.length;
+    const comment = 'Le due parti della LEFT JOIN nel tuo esempio.';
+    tutorScript.push(
+      { name: 'artifact', args: { ...opening.args, artifact: { artifactId: previous!.artifactId, version: previous!.artifactVersion } } },
+      opening,
+      { name: 'artifact', args: { ...explainAction(comment).args, artifact: { type: 'steps', steps: [
+        { text: 'Parti da tutti i clienti.' }, { text: 'Se mancano ordini, i campi di destra restano NULL.' },
+      ] } } },
+    );
+    await answer(id, view.exercises![0]!.exerciseId, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+    const entries = (await client.getProject(id)).conversation!.entries;
+    expect(entries.at(-1)).toMatchObject({ text: comment, artifacts: [{ type: 'steps' }] });
+    expect(tutorRequests.length - before).toBe(3);
+    expect(entries.filter((entry) => entry.artifacts?.[0]?.type === 'predict')).toHaveLength(1);
+  }, 240_000);
+
+  it('T05: the exercise announcement names the approved objective of the item, not the model’s guess', async () => {
+    const { id, sessionId, activationVersion } = await study('Titolo della prova', explainAction('La LEFT JOIN conserva le righe a sinistra.', ['t1']));
+    tutorScript.push(exerciseAction('t1', { presentation: { message: 'Completa una query sui prezzi con una INNER JOIN.' } }));
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    const view = await eventually(() => client.getProject(id), (state) => !!state.exercises?.length, 'Missing exercise.');
+    expect(view.exercises?.[0]).toMatchObject({ targetId: 't1', phase: 'awaiting_answer' });
+    const announcement = view.conversation?.entries.at(-1)?.text;
+    expect(announcement).toContain('Spiegare una LEFT JOIN');
+    expect(announcement).not.toMatch(/prezzi|INNER JOIN/);
+  }, 240_000);
+
+  it('T05: after a requested exercise the Tutor comments even a pass, without starting another exercise or a new question', async () => {
+    const { id, sessionId, activationVersion } = await study('Una sola prova', explainAction('La LEFT JOIN conserva le righe a sinistra. La INNER JOIN richiede una corrispondenza.', ['t1', 't2']));
+    const request = () => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    tutorScript.push(exerciseAction('t1'));
+    await request();
+    const view = await eventually(() => client.getProject(id), (state) => !!state.exercises?.length, 'Missing exercise.');
+    const comment = 'Esatto: con LEFT JOIN rimangono anche i clienti senza ordini.';
+    const question = 'Passiamo alle subquery?';
+    tutorScript.push(exerciseAction('t2'), { name: 'explain', args: { ...explainAction(question).args, question } }, explainAction(comment));
+    await answer(id, view.exercises![0]!.exerciseId, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+    const returned = await client.getProject(id);
+    expect(returned.exercises).toHaveLength(1);
+    expect(returned.conversation?.entries.at(-1)?.text).toBe(comment);
+    expect(tutorRequestContext(tutorRequests.at(-1)!).evento).toMatchObject({ tipo: 'esito_esercizio', targetId: 't1', esito: { risultato: 'pass' } });
+
+    tutorScript.push(exerciseAction('t2'));
+    await request();
+    const next = await eventually(() => client.getProject(id), (state) => state.exercises?.length === 2, 'The next request was ignored.');
+    expect(next.exercises?.find((item) => item.phase === 'awaiting_answer')?.targetId).toBe('t2');
+  }, 240_000);
+
+  it.each(['request', 'comment'])('T05: a failed %s resumes the original question only after the comment succeeds', async (failure) => {
+    const question = 'Che cosa succede senza corrispondenza?';
+    const opening = explainAction(`La LEFT JOIN conserva tutte le righe di sinistra. ${question}`, ['t1']);
+    const withQuestion = { ...opening, args: { ...opening.args, question } };
+    const { id, sessionId, activationVersion } = await study(`Riprova ${failure}`, withQuestion);
+    const retry = () => client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const request = () => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    async function outage(during: () => Promise<unknown>) {
+      failTutorRequests = () => true;
+      try {
+        await during();
+        const failed = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'failed', 'The turn did not fail.');
+        expect(failed.conversation?.pausedQuestion).toBeUndefined();
+      } finally { failTutorRequests = null; }
+    }
+    if (failure === 'request') await outage(request);
+    tutorScript.push(exerciseAction('t1'));
+    if (failure === 'request') await retry(); else await request();
+    const served = await eventually(() => client.getProject(id), (view) => !!view.exercises?.length, 'No exercise after the request.');
+    const exerciseId = served.exercises![0]!.exerciseId;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
+    const finish = () => client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+    if (failure === 'comment') await outage(finish);
+    const comment = 'La INNER JOIN scarta i clienti senza ordini.';
+    tutorScript.push(explainAction(comment));
+    if (failure === 'comment') await retry(); else await finish();
+    const done = await eventually(() => client.getProject(id), (view) => view.conversation?.entries.at(-1)?.text === comment, 'Missing comment.');
+    expect(done.conversation?.pausedQuestion).toEqual({ entryId: served.conversation!.entries[0]!.entryId, text: question, exerciseId });
+    expect(done.exercises).toHaveLength(1);
+  }, 240_000);
+
   it('refuses an explanation that declares a target of another node, and covers nothing with it', async () => {
     const { id, sessionId, activationVersion } = await study('Target di un altro nodo');
     const before = tutorRequests.length;
@@ -424,16 +538,17 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Parliamo di subquery.') && view.conversation?.status === 'idle', 'The other session did not answer.');
     expect((await client.getProject(id)).coveredTargets).toEqual(['t2']);
 
-    // Back in the question's session, the learner's reply covers t1: the gate, the snapshot and the Tutor's context read it.
+    // Back in this session, the Tutor still sees t1 as uncovered until its verdict confirms the cited text.
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'joins', sessionId });
     await eventually(async () => (await database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE session_id = $1 AND trigger_key LIKE 'resume:%'", [sessionId])).rows,
       (turns) => turns.some(({ status }) => status === 'completed'), 'The session did not resume.');
     const resumed = await client.getProject(id);
     const before = tutorRequests.length;
     const question = asked.conversation!.entries.find((entry) => entry.text === 'Quale join usi?')!;
+    tutorScript.push({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Bene.' }, previousAnswer: 'correct' } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.focus.activationVersion, text: 'Uso la LEFT JOIN.', replyToEntryId: question.entryId });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
-    expect(coveredInContext(tutorRequests.at(-1)!)).toBe(true);
+    expect(coveredInContext(tutorRequests.at(-1)!)).toBe(false);
     const replied = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'idle', 'The reply was not answered.');
     expect([...replied.coveredTargets ?? []].sort()).toEqual(['t1', 't2']);
     expect(await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' })).toBeTruthy();

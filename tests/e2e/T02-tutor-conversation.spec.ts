@@ -114,4 +114,28 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     await expect(questions).toHaveCount(4);
     await reloadConversation(page);
     await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByText('Terzo messaggio')).toBeVisible();
+
+    // The later question has exactly the same wording. A draft belongs to the selected entry, not the latest matching text.
+    const previous = chat.getByRole('button', { name: /^Rispondi alla domanda:/ }).first();
+    await previous.click();
+    const selected = (await previous.getAttribute('data-testid'))!.slice('tutor-reply-'.length);
+    await composer.fill('Una risposta per la prima domanda');
+    await reloadConversation(page);
+    await expect(composer).toHaveValue('Una risposta per la prima domanda');
+    await expect(chat.getByLabel('Domanda a cui rispondi')).toBeVisible();
+    const sent = page.waitForRequest('**/commands/send_tutor_message');
+    await composer.press('Enter');
+    expect((await sent).postDataJSON()).toMatchObject({ replyToEntryId: selected, text: 'Una risposta per la prima domanda' });
+    await expect(chat.getByText('Una risposta per la prima domanda')).toBeVisible();
+    await expect(chat.locator('.tutor-entry[data-author=tutor]')).toHaveCount(5);
+
+    // An option is a separate answer. It must not take along a file selected for a draft.
+    await composer.fill('Per dopo');
+    await chat.getByTestId('tutor-attachments').setInputFiles({ name: 'dati.txt', mimeType: 'text/plain', buffer: Buffer.from('Una nota') });
+    const choice = page.waitForRequest('**/commands/send_tutor_message');
+    await chat.getByRole('button', { name: 'Prima opzione' }).click();
+    expect((await choice).postDataJSON()).not.toHaveProperty('attachments');
+    await expect(chat.locator('.tutor-entry[data-author=learner]').last()).toContainText('Prima opzione');
+    await expect(composer).toHaveValue('Per dopo');
+    await expect(chat.getByRole('list', { name: 'File da inviare' })).toContainText('dati.txt');
 });

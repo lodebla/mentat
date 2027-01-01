@@ -1,6 +1,7 @@
 ---
 title: Selezione degli esercizi
 lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 knowledge:
   - intent
   - observed
@@ -51,8 +52,8 @@ Un esercizio di studio parte solo su un target **coperto**.
 Coperto (`coveredTargetIds`, engine `coverage.ts`; lettura `readCoveredTargetIds`, `packages/db/src/target-coverage.ts`): un messaggio del Tutor consegnato e non interrotto lo dichiara (`tutor_entries.covered_target_ids`, migrazione `0131`, dai `targetIds` di `ask`, `explain`, `artifact`), oppure il target ha un `pass` valido di studio, ripasso o test-out (di qualsiasi revisione), oppure il pretest lo ha verificato (`probeVerifiedTargetIds`, [pretest](pretest.md)); un `verified_l2` nato solo da `pass` di studio su un concetto mai sondato non copre i fratelli, e un `pass` del pretest da solo non copre.
 Una spiegazione (`explain`) o un blocco (`artifact`) coprono subito.
 Una domanda (`ask`) copre solo quando lo studente risponde proprio a quella domanda nella stessa sezione della chat, senza cambiare nodo (D27, [storico](history.md)).
-Vale anche la risposta in coda, non un comando, la risposta a un esercizio o quella a un’altra domanda.
-Un messaggio libero dopo la domanda è solo una candidata: diventa risposta quando il Tutor lo giudica con `question_outcome` (`tutor_entries.reply_confirmed`, migrazione `0139`); una risposta dai controlli espliciti (`replyToEntryId`) è confermata all'invio.
+Una scelta tra le opzioni della domanda vale subito, anche in coda, se il server la convalida. Non contano un comando, la risposta a un esercizio o quella a un’altra domanda.
+Il testo libero diventa risposta solo quando il Tutor lo giudica (`question_outcome`, `tutor_entries.reply_confirmed`). «Rispondi» indica a quale domanda si riferisce il messaggio, non se contiene una risposta. Anche una risposta errata è un tentativo, non una prova di padronanza.
 Una richiesta d'aiuto scritta dopo la domanda non la chiude e non copre: la domanda resta aperta per la risposta vera che segue.
 La regola è una sola, nella lettura `readCoverage`, che usano il controllo, lo snapshot (`coveredTargets`), il campo `covered` del contesto del Tutor e l'interruttore di test.
 Il controllo è uno solo, in `decideAdministration`, per ogni origine di un esercizio di studio (pannello, azione `exercise`, e quindi anche `probeExerciseAdministration`): su un target non coperto la risposta è il conflitto `target_not_covered`, che il Tutor riceve come correzione con i due rimedi.
@@ -63,10 +64,13 @@ Nella chat di studio si conclude una prova prima di aprirne un’altra, anche da
 Se una prova è già in preparazione per quella sezione, un altro obiettivo aspetta; la preparazione in anticipo del pool non occupa la chat.
 Lo snapshot pubblica `coveredTargets`: il pannello non offre l'azione principale su un target non coperto, dice che prima viene la spiegazione e offre «Lo so già, mettimi alla prova»; rilegge lo snapshot dopo una spiegazione o un blocco del Tutor e dopo ogni messaggio del learner della sessione di studio (la domanda a cui risponde può essere fuori dalla pagina dell'evento), senza ricaricare la pagina.
 Nel composer, accanto all'allegato, il pulsante «Chiedi un esercizio» invia il normale messaggio «Vorrei fare un esercizio.»
-(`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta a una domanda.
-Se il Tutor aspetta una risposta (l'ultimo turno è una domanda, o c'è una «domanda aperta»), il pulsante chiede prima conferma nel composer: «Chiedi l’esercizio» invia la richiesta, «Rispondi prima» la lascia e porta al composer, con la domanda aperta citata come risposta.
+(`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta, dichiarazione di sapere o preferenza di difficoltà.
+Quando risponde al solo pulsante, Mentat annuncia l’obiettivo approvato della prova. Non anticipa il formato o il contenuto ipotizzato dal Tutor.
+Se il turno risponde anche a parole di chi studia o a un esito, conserva invece il messaggio del Tutor.
+Se il Tutor aspetta una risposta (anche una domanda dichiarata alla fine di una spiegazione, o una «domanda aperta»), il pulsante chiede prima conferma nel composer: «Chiedi l’esercizio» invia la richiesta, «Rispondi prima» la lascia e porta al composer, con la domanda aperta citata come risposta.
 Durante un esercizio a risposta aperta il campo con «Invia» e «Non lo so» resta in fondo allo schermo mentre si scorre il testo dell'esercizio.
-Dopo l'esito e il commento, la chat ripresenta la domanda lasciata in sospeso.
+Dopo l’esito di una prova richiesta dal pulsante, il Tutor commenta la risposta anche se corretta. Può illustrare il criterio, anche per passaggi, ma non apre un’altra attività al suo posto, nemmeno una previsione già preparata. Una richiesta successiva resta possibile.
+La chat ripresenta la domanda lasciata in sospeso dopo il commento, non durante un errore. «Riprova» conserva il collegamento anche se si era interrotta la richiesta iniziale.
 «Rispondi» e le opzioni si riferiscono alla domanda originale.
 Il voto dell'esercizio non la chiude.
 Se si ferma la preparazione richiesta in chat, Mentat lo segnala nel turno che l'ha chiesta e indica dove preparare un altro esercizio.

@@ -205,3 +205,19 @@ it('corrects a Spiega move against the current text and delivers the same writte
   expect(correction(2)).toContain('/presentation/message');
   expect(correction(2)).not.toContain('Chiarisci la base');
 });
+
+it('T06: never streams or opens a question hidden in a rephrasing', async () => {
+  const provisional: string[] = [];
+  const explain = (message: string, extra: object) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Riformulare', presentation: { message }, ...extra } });
+  const unexpected = 'Che cosa succede a Bruno?';
+  const corrected = 'Anche Bruno resta nel risultato.';
+  script.push(explain(unexpected, { question: unexpected }), explain(corrected, {}));
+  const result = await runTutorAgent({
+    session: createPiModelSession({ configuration: configure(), endpoint }), rephrase: true,
+    context: { richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: 'La LEFT JOIN conserva Bruno.' } },
+    conceptId: 'joins', readNode: async () => null, silenceTimeoutMs: 5_000,
+    onProvisional: async (text) => { provisional.push(text); },
+  });
+  expect(provisional.join('')).not.toContain('Bruno?');
+  expect(result).toMatchObject({ action: 'explain', args: { presentation: { message: corrected } } });
+});

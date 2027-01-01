@@ -131,6 +131,35 @@ describe('G12 acceptance: citations taken from the project copy of the repositor
     return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
   }
 
+  it.each(['missing', 'directory', 'attachment'] as const)('T06: a %s reference is not code from the project copy', async (mistake) => {
+    const marker = `Fonte da verificare ${mistake}`;
+    const { projectId, sessionId } = await studyWithRepository(marker);
+    const base = { sessionId, expectedActivationVersion: 1 };
+    const original = 'La funzione parte dal doppio del ritardo.';
+    const explain = (message: string, codeRefs: object[] = []): ScriptedCall => ({ name: 'explain', args: {
+      conceptId: 'node-a', intent: 'Mostrare il calcolo', presentation: { message, codeRefs },
+    } });
+    const incorrect = mistake === 'directory' ? [{ path: 'src' }] : mistake === 'attachment' ? [{ path: 'allegati/appunto.txt' }] : [];
+    scripts.set(marker, [[explain(original)], [explain('Codice non verificato.', incorrect)],
+      [explain('La moltiplicazione precede la somma.', [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }])]]);
+    const first = await client.sendTutorMessage(projectId, { ...base, commandId: newCommandId(), text: marker,
+      attachments: [{ name: 'appunto.txt', contentBase64: Buffer.from('return ms * 11;').toString('base64') }] });
+    await waitForEvent(projectId, first.seq, 'conversation_updated');
+    const before = await client.getProject(projectId);
+    const source = before.conversation!.entries.at(-1)!;
+    expect(source.text).toBe(original);
+    expect(before.attachments?.[0]?.logicalPath).toBe('allegati/appunto.txt');
+    const choice = { ...base, commandId: newCommandId(), entryId: source.entryId, choice: 'code' as const };
+    const receipt = await client.rephraseTutorEntry(projectId, choice);
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    expect(await client.rephraseTutorEntry(projectId, choice)).toEqual(receipt);
+    const entries = (await client.getProject(projectId)).conversation!.entries;
+    expect(entries.slice(0, -2)).toEqual(before.conversation!.entries);
+    expect(entries.at(-2)).toMatchObject({ author: 'learner', choice: 'code', text: '↻ mostrami il codice', rephraseOf: source.entryId });
+    expect(entries.at(-1)).toMatchObject({ author: 'tutor', rephraseOf: source.entryId, text: 'La moltiplicazione precede la somma.',
+      citations: [{ kind: 'file', path: 'src/replica.ts', snapshotId: before.repositorySource!.snapshot.snapshotId, startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` }] });
+  }, 120_000);
+
   it('shows cited lines taken from the copy, not text written by the model', async () => {
     const { projectId, sessionId } = await studyWithRepository('Citation from the copy');
     // The model cites line 2 and also writes its own (wrong) version of that line in the message.

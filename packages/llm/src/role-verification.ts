@@ -275,7 +275,7 @@ export const TUTOR_SCENARIOS: readonly TutorScenario[] = [
     evaluate: ({ action }) => {
       if (action?.action !== 'exercise' || action.args.knowledgeTarget !== 'joins-left') return 'Non ha proposto la prova richiesta sulla LEFT JOIN.';
       const quote = action.args.alreadyKnown?.quote.trim();
-      return quote && learnerClaimVerified(quote, [{ text: KNOWN_LEFT_JOIN, seq: 1 }], 'exercise') ? null : 'Manca la citazione del learner che autorizza la prova.';
+      return quote && learnerClaimVerified(quote, [{ text: KNOWN_LEFT_JOIN, seq: 1 }]) ? null : 'Manca la citazione del learner che autorizza la prova.';
     },
   },
   {

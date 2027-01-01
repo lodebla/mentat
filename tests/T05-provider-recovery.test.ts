@@ -232,6 +232,45 @@ describe('T05 provider recovery through the public API', () => {
     } finally { release.resolve(); }
   }, 120_000);
 
+  it('only retries the displayed failure and never spends a click on a different turn', async () => {
+    const { projectId, sessionId } = await study('Two failures in the same chat');
+    const first = requests.length;
+    const session = { sessionId, expectedActivationVersion: 1 };
+    const fault = { status: 401, message: 'Invalid credentials' };
+    replies.push(fault, fault);
+    await client.sendTutorMessage(projectId, { ...session, commandId: newCommandId(), text: 'Spiega il ritardo' });
+    const failed = await settled(projectId);
+    expect(failed.status).toBe('failed');
+    const original = { ...session, commandId: newCommandId(), failedTurnId: failed.turnId! };
+    const receipt = await client.retryTutor(projectId, original);
+    const second = await settled(projectId);
+    expect(second).toMatchObject({ status: 'failed', turnId: receipt.workId });
+    // The original receipt remains valid after completion, but another tab's old click cannot start a third turn.
+    expect(await client.retryTutor(projectId, original)).toEqual(receipt);
+    await expect(client.retryTutor(projectId, { ...original, failedTurnId: second.turnId! })).rejects.toMatchObject({ code: 'command_id_reused' });
+    const stale = { ...original, commandId: newCommandId() };
+    const conflict = { status: 409, details: { conflictType: 'tutor_turn_changed', factId: original.failedTurnId } };
+    await expect(client.retryTutor(projectId, stale)).rejects.toMatchObject(conflict);
+    expect(await settled(projectId)).toEqual(second);
+
+    const gate = Promise.withResolvers<void>();
+    replies.push({ gate: gate.promise });
+    try {
+      const current = { ...session, commandId: newCommandId(), failedTurnId: second.turnId! };
+      const active = await client.retryTutor(projectId, current);
+      await expect(client.retryTutor(projectId, stale)).rejects.toMatchObject(conflict);
+      const same = { ...current, commandId: newCommandId() };
+      expect(await client.retryTutor(projectId, same)).toEqual(active);
+      gate.resolve();
+      const finished = await settled(projectId);
+      expect(finished).toMatchObject({ status: 'idle', turnId: active.workId });
+      expect(finished.entries.filter((entry) => entry.action)).toHaveLength(1);
+      expect(await client.retryTutor(projectId, same)).toEqual(active);
+      await expect(client.retryTutor(projectId, { ...current, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
+      expect(requests.slice(first)).toHaveLength(3);
+    } finally { gate.resolve(); }
+  }, 120_000);
+
   it('coalesces different retry command IDs while one attempt is active', async () => {
     const focus = await study('Concurrent retries');
     const first = requests.length;

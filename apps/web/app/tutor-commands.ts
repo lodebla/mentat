@@ -15,6 +15,7 @@ const BY_CHOICE = {
   diagram: { token: 'diagram', label: 'con un diagramma' },
   detailed: { token: 'detail', label: 'più dettagliata' },
   simplify: { token: 'simplify', label: 'più semplice' },
+  code: { token: 'code', label: 'mostrami il codice' },
 } as const satisfies Record<Exclude<RephraseChoice, Isolated>, Omit<RephraseCommand, 'choice'>>;
 
 export const REPHRASE_COMMANDS: readonly RephraseCommand[] = (Object.keys(BY_CHOICE) as (keyof typeof BY_CHOICE)[]).map((choice) => ({ choice, ...BY_CHOICE[choice] }));
