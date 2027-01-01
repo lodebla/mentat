@@ -59,7 +59,7 @@ const provider = createServer((request, response) => {
       failNextTutorCall = false;
       call = tutorScript.shift() ?? explain('Spiegazione di riserva.');
       await tutorGate;
-      if (fail) { 
+      if (fail) {
         response.writeHead(401, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message: 'Invalid credentials' } }));
         return;
