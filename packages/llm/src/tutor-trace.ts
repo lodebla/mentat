@@ -28,6 +28,7 @@ export const TRACE_FIELDS: Readonly<Record<string, 'keep' | 'verdict' | 'text' |
   situation: 'text', claim: 'text', caseA: 'text', caseB: 'text', counterexample: 'solution', rule: 'solution',
   prerequisites: 'criterion', facts: 'text', decision: 'text', connection: 'solution', limit: 'solution',
   left: 'solution', right: 'solution', operation: 'solution', relation: 'solution',
+  errorCheck: 'learner', outsideCorrections: 'learner', criterionId: 'criterion', basis: 'learner',
   criteria: 'criterion', rubric: 'criterion',
   solution: 'solution', referenceAnswer: 'solution', acceptedAnswers: 'solution', correct: 'solution', correctOptionId: 'solution', distractorRationale: 'solution',
 };

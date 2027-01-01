@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TesterReviewerCalibrationView } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
 import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -80,7 +81,7 @@ describe('I17: Reviewer calibration, access and stored history', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       reviewerStatus: 'experimental', independentVerification: 'incomplete', rerunRequired: false, rerunReasons: [], results: [],
-      current: { setId: null, setVersion: null, humanCasesByDomain: {}, promptVersion: 'reviewer-prompt-v2', modelConfigId, reviewerVersion: `reviewer-prompt-v2/${modelConfigId.slice(0, 12)}` },
+      current: { setId: null, setVersion: null, humanCasesByDomain: {}, promptVersion: REVIEWER_PROMPT_VERSION, modelConfigId, reviewerVersion: `${REVIEWER_PROMPT_VERSION}/${modelConfigId.slice(0, 12)}` },
       evaluability: { minimumCases: 2 },
     });
     expect([404, 405]).toContain((await fetch(url(), { method: 'POST', headers: { cookie } })).status);
@@ -116,7 +117,7 @@ describe('I17: Reviewer calibration, access and stored history', () => {
     await result(3, 'unavailable', null, 'no_authorization');
     await result(4, 'unevaluable', null);
     // A later verification concluded at the same instant, under the current prompt: the order follows the completions.
-    const newer = await verification(setId, 6, 'reviewer-prompt-v2');
+    const newer = await verification(setId, 6, REVIEWER_PROMPT_VERSION);
 
     const view = await (await read(cookie)).json() as TesterReviewerCalibrationView;
     expect(view.results.map(({ verificationId }) => verificationId)).toEqual([newer, older]);

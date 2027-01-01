@@ -29,6 +29,7 @@ export interface GenerationHistory {
   /** The administrations the seen exercises come from and the evidences their errors come from, kept as provenance. */
   readonly exerciseIds: readonly string[];
   readonly evidenceIds: readonly string[];
+  readonly attachmentIds: readonly string[];
   /** The target and the targets of the concepts it depends on, directly or not: the ones whose history is relevant. */
   readonly targetIds: readonly string[];
   /** Words that describe the target and its prerequisites, to find the pertinent passages of the attachments. */
@@ -61,7 +62,7 @@ export function relevantTargets(roadmap: RoadmapShape, targetId: string): { targ
   };
 }
 
-interface HistoryRow { item_id: string; item: unknown; target_id: string; answer: unknown; evidence_id: string | null; outcome: string | null; criteria: unknown; detail: unknown }
+interface HistoryRow { item_id: string; item: ExerciseItem; target_id: string; answer: unknown; evidence_id: string | null; outcome: string | null; criteria: unknown; detail: unknown }
 
 const textById = (entries: unknown): Map<string, string> => new Map(Array.isArray(entries) ? entries.flatMap((entry): [string, string][] => { const option = record(entry); return typeof option?.id === 'string' && typeof option.text === 'string' ? [[option.id, option.text]] : []; }) : []);
 
@@ -82,12 +83,14 @@ export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { 
   const result = await pool.query<HistoryRow>(
     `SELECT a.id AS item_id, a.item, a.target_id, a.answer, e.id AS evidence_id, e.outcome, e.criteria, e.detail
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+       AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
      WHERE a.account_id = $1 AND a.project_id = $2 AND a.target_id = ANY($3::text[]) AND a.answer IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM project_attachments source WHERE source.project_id = a.project_id AND source.status <> 'active' AND position(source.id::text in a.item::text) > 0)
      ORDER BY a.shown_at DESC LIMIT $4`,
     [input.accountId, input.projectId, targetIds, MAX_SEEN]);
   const evidenceIds: string[] = [];
   const exerciseIds: string[] = [];
+  const attachmentIds = new Set<string>();
   const seenExercises = result.rows.flatMap((row): SeenExercise[] => {
     const item = record(row.item);
     if (!item || typeof item.prompt !== 'string') return [];
@@ -97,19 +100,23 @@ export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { 
     const answer = record(row.answer);
     const wrongIds = new Set([...texts(detail?.incorrectSelectedOptionIds), ...(row.outcome !== 'pass' && typeof detail?.selectedOptionId === 'string' ? [detail.selectedOptionId] : [])]);
     const chosenWrong = [...(Array.isArray(item.options) ? item.options.flatMap((option) => { const entry = record(option); return entry && wrongIds.has(String(entry.id)) && typeof entry.text === 'string' ? [clip(entry.text)] : []; }) : []), ...closedErrors(item, detail)];
-    const misconceptions = Array.isArray(detail?.misconceptions) ? detail.misconceptions.flatMap((entry) => typeof record(entry)?.text === 'string' ? [clip(record(entry)!.text as string)] : []) : [];
+    const misconceptions = Array.isArray(detail?.misconceptions) ? detail.misconceptions.flatMap((entry) => {
+      const idea = record(entry);
+      return idea?.criterionId !== null && typeof idea?.text === 'string' ? [clip(idea.text)] : [];
+    }) : [];
     const failed = new Set(Array.isArray(row.criteria) ? row.criteria.flatMap((entry) => record(entry)?.met === false ? [String(record(entry)!.id)] : []) : []);
     const criteria = record(item.evaluation)?.criteria;
     const unmetCriteria = Array.isArray(criteria) ? criteria.flatMap((entry) => { const criterion = record(entry); return criterion && failed.has(String(criterion.id)) && typeof criterion.text === 'string' ? [clip(criterion.text)] : []; }) : [];
     const errors = { ...(chosenWrong.length ? { chosenWrong } : {}), ...(misconceptions.length ? { misconceptions } : {}), ...(unmetCriteria.length ? { unmetCriteria } : {}), ...(answer?.kind === 'dont_know' ? { answeredDontKnow: true as const } : {}) };
     if (row.evidence_id) evidenceIds.push(row.evidence_id);
     exerciseIds.push(row.item_id);
+    for (const { source } of row.item.codeExcerpts ?? []) if (source) attachmentIds.add(source.attachmentId);
     return [{
       itemId: typeof item.itemId === 'string' ? item.itemId : row.item_id, targetId: row.target_id, type: String(item.type), prompt: clip(item.prompt),
       ...(options.length ? { options: options.map(clip) } : {}), ...(leftItems.length ? { leftItems: leftItems.map(clip) } : {}), outcome: row.outcome ?? 'not_evaluated', ...(Object.keys(errors).length ? { errors } : {}),
     }];
   });
-  return { seenExercises, exerciseIds, evidenceIds, targetIds, terms };
+  return { seenExercises, exerciseIds, evidenceIds, attachmentIds: [...attachmentIds], targetIds, terms };
 }
 
 interface OfferedPassage { readonly attachmentId: string; readonly path: string; readonly startLine: number; readonly endLine: number }
@@ -121,13 +128,13 @@ interface OfferedPassage { readonly attachmentId: string; readonly path: string;
 export function generationProvenance(input: {
   accountId: string; history: GenerationHistory; chatSummaryId: string | null; passages: readonly OfferedPassage[];
   citedAttachmentIds?: readonly string[]; privateRepository?: boolean; repositorySnapshotId?: string | null;
-  replacesItemId?: string | null; inheritedPrivateReasons?: readonly string[];
+  replacesItemId?: string | null; inheritedPrivateReasons?: readonly string[]; report?: ReplacedItem['report'] | undefined;
 }) {
   const cited = input.citedAttachmentIds ?? [];
-  const privateReasons = [...new Set([...(input.inheritedPrivateReasons ?? []), ...(input.chatSummaryId ? ['chat_summary'] : []), ...(input.passages.length > 0 || cited.length > 0 ? ['attachments'] : []), ...(input.privateRepository ? ['private_repository'] : [])])];
+  const privateReasons = [...new Set([...(input.inheritedPrivateReasons ?? []), ...(input.report ? ['criterion_report'] : []), ...(input.chatSummaryId ? ['chat_summary'] : []), ...(input.passages.length > 0 || cited.length > 0 || input.history.attachmentIds.length > 0 ? ['attachments'] : []), ...(input.privateRepository ? ['private_repository'] : [])])];
   return {
     version: 1, ownerAccountId: input.accountId, private: privateReasons.length > 0, privateReasons, replacesItemId: input.replacesItemId ?? null,
-    seenExerciseIds: input.history.exerciseIds, evidenceIds: input.history.evidenceIds, chatSummaryId: input.chatSummaryId,
+    seenExerciseIds: input.history.exerciseIds, evidenceIds: input.report ? [...input.history.evidenceIds, input.report.evidenceId] : input.history.evidenceIds, chatSummaryId: input.chatSummaryId,
     offeredPassages: input.passages.map(({ attachmentId, path, startLine, endLine }) => ({ attachmentId, path, startLine, endLine })),
     citedAttachmentIds: cited, repositorySnapshotId: input.repositorySnapshotId ?? null,
   };
@@ -189,7 +196,11 @@ export async function acceptRepositoryRead<T extends { name: string; args: unkno
 }
 
 /** The retired item a replacement is made from, as the generator is told about it, and the privacy reasons the replacement inherits. */
-export interface ReplacedItem { reason: string; note: string | null; new_revision: string | null; final_item: ExerciseItem; provenance: { private?: boolean; privateReasons?: string[] } | null }
+export interface ReplacedItem {
+  reason: string; note: string | null; new_revision: string | null; final_item: ExerciseItem;
+  provenance: { private?: boolean; privateReasons?: string[] } | null;
+  report: { evidenceId: string; unrequestedCriterionIds: string[] } | null;
+}
 
 /**
  * Reads what the generator will be told about the learner's exercises and, in the same transaction on the project, records the provenance
@@ -215,8 +226,16 @@ export async function registerGenerationContext(pool: Pool, input: {
     if ((input.chatSummaryId !== null && sources.rows[0]?.summaries !== 1) || sources.rows[0]?.attachments !== attachmentIds.length) throw new Error('context_changed');
     const history = await readGenerationHistory(client, input);
     const replaced = input.replacesItemId === null ? null : (await client.query<ReplacedItem>(
-      `SELECT r.reason, r.note, r.new_revision, p.final_item, p.provenance FROM exercise_item_retirements r JOIN exercise_preparations p ON p.work_id = r.work_id WHERE r.project_id = $1 AND r.item_id = $2`, [input.projectId, input.replacesItemId])).rows[0] ?? null;
-    const provenance = generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages, replacesItemId: input.replacesItemId, inheritedPrivateReasons: replaced?.provenance?.privateReasons ?? [] });
+      `SELECT r.reason, r.note, r.new_revision, p.final_item, p.provenance,
+         (SELECT jsonb_build_object('evidenceId', c.evidence_id, 'unrequestedCriterionIds', c.case_record->'unrequestedCriterionIds')
+          FROM exercise_preparations initial
+          JOIN commands cmd ON cmd.project_id = initial.project_id AND cmd.work_id = initial.work_id AND cmd.command_type = 'contest_evaluation'
+          JOIN evidence_contestations c ON c.project_id = cmd.project_id AND c.seq = cmd.seq
+          WHERE initial.project_id = r.project_id AND initial.replaces_item_id = r.item_id AND initial.retry_of_work_id IS NULL
+            AND c.case_record ? 'unrequestedCriterionIds') AS report
+       FROM exercise_item_retirements r JOIN exercise_preparations p ON p.work_id = r.work_id
+       WHERE r.project_id = $1 AND r.item_id = $2`, [input.projectId, input.replacesItemId])).rows[0] ?? null;
+    const provenance = generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages, replacesItemId: input.replacesItemId, report: replaced?.report, inheritedPrivateReasons: replaced?.provenance?.privateReasons ?? [] });
     const registered = await client.query(`UPDATE exercise_preparations SET provenance = $2::jsonb || ${KEPT_READS} WHERE work_id = $1`, [input.workId, JSON.stringify(provenance)]);
     // An erasure that removed this preparation (it came from what was erased) has already deleted the row: nothing is sent.
     if (registered.rowCount !== 1) throw new Error('preparation_erased');

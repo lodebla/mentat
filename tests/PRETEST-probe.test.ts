@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activateLearningSession, administerExercise, calculateProjectLearning, choosePretest, contestEvaluation, createDatabase, exerciseInFlight, projectCandidates, readCoveredTargetIds, readPretestView, readProgressReading, readTestOutView, readTesterPoolDiagnostics, reserveQualityReport, retireContestedItem, retireExerciseItem, sendTutorMessage, settleAssessmentRunAfterPreparation, stopPretest, submitExerciseAnswer, type DatabaseConnection } from '../packages/db/src/index';
+import { readPretest } from '../packages/db/src/history-tools';
+import { readLimits } from '../packages/instance/src/limits';
 import { readProjectSnapshot } from '../apps/web/src/lib/projects';
 import { readPretestVerifiedTargets } from '../packages/db/src/learning-progress';
 import { applyMigrations, MIGRATION_ADVISORY_LOCK } from '../packages/db/src/migrations';
@@ -279,7 +281,10 @@ describe('PRETEST: probes orient study and never prove learning', () => {
       return;
     }
     if (change === 'contest') {
+      const visible = async () => (await readPretest(database.pool, { ...learner, limits: readLimits().history })).questions.map(({ exerciseId }) => exerciseId);
+      expect(await visible()).toEqual([first.exerciseId, base.exerciseId]);
       expect((await contestEvaluation(database.pool, { ...learner, commandId: newCommandId(), exerciseId: first.exerciseId, reason: 'Domanda ambigua', now: tick() })).kind).toBe('completed');
+      expect(await visible()).toEqual([base.exerciseId]);
       await answered(learner, 'b-1', 2, 'pass', null);
     }
     expect(await readCoveredTargetIds(database.pool, learner.projectId, tick())).toEqual(new Set(['b-1']));

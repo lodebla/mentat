@@ -5,6 +5,7 @@ import { expect, test } from './support/audited-test';
 import { reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { seedStudyPass } from '../../packages/testing/src/index';
+import { tutorRequestContext } from '../../packages/testing/src/tutor-requests';
 
 const matching = {
   itemId: 'e11-browser-matching', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
@@ -35,12 +36,15 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     const input: { tools: { function: { name: string } }[] } = JSON.parse(body);
     const names = input.tools.map((tool) => tool.function.name);
-    const name = names.includes('ask') ? 'ask' : names[0]!;
+    const tutor = names.includes('ask');
+    const returned = tutor && tutorRequestContext(body)?.evento;
+    const name = returned ? 'explain' : tutor ? 'ask' : names[0]!;
     if (name === 'submit_verdict') reviewerCalls++;
-    if (name === 'explain') explanations++;
+    if (name === 'explain' && !returned) explanations++;
     if (name === 'ask') tutorAsks++;
     const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare le join', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
       : name === 'ask' ? { conceptId: 'joins', intent: 'Ragionare', presentation: { message: `Domanda del Tutor numero ${tutorAsks}.` }, response: { kind: 'free_text' } }
+      : returned ? { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Parti dalle righe della prima tabella.' } }
       : name === 'explain' ? { conceptId: 'joins', intent: 'Chiarire il testo', presentation: { message: `Chiarimento numero ${explanations}: la destra è la seconda tabella.` } }
       : name === 'submit_verdict' ? { criteria: [{ id: 'c1', met: true, quote: 'righe di sinistra restano' }, { id: 'c2', met: true, quote: 'NULL senza corrispondenza' }], misconceptions: [], flags: [] }
       : name === 'submit_exercise_draft' ? { item: draft }
@@ -112,18 +116,16 @@ test('«Non lo so» skips the difficulty question and the reviewer, shows the so
   await expect(panel.getByRole('heading', { name: 'Non risposta: hai scelto «Non lo so»', exact: true })).toBeFocused();
   await expect(panel.getByText('Quanto ti è sembrato difficile?')).toHaveCount(0);
   await expect(panel.getByText('Errata')).toHaveCount(0);
-  // The icon of «Errata», without the word.
-  await expect(panel.getByTestId('exercise-result').locator('svg path')).toHaveAttribute('d', 'm8 8 8 8m0-8-8 8');
+  await expect(panel.getByText('Da rivedere', { exact: true })).toHaveCount(0);
   await expect(panel.getByTestId('exercise-result-l1')).toContainText('Non lo so');
   await expect(panel.getByTestId('exercise-result-l1')).toContainText('Righe sinistre');
   await expect(panel.getByTestId('exercise-result-l2')).toContainText('Solo corrispondenze');
   expect(reviewerCalls).toBe(0);
-  // The Tutor returns by itself with a new question (the message, not the hidden text of a reply still streaming); then the ordinary
-  // resumption: the learner writes again and the Tutor answers.
-  await expect(page.getByRole('paragraph').filter({ hasText: `Domanda del Tutor numero ${asked + 1}.` })).toBeVisible();
+  // The Tutor comments the outcome by itself, without a question; then the ordinary resumption: the learner writes again and the Tutor answers.
+  await expect(page.getByText('Parti dalle righe della prima tabella.')).toBeVisible();
   await page.getByLabel('Messaggio al Tutor').fill('Ok, andiamo avanti.');
   await page.getByRole('button', { name: 'Invia', exact: true }).click();
-  await expect(page.getByText(`Domanda del Tutor numero ${asked + 2}.`)).toBeVisible();
+  await expect(page.getByText(`Domanda del Tutor numero ${asked + 1}.`)).toBeVisible();
   expect(reviewerCalls).toBe(0);
 });
 

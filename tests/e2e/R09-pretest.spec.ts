@@ -13,8 +13,14 @@ let projectId = '';
 let cookie = '';
 let generated = 0;
 let performanceId = '';
+let contestationCalls = 0;
 
 let mixedLevels = false;
+const diagram = {
+  type: 'diagram', goal: 'Mostra il verso della LEFT JOIN', source: 'flowchart LR\n  Clienti --> Ordini',
+  semanticSummary: 'Clienti a sinistra, ordini a destra.',
+};
+let withDiagram = false;
 
 test.beforeAll(async ({ baseURL }) => {
   provider = createServer((request, response) => {
@@ -38,13 +44,18 @@ test.beforeAll(async ({ baseURL }) => {
       else if (name === 'submit_exercise_draft') {
         generated += 1;
         // A pretest probe (it comes with its concept) is a short open question; any other request a completion.
-        output = { item: preparation.concept ? probeDraft(preparation, generated)
+        output = { item: preparation.concept ? { ...probeDraft(preparation, generated),
+          ...(withDiagram ? { prompt: 'Nella LEFT JOIN in figura, quali clienti restano anche senza ordini?', artifacts: [diagram] } : {}) }
           : { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: preparation.difficultyBand ?? 'intermediate', level: preparation.level,
               estimatedDurationSeconds: 45, version: 1, status: 'draft', memoryMeasurement: 'recall',
               prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
       } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
       // An open answer passes only when it holds PROBE_RIGHT_ANSWER; the other answers of this file are wrong.
       else if (name === 'submit_verdict') output = probeVerdict(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
+      else if (name === 'explain_contestation') {
+        contestationCalls += 1;
+        output = { message: 'Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.' };
+      }
       else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(`data: ${JSON.stringify({ id: 'r09', object: 'chat.completion.chunk', created: 1, model: 'r09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -67,7 +78,7 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'r09-browser@example.test', password: 'an-r09-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
@@ -91,6 +102,7 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async ({ page, baseURL }) => {
+  withDiagram = false;
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
   if (!mixedLevels) {
@@ -221,6 +233,85 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
   await expect(pretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
   expect(conflicts).toEqual([]);
   await expect(pretest).not.toContainText('Il pretest non è disponibile');
+});
+
+test('D07: report just one missing request without a comment, then reopen it', async ({ page }) => {
+  withDiagram = true;
+  const id = await approvedProject('SQL D07 criterio');
+  await page.goto(`/#project-${id}`);
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Inizia' }).click();
+  await expect(pretest.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();
+  await answerWrong(pretest);
+  const panel = pretest.getByTestId('exercise-panel');
+  await panel.getByTestId('exercise-contest').click();
+  const form = panel.getByTestId('exercise-contest-form');
+  await expect(form.getByText('Nella LEFT JOIN in figura, quali clienti restano anche senza ordini?')).toBeVisible();
+  await expect(form.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();
+  const request = form.getByRole('checkbox', { name: 'Nomina i NULL' });
+  await request.check();
+  await panel.getByTestId('exercise-contest-reason').fill('Da scartare');
+  await panel.getByTestId('exercise-contest-cancel').click();
+  await panel.getByTestId('exercise-contest').click();
+  await expect(request).not.toBeChecked();
+  await expect(panel.getByTestId('exercise-contest-reason')).toHaveValue('');
+  const before = contestationCalls;
+  await request.press('Space');
+  await panel.getByTestId('exercise-contest-submit').click();
+  await expect(panel.getByTestId('exercise-contested')).toContainText('non conta nelle stime');
+  await page.reload();
+  await expect(panel.getByTestId('exercise-criterion-c2')).toContainText('Segnalato come non richiesto');
+  await expect(panel.getByTestId('exercise-criterion-c2')).not.toContainText('Non soddisfatto');
+  await expect(panel.getByTestId('exercise-criterion-c1')).toContainText('Non soddisfatto');
+  await expect(panel.getByTestId('exercise-contest-reply')).toHaveCount(0);
+  expect(contestationCalls).toBe(before);
+  expect((await client.getProject(id)).focus.activeSessionId).toBeFalsy();
+});
+
+test('a disputed pretest answer gets a reply without opening study or counting as a second miss', async ({ page }) => {
+  const id = await approvedProject('SQL R09 dubbio');
+  await page.goto(`/#project-${id}`);
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Inizia' }).click();
+  await answerWrong(pretest);
+  await expect(pretest.getByText(/^Pretest concluso/)).toBeVisible();
+  const panel = pretest.getByTestId('exercise-panel');
+  await panel.getByTestId('exercise-contest').click();
+  const reason = panel.getByTestId('exercise-contest-reason');
+  await expect(reason).toHaveAccessibleDescription(/servizio del Tutor.*domanda.*risposta.*valutazione.*soluzione/);
+  await reason.fill('Le righe non spariscono?');
+  await reason.press('Tab');
+  await expect(panel.getByTestId('exercise-contest-submit')).toBeFocused();
+  await page.keyboard.press('Enter');
+  const reply = panel.getByTestId('exercise-contest-reply');
+  await expect(reply).toContainText('Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.');
+  await page.reload();
+  await expect(reply).toContainText('Le righe non spariscono?');
+  await expect(reply).toContainText('Una LEFT JOIN mantiene anche le righe di sinistra senza corrispondenza.');
+  await expect(panel.getByTestId('exercise-contested')).toContainText('non conta nelle stime');
+  expect((await client.getProject(id)).focus.activeSessionId).toBeFalsy();
+  expect(contestationCalls).toBe(1);
+
+  // Only one miss is active after a second wrong answer, so the third trial opens directly.
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await answerWrong(pretest);
+  await expect(pretest.getByText(/^Pretest concluso/)).toBeVisible();
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(panel.getByTestId('exercise-open-answer')).toBeVisible();
+  await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await pretest.getByRole('list', { name: 'Altri nodi' }).getByRole('button', { name: 'Sottoquery' }).click();
+  await expect.poll(async () => (await client.getProject(id)).pretest?.selectedConceptId).toBe('subqueries');
+  const selected = await client.getProject(id);
+  expect(selected.focus.activeSessionId).toBeTruthy();
+  await page.getByTestId('contestation-history').getByRole('button').press('Enter');
+  const past = page.getByRole('dialog', { name: 'Vista della roadmap' });
+  await expect(past.getByTestId('exercise-contest-reply')).toContainText('Le righe non spariscono?');
+  await expect(past.getByRole('button', { name: 'Torna alla conversazione' })).toHaveCount(0);
+  const after = await client.getProject(id);
+  expect(after.focus.activeSessionId).toBe(selected.focus.activeSessionId);
+  expect(after.focus.activationVersion).toBe(selected.focus.activationVersion);
+  expect(contestationCalls).toBe(1);
 });
 
 // A fresh project: in the shared one earlier tests left failed answers on t1, and a direct failure keeps «Join» to check.

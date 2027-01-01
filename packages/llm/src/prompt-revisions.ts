@@ -33,9 +33,9 @@ import { pluginRegistry } from './plugin-registry';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v60',
+  tutor: 'tutor-prompt-v61',
   solver: 'solver-prompt-v2',
-  exercise_generator: 'exercise-generator-prompt-v16',
+  exercise_generator: 'exercise-generator-prompt-v17',
   roadmap_generator: 'roadmap-generator-prompt-v8',
   artifact_generator: 'artifact-generator-prompt-v6',
   continuity_summary: 'continuity-summary-prompt-v1',

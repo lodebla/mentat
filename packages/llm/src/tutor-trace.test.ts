@@ -145,6 +145,16 @@ describe('I21: the turn trace is structural', () => {
     }
   });
 
+  it('redacts the whole error check, including a rejected kind containing the learner’s words', () => {
+    const answer = 'Il cliente senza ordini scompare';
+    const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: true }, message: message([
+      { type: 'toolCall', id: 'c1', name: 'explain', arguments: { outsideCorrections: [{ kind: answer }], errorCheck: { kind: answer, criterionId: answer, basis: answer, step: answer } } },
+    ]) });
+    expect(JSON.stringify(steps)).not.toContain(answer);
+    expect(JSON.parse(steps.find(({ kind }) => kind === 'tool_call')!.text!).errorCheck).toEqual({ redacted: 'learner', length: expect.any(Number) });
+    expect(JSON.parse(steps.find(({ kind }) => kind === 'tool_call')!.text!).outsideCorrections).toEqual({ redacted: 'learner', length: expect.any(Number) });
+  });
+
   it('redacts the provider error and keeps no prose of the model', () => {
     const steps = tutorTraceSteps({ known: ['sk-known-secret-value'], message: { ...message([{ type: 'text', text: 'prosa del modello' }], 'error'), errorMessage: 'bad key sk-known-secret-value' } });
     const saved = JSON.stringify(steps);

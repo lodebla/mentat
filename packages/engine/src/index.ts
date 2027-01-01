@@ -143,6 +143,10 @@ export {
   exerciseCodeRefs,
   ExerciseItemSchema,
   ReviewerVerdictSchema,
+  UNSTAMPED_REVIEWER_PROMPT_VERSION,
+  isCompleteReviewerClaim,
+  criterionQuote,
+  hasVisibleExerciseText,
   convertCriteriaToOutcome,
   countCorrectOptions,
   evaluateReviewerVerdict,
@@ -152,6 +156,8 @@ export {
   scoreReviewerVerdict,
   validateExerciseItem,
 } from './exercises';
+export { resolveErrorCheck, type ErrorCheck, type ErrorCheckProposal } from './error-check';
+export { recentErrors, type ErrorAttempt, type RecentError } from './error-history';
 export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
 export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
 export { REVIEWER_OPENING_REFERENCE, REVIEWER_OUTCOME_SCORE, reviewerCalibration, reviewerVersionOf } from './reviewer-calibration';

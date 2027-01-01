@@ -30,7 +30,7 @@ function tokensOf(usage: Record<string, unknown> | null): CallTokens | null {
 
 /**
  * Every call of the project's own sessions and of the project outside them, as recorded. The owner of a call decides its session: the Tutor turn, the artifact,
- * the administration whose answer was evaluated, the session of a continuity or compaction summary. The preparation of the pool, the roadmap and the performance
+ * the administration whose answer was evaluated or contested, the session of a continuity or compaction summary. The preparation of the pool, the roadmap and the performance
  * proposals belong to the project only. Model verifications belong to the instance, not to a project, and a summary attempt that never reached a provider
  * (`unavailable`) is not a call. Each owner is reached from the project (I11: indexed on every owner table), so a project reads only its own invocations.
  */
@@ -56,6 +56,12 @@ const CALLS = `
     -- A summary of a session is read with its session. The attempts written before the session was recorded (I09) say only «a session», never which one, and the old schema does not
     -- allow an exact backfill: they are neither costs outside the sessions nor costs that outlive the erasure of their session, so they are not read at all.
     AND (c.kind = 'chat' OR c.session_id IS NOT NULL)
+  UNION ALL
+  SELECT r.id, x.session_id, 'tutor', mc.model, mc.pi_ai_version, mc.access_mode, r.call_status, r.cost_provenance, r.cost_usd::text, r.token_usage, r.started_at
+  FROM evidence_contestations c JOIN exercise_contestation_replies r ON r.contestation_id = c.event_id
+  JOIN exercise_administrations x ON x.id = c.exercise_id
+  JOIN model_configurations mc ON mc.model_config_id = r.model_config_id
+  WHERE c.project_id = $1
   ORDER BY started_at, call_id`;
 
 /**

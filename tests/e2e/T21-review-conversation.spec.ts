@@ -93,13 +93,19 @@ test('talks with the Tutor between two review trials, then a request to study sw
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     };
-    for (const targetId of ['t1', 't2']) {
+    for (const [index, targetId] of ['t1', 't2'].entries()) {
       // The study exercise is one level above the highest pass: a level-1 pass, before the server's fixed clock (2026-01-02T03:04:05Z),
       // brings the recall item.
       await seedStudyPass(process.env.DATABASE_URL!, { projectId, targetId, at: new Date('2026-01-02T03:00:00.000Z') });
       const { refs } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId });
       await expect.poll(async () => (await client.getExercise(projectId, refs.exerciseId!)).phase).toBe('awaiting_answer');
       await answer(refs.exerciseId!, 'LEFT JOIN');
+      await expect.poll(async () => {
+        const conversation = (await client.getProject(projectId)).conversation;
+        return conversation?.status === 'idle'
+          ? conversation.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.text)
+          : [];
+      }).toEqual(Array<string>(index + 1).fill(MESSAGE));
     }
     const { pool } = createDatabase(process.env.DATABASE_URL);
     try {

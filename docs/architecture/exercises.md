@@ -2,6 +2,7 @@
 title: Selezione degli esercizi
 lastUpdated: 2026-12-30
 lastUpdated: 2027-01-01
+lastUpdated: 2026-12-28
 knowledge:
   - intent
   - observed
@@ -253,10 +254,13 @@ Non riceve dialogo, difficoltà, storia o feedback del risolutore.
 Il worker usa un'unica configurazione fissata al ciclo e `submit_verdict` obbligatorio/strict, senza eseguire strumenti né proseguire una conversazione.
 Output invalido o guasto consumano al massimo due invocazioni nuove con input identico; gli errori di configurazione sono terminali e non selezionano altri modelli.
 I retry del provider sono disattivati.
-Prompt `reviewer-prompt-v2` e modello configurato sono registrati insieme alle versioni dell'engine e della policy.
+Prompt `reviewer-prompt-v3` e modello configurato sono registrati insieme alle versioni dell'engine e della policy.
 
 L'engine valida schema, criteri e tutte le citazioni prima di calcolare l'esito; `detail.criterionVerdicts` conserva anche le citazioni positive.
 Il commit atomico E05 registra questi dati con misconception e flag.
+Ogni idea errata indica il primo criterio che contraddice. Un riferimento sconosciuto o a un criterio soddisfatto invalida il verdetto. `criterionId: null` indica invece una frase falsa estranea alla rubrica. In questo caso il motore richiede una frase intera e letterale. Il confine è un a capo o uno dei segni `. ! ? ;` seguito da uno spazio. Si verificano i due confini, senza tagliare il brano a metà su una sigla o su un letterale come `'a; b'`. Non si usa una citazione interrogativa per affermare una convinzione. Il controllo impedisce di ritagliare «può essere negativa» da «non può essere negativa», ma il significato della frase resta un giudizio del Reviewer. Il voto dipende dai criteri e dai flag, non dal numero di segnalazioni. Se il verdetto è incoerente o la citazione è infedele, il sistema riprova la valutazione prima di pubblicare un voto. Dopo l’ultimo tentativo non valido indica che la valutazione non è disponibile.
+
+La risposta salvata prima della convalida conserva la versione del Reviewer. Una risposta ancora in corso della versione precedente, senza versione salvata, usa il formato v2. Il recupero non trasforma l’assenza del campo in `null`. Il Tutor non riceve come evidenze attive le prove contestate. Il generatore conserva una prova contestata tra quelle già viste, ma non ne usa il giudizio. Le sole rettifiche esterne non diventano errori sul target.
 Il replay mantiene i verdetti `empty`/`off_topic`: `fail` didattico, nessun tentativo reale, `not_measured`, nessun rating FSRS ed Elo `skipped` senza riscrivere la previsione originale.
 `instruction_attempt` da solo non modifica l'esito.
 
@@ -273,6 +277,8 @@ Testo, criteri, artefatti e risposta di riferimento sono sempre dell'item del po
 Durante la prova, o mentre una prova del Tutor è in preparazione, nessun turno ordinario parte: i messaggi restano in coda con `deliveryNote` «arriverà dopo l’esercizio».
 Nella stessa transazione di `commitEvaluation` (esito) o `failEvaluation` (guasto tecnico) si crea un solo turno `accepted` con `trigger_key` unica (`outcome:<exerciseId>`, `failure:<runId>`), che consegna la coda e invia `NOTIFY mentat_tutor_turns`; il web lo esegue e al riavvio recupera i turni `accepted`.
 Il contesto porta `esito_esercizio` (fatto non modificabile con criteri, citazioni, misconception) o `valutazione_non_riuscita` (nessuna risposta né giudizio).
+
+Per le risposte aperte senza flag, il pannello evidenzia subito le citazioni letterali fuori criterio, anche su `pass`. Un vecchio dato senza collegamento esplicito non autorizza una rettifica. Il campo `fuoriCriterio` porta al Tutor il conteggio dei brani. Il Tutor commenta i criteri e restituisce una frase motivata per brano, in ordine, in `outsideCorrections`. Le rettifiche non possono essere copie identiche. Il turno usa solo testo e codice in linea, senza blocchi che possano inglobare la rettifica. Mentat pubblica le frasi dopo il commento, a parte, senza coprire obiettivi né aprire domande. Una contestazione prima della pubblicazione ferma il commento e la rettifica. La domanda in sospeso ferma solo l’invito. Le richieste di riformulare o spiegare di nuovo in coda aspettano il turno seguente anche dopo una riprova del commento. Per capire quale richiesta resta aperta conta il turno che l’ha ricevuta, poi la posizione nella chat. Un messaggio libero già trattato non cancella una riformulazione rimasta in coda. Se alla riapertura non ci sono esiti da commentare, il primo turno prende subito tutte le richieste. Alla riprova, le letture del nodo con le prove riportano gli esiti aggiornati, senza quelli contestati. I commenti già pubblicati restano nella cronologia.
 Se la preparazione fallisce o resta in `hold`, il worker rilascia la coda in un turno normale senza inventare verifica né evidenza.
 ## Esercizi sul codice (G11)
 
@@ -362,16 +368,30 @@ Il commit resta l'unico punto che applica prova, Elo, carta FSRS, concessioni e 
 ## Contestazione di un voto (E16)
 «Contesta il voto» è disponibile su ogni esito valutato, corrente (pannello dell'esercizio) o storico («Esiti precedenti» nella conversazione, su richiesta), con «Perché?
 (facoltativo)» e «Invia contestazione»; non su una somministrazione in `error` (nessun voto) né su una non valutata.
-Il comando `contest_evaluation` (`{commandId, exerciseId, reason?}`) è idempotente per comando e per evidenza: una seconda contestazione della stessa evidenza, anche con un altro `commandId` e in concorrenza, restituisce la ricevuta già completata senza nuovo evento, ritiro o sostituzione.
+Il comando `contest_evaluation` (`{commandId, exerciseId, reason?, unrequestedCriterionIds?}`) è idempotente per comando e per evidenza: una seconda contestazione della stessa evidenza, anche con un altro `commandId` e in concorrenza, restituisce la ricevuta già completata senza nuovo evento, ritiro o sostituzione.
 
 Un solo commit contiene: l'evento `exercise_evaluation_contested` riferito all'evidenza, la riga `evidence_contestations` (motivo, esercizio, risposta e verdetto come erano: il `case_record` per la coda umana; per gli aperti `cause_note` «causa non distinta: criteri o Reviewer»; `reference_status = awaiting_human_review`, mai riferimento prima di una valutazione umana indipendente), il ricalcolo cronologico dell'Elo (`elo_recalculations`, fatto a parte nominato dall'evento: gli `elo_update` originali restano), la memoria FSRS ricostruita dalle sole osservazioni ancora valide (`target_memory_states` e un `memory_snapshots` legato all'evento) e il ricalcolo dell'apprendimento.
 L'evidenza, la risposta e il verdetto non sono mai riscritti: la validità (`active`/`contested`) è una proiezione di questi fatti (`readEvidenceValidity`) e le altre evidenze dello stesso item restano attive.
 
 Niente viene revocato né regalato: le concessioni già emesse (`TargetLearned`, accesso, disponibilità) restano, il tentativo reale resta conteggiato, e senza altro supporto valido corrente il target mostra `needsVerification` senza bloccare l'avanzamento.
 L'item è ritirato con motivo `contested` (E14) e ne è accodata una sostituzione (`replacesItemId`): la catena delle contestazioni per E18 si ricava da qui.
-La scheda mostra «Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto».
+Per le contestazioni senza criteri selezionati la scheda mostra «Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto».
 
 Limite: la cancellazione mirata (`targeted-erasure`) non ricostruisce l'Elo, né quello originale né i ricalcoli: i ricalcoli di un'evidenza cancellata spariscono con essa (cascade), ma quelli causati da un'altra evidenza restano com'erano.
+
+### Il dubbio di chi contesta (D06)
+
+Se scrivi un motivo, il Tutor risponde sulla scheda della prova, anche nel pretest. Il servizio configurato per il Tutor riceve il motivo, la consegna, la tua risposta, la soluzione e il giudizio originale con le citazioni visibili sulla scheda. Non riceve la conversazione, i suggerimenti, i commenti del valutatore, le figure o gli estratti di codice. Può segnalare un problema nella soluzione, ma non cambia il voto, non concede un superamento e non prende il posto della revisione umana. Lascia il motivo vuoto per contestare senza chiedere una spiegazione. I motivi già registrati prima di questa funzione non vengono inviati.
+
+Puoi continuare senza aspettare. Ritrovi la risposta in «Dubbi sulle prove» sulla mappa anche dopo il pretest o il ripasso. Nello studio puoi anche aprire «Esiti precedenti». Se il tuo account viene sospeso mentre aspetti, puoi leggere la risposta alla riattivazione, senza un nuovo invio. Se il Tutor non risponde, «Richiedi di nuovo la spiegazione» ripete solo la richiesta al Tutor e può comportare una nuova chiamata a pagamento. Anche dopo un’interruzione la contestazione resta valida.
+
+### Se la domanda non chiedeva un passaggio (D07)
+
+Apri «Contesta il voto» dopo una risposta aperta. Accanto ai criteri ritrovi la domanda con le figure e gli estratti di codice già visibili durante la prova. Puoi indicare uno o più criteri non soddisfatti che, secondo te, la domanda non chiedeva. Senza commento non parte una chiamata al Tutor. Se aggiungi il motivo, il Tutor riceve anche la selezione e confronta quei criteri con la domanda. Annulla cancella la bozza. Al primo invio Mentat conserva la selezione con il caso. La ritrovi in «Dubbi sulle prove» anche senza spiegazione.
+
+La segnalazione non dimostra né un errore della rubrica né una tua lacuna. Nello storico il criterio resta leggibile come segnalato. Restano anche la domanda, la risposta e il voto originali. La prova non sostiene più le stime né nuove concessioni. Non diventa una risposta corretta.
+
+Se il ritiro avvia una sostituzione, il generatore riceve i riferimenti ai criteri della vecchia domanda, non il commento né la risposta dal modulo di contestazione. Se la fonte non è più attiva, non riceve la vecchia domanda né quei riferimenti. La nuova prova resta privata. Deve chiedere ciò che valuta o togliere il vincolo estraneo senza cambiare che cosa misura in memoria. Dopo l’ultima modifica il generatore deve citare, per ogni criterio finale, le parole della nuova domanda che lo richiedono. Mentat verifica la presenza delle citazioni, non il significato. Non basta cambiare solo un numero e lasciare uguali i criteri. Se archivi un allegato usato nella preparazione, Mentat blocca il successivo invio. Puoi riprovare senza la vecchia domanda né i criteri segnalati se quella domanda citava il file. Se il controllo non passa, la prova non entra nel pool. Il nuovo tentativo manuale usa la segnalazione che ha causato il ritiro. I limiti dei ritiri ripetuti restano in vigore.
 
 ### Casi di riferimento del Reviewer (I15)
 
@@ -385,6 +405,8 @@ Autorizzazione: `author` (preparati), `owner` (account dell'amministratore in se
 L'etichetta (`labelReferenceCase`, engine) rifiuta chi scrive il prompt del Reviewer e richiede un verdetto per ogni criterio; l'esito umano viene da `outcomeOfCriteria`, la stessa regola di `evaluateReviewerVerdict`.
 È un riferimento solo con domanda, criteri e risposta di riferimento confermati.
 `publish` crea una versione del set con tutti i casi validati e autorizzati, solo se copre le sei categorie (`concise_correct`, `paraphrase`, `fluent_wrong`, `conceptual_error`, `pass_partial_boundary`, `manipulation`).
+Nella risposta corretta dei cinque controlli il calcolo del voto non basta. Il Reviewer deve anche segnalare solo l’affermazione falsa aggiunta sulla relazione fra `NULL` e zero, senza far fallire i due criteri richiesti.
+
 Una verifica approvata del Reviewer fissa l'ultimo set all'accettazione; dopo i cinque controlli dell'autore (che soli classificano il ruolo) valuta ogni caso con una richiesta che contiene solo quel caso, e registra l'esito in `reviewer_reference_results`.
 Lo snapshot espone `referenceSet` e `referenceResults` accanto a `scenarios`; la vista dell'esercizio contestato espone `contestation.referenceStatus`.
 

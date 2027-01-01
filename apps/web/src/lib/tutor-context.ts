@@ -1,6 +1,7 @@
-import type { WebResource } from '@mentat/contract';
-import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, REPHRASE_LABELS, type ConceptAvailability, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
+import type { ExerciseView, WebResource } from '@mentat/contract';
+import { attachmentPlaceholder, preparationContext, probeVerifiedTargetIds, recentErrors, REPHRASE_LABELS, type ConceptAvailability, type ErrorAttempt, type LearningResult, type PreparationProjectFacts, type PrerequisiteToRevisit, type PretestOrientation, type RephraseChoice, type ReviewNeedFact, type RoadmapProposal, type SummaryAttachment, type TargetExerciseState, type TargetProgress } from '@mentat/engine';
 import { dataDate, withoutInactiveSourceContent, type PretestQuestion, type ReviewReport, type StoredSummary } from '@mentat/db';
+import { exerciseFocus, offCriterionQuotes } from './exercise-focus';
 
 /*
  * What the turn of the web app (`tutor-conversation.ts`) gives the Tutor to read besides its prompts and tools: the blocks of its context,
@@ -109,19 +110,19 @@ export function tutorPretestRead(input: { questions: readonly PretestQuestion[];
     item: withoutInactiveSourceContent(question.item, input.inactive) })) };
 }
 
-/** One of the latest evidences of a node's targets, as read (at most ten, the latest first). */
-export interface NodeEvidenceRow {
-  readonly id: string;
-  readonly target_id: string;
+export const RECENT_EVIDENCE_LIMIT = 10;
+export interface NodeEvidenceRow extends ErrorAttempt {
   readonly outcome: string;
   readonly answered_at: Date;
-  readonly item: unknown;
-  readonly answer: unknown;
-  readonly criteria: unknown;
-  readonly detail: unknown;
-  readonly reviewer_version: string | null;
-  readonly engine_version: string;
-  readonly closed_scorer_version: string | null;
+  readonly recent: {
+    readonly item: unknown;
+    readonly answer: unknown;
+    readonly criteria: unknown;
+    readonly detail: unknown;
+    readonly reviewerVersion: string | null;
+    readonly engineVersion: string;
+    readonly closedScorerVersion: string | null;
+  } | null;
 }
 
 /**
@@ -129,7 +130,7 @@ export interface NodeEvidenceRow {
  * learning says of it as of the account's time, and its latest evidence, whose item shows the placeholder of a source no longer active
  * (`inactive`) instead of its excerpts.
  */
-export function tutorNode(input: { roadmap: RoadmapProposal; concept: RoadmapProposal['concepts'][number]; learning: LearningResult | null; evidence: readonly NodeEvidenceRow[]; inactive: ReadonlyMap<string, string> }): Record<string, unknown> {
+export function tutorNode(input: { roadmap: RoadmapProposal; concept: RoadmapProposal['concepts'][number]; learning: LearningResult | null; evidence: readonly NodeEvidenceRow[]; inactive: ReadonlyMap<string, string> }) {
   const { roadmap, concept, learning, evidence, inactive } = input;
   const targets = roadmap.targets.filter((target) => target.conceptId === concept.id);
   const ids = new Set(targets.map((target) => target.id));
@@ -138,27 +139,27 @@ export function tutorNode(input: { roadmap: RoadmapProposal; concept: RoadmapPro
     availability: learning?.projections.availability.find((item) => item.conceptId === concept.id) ?? null,
     mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
     memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
-    recentEvidence: evidence.map((row) => ({
-      evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
-      item: withoutInactiveSourceContent(row.item, inactive), answer: row.answer, criteria: row.criteria, detail: row.detail,
-      reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
-    })),
-    recentErrors: evidence.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
+    recentEvidence: evidence.flatMap(({ id, targetId, outcome, answered_at, recent }) => recent ? [{
+      evidenceId: id, targetId, outcome, answeredAt: answered_at.toISOString(),
+      item: withoutInactiveSourceContent(recent.item, inactive), answer: recent.answer, criteria: recent.criteria, detail: recent.detail,
+      reviewerVersion: recent.reviewerVersion, engineVersion: recent.engineVersion, closedScorerVersion: recent.closedScorerVersion,
+    }] : []),
+    recentErrors: recentErrors(evidence, RECENT_EVIDENCE_LIMIT) };
 }
 
 /**
  * What the Tutor receives about a returned exercise (`buildExerciseView`), as a fact. An outcome carries what the reserved phases hid
  * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
  */
-export function exerciseReturnFact(exerciseView: unknown, kind: 'outcome' | 'failure'): Record<string, unknown> | null {
-  const view = exerciseView as { phase: string; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
-    evidence?: { outcome: string; label: string; criteria: unknown; detail: unknown; afterClarification: boolean } } | null;
+export function exerciseReturnFact(view: ExerciseView | null, kind: 'outcome' | 'failure') {
   if (!view) return null;
-  if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item.level, domandaDellEsercizio: view.item.prompt };
-  if (view.phase !== 'evaluated' || !view.evidence) return null;
-  return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item.level, esercizio: view.item, rispostaDelLearner: view.answer,
+  if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item?.level, domandaDellEsercizio: view.item?.prompt };
+  if (view.phase !== 'evaluated') return null;
+  if (view.contestation) return { tipo: 'esito_contestato', targetId: view.targetId };
+  return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item?.level, esercizio: view.item, rispostaDelLearner: view.answer,
     esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
-    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution };
+    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution, guida: exerciseFocus(view),
+    fuoriCriterio: offCriterionQuotes(view).length || undefined };
 }
 
 export interface TutorContextEntry {

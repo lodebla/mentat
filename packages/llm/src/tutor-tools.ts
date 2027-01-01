@@ -2,7 +2,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
 import { CodeRefSchema, CodingPlanSchema, codingPlanProblem, NextReasonSchema, UuidSchema } from '@mentat/contract';
-import { TUTOR_QUESTION_ARGUMENTS, TUTOR_VERDICT_ARGUMENT } from './tutor-questions';
+import { TUTOR_ERROR_CHECK, TUTOR_OUTSIDE_CORRECTIONS, TUTOR_QUESTION_ARGUMENTS, TUTOR_VERDICT_ARGUMENT } from './tutor-questions';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -91,7 +91,7 @@ export const AskArgsSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const ExplainArgsSchema = Type.Object({ ...base, ...taught }, { additionalProperties: false });
+export const ExplainArgsSchema = Type.Object({ ...base, ...taught, errorCheck: TUTOR_ERROR_CHECK, outsideCorrections: TUTOR_OUTSIDE_CORRECTIONS }, { additionalProperties: false });
 const ReusableArtifactSchema = Type.Object({ artifactId: UuidSchema, version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
 export const ArtifactArgsSchema = Type.Object({ ...base, ...taught, artifact: Type.Union([ArtifactSpecSchema, ReusableArtifactSchema]) }, { additionalProperties: false });
 /** A request of the learner the exercise answers: one kind and the exact words, which the code checks against the learner's messages. */

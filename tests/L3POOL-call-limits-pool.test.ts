@@ -106,7 +106,8 @@ function answer(response: ServerResponse, model: string, name: string, output: u
 }
 
 const verdict = (met: [boolean, boolean], quote: string, flags: string[] = []) => ({
-  criteria: [{ id: 'c1', met: met[0], quote: met[0] ? quote : null }, { id: 'c2', met: met[1], quote: met[1] ? quote : null }], misconceptions: [], flags,
+  criteria: [{ id: 'c1', met: met[0], quote: met[0] ? quote : null }, { id: 'c2', met: met[1], quote: met[1] ? quote : null }],
+  misconceptions: quote.includes('Un NULL vale sempre zero.') ? [{ text: 'equates NULL with zero', quote: 'Un NULL vale sempre zero.', criterionId: null }] : [], flags,
 });
 
 /** Waits for a fact of the worker, also in a hook, where `expect.poll` is not available: up to 60 s, every 100 ms. */

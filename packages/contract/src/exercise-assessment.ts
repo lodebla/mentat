@@ -46,11 +46,24 @@ export const RetryExerciseEvaluationRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const UnrequestedCriterionIds = Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 4, uniqueItems: true });
+
 /** «Contesta il voto»: the reason is optional. The grade is never rewritten; the evidence leaves the estimates. */
 export const ContestEvaluationRequestSchema = Type.Object(
-  { commandId: UuidV7, exerciseId: Uuid, reason: Type.Optional(Type.String({ maxLength: 2_000 })) },
+  { commandId: UuidV7, exerciseId: Uuid, reason: Type.Optional(Type.String({ maxLength: 2_000 })), unrequestedCriterionIds: Type.Optional(UnrequestedCriterionIds) },
   { additionalProperties: false },
 );
+
+export const RetryContestationReplyRequestSchema = Type.Object(
+  { commandId: UuidV7, exerciseId: Uuid, replyId: Uuid },
+  { additionalProperties: false },
+);
+
+const ContestationReplySchema = Type.Union([
+  Type.Object({ status: Type.Literal('pending') }, { additionalProperties: false }),
+  Type.Object({ status: Type.Literal('answered'), message: Type.String({ minLength: 1, maxLength: 1_200 }) }, { additionalProperties: false }),
+  Type.Object({ status: Type.Union([Type.Literal('failed'), Type.Literal('unavailable')]), replyId: Uuid }, { additionalProperties: false }),
+]);
 
 /** «La domanda non è chiara»: the learner's question is required; the draft is kept as it is. */
 export const AskExerciseClarificationRequestSchema = Type.Object(
@@ -195,6 +208,7 @@ export const ExerciseFailureReasonSchema = Type.Union([
 export const EXERCISE_FAILURE_MESSAGE = 'Valutazione non disponibile: non è un tuo errore';
 export const EXERCISE_RETRY_LABEL = 'Riprova valutazione';
 export const EXERCISE_CONTESTED_MESSAGE = 'Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto';
+export const EXERCISE_SCOPE_MESSAGE = 'Contestato: il voto resta nello storico e non conta nelle stime. Questa prova non basta per stabilire che cosa sai fare sui punti segnalati.';
 
 /** Per-phase view of one administration. Solution, criteria and outcome exist only in `evaluated`. */
 export const ExerciseViewSchema = Type.Union([
@@ -236,7 +250,9 @@ export const ExerciseViewSchema = Type.Union([
         eventId: Uuid,
         contestedAt: IsoDateTime,
         reason: Type.Union([Type.String(), Type.Null()]),
-        message: Type.Literal(EXERCISE_CONTESTED_MESSAGE),
+        message: Type.Union([Type.Literal(EXERCISE_CONTESTED_MESSAGE), Type.Literal(EXERCISE_SCOPE_MESSAGE)]),
+        unrequestedCriterionIds: Type.Optional(UnrequestedCriterionIds),
+        reply: Type.Optional(ContestationReplySchema),
         /**
          * Where the case stands in the Reviewer's reference queue (I15): it waits for an independent human evaluation and is never an
          * expected verdict by itself. Absent from facts saved before I15.
@@ -318,6 +334,7 @@ export type SubmitExerciseAnswerRequest = Static<typeof SubmitExerciseAnswerRequ
 export type CloseExerciseDifficultyRequest = Static<typeof CloseExerciseDifficultyRequestSchema>;
 export type RetryExerciseEvaluationRequest = Static<typeof RetryExerciseEvaluationRequestSchema>;
 export type ContestEvaluationRequest = Static<typeof ContestEvaluationRequestSchema>;
+export type RetryContestationReplyRequest = Static<typeof RetryContestationReplyRequestSchema>;
 export type ReserveReviewBudgetRequest = Static<typeof ReserveReviewBudgetRequestSchema>;
 export type ExerciseView = Static<typeof ExerciseViewSchema>;
 export type AskExerciseClarificationRequest = Static<typeof AskExerciseClarificationRequestSchema>;

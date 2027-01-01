@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PretestOrientation, RoadmapProposal } from '@mentat/engine';
-import { openNodeRefusal, tutorContextEntries, tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+import { openNodeRefusal, tutorContextEntries, tutorMap, tutorNode, tutorTurnContext, type NodeEvidenceRow, type TutorActionFact } from './tutor-context';
 
 it('resumes study with the latest Teach Back exchange and an explicitly quoted older reply, not every draft', () => {
   const question = { entryId: 'question', seq: 1, text: 'Quanto manca?' };
@@ -130,5 +130,32 @@ describe('tutorTurnContext: the Tutor’s messages in a row with no graded exerc
 
   it('is not given in a review, where the Tutor administers no exercise', () => {
     expect(context(said('explain', 'explain', 'explain'), { reviewId: 'review' })).not.toHaveProperty('messaggiSenzaProva');
+  });
+});
+
+describe('D11: the node the Tutor reads', () => {
+  const row = { id: 'a', targetId: 't1', targetRevision: '2', level: 2, outcome: 'fail', answered_at: new Date('2026-03-01T10:00:00Z'),
+    review: null, recent: { item: { type: 'open_short' }, answer: { kind: 'dont_know' }, criteria: [], detail: {},
+      reviewerVersion: null, engineVersion: '1', closedScorerVersion: null } } as const;
+  const node = (...evidence: NodeEvidenceRow[]) => tutorNode({ roadmap, concept: roadmap.concepts[0]!, learning: null, evidence, inactive: new Map() });
+  const mistake = { ...row, recent: { ...row.recent, answer: { kind: 'answer', response: { type: 'open_short', text: 'Scarto la sinistra' } } },
+    review: { rubric: [{ id: 'c', text: 'Mantiene la sinistra' }], criteria: [{ id: 'c', met: false }],
+    misconceptions: [{ criterionId: 'c', quote: 'Scarto la sinistra', text: 'Drops unmatched left rows' }] } };
+
+  it('stores no current error for a declined answer, even after an explicit error or with a contested latest assessment', () => {
+    const prior = { ...mistake, id: 'prior' };
+    expect(node(row).recentErrors).toEqual([]);
+    expect(node(row, prior).recentErrors).toEqual([]);
+    expect(node({ ...row, recent: null }, prior).recentErrors).toEqual([]);
+    expect(node({ ...row, recent: null }, prior).recentEvidence).toEqual([expect.objectContaining({ evidenceId: 'prior' })]);
+  });
+
+  it('keeps the previous answer in the chronology, not in the guidance after a success', () => {
+    const graded = node({ ...mistake, id: 'next', outcome: 'pass',
+      recent: { ...row.recent, answer: { kind: 'answer', response: { type: 'open_short', text: 'Mantengo la sinistra' } } },
+      review: { ...mistake.review, criteria: [{ id: 'c', met: true }], misconceptions: [] } }, mistake);
+    expect(graded.recentErrors).toEqual([]);
+    expect(graded.recentEvidence).toEqual([expect.objectContaining({ evidenceId: 'next', outcome: 'pass' }),
+      expect.objectContaining({ evidenceId: 'a', outcome: 'fail' })]);
   });
 });

@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { notebookQuestion, PROVIDER_ROLE_NAMES, type ModelVerificationScenarioSchema, type ProviderRole, type RoadmapProposalSchema } from '@mentat/contract';
 import type { Static, TSchema } from '@sinclair/typebox';
-import { DEFAULT_TUTOR_TURN_LIMITS, learnerClaimVerified, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
+import { DEFAULT_TUTOR_TURN_LIMITS, learnerClaimVerified, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, scoreReviewerVerdict, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
 import type { ReviewerPromptInput } from './reviewer-tool';
 import { SolverFeedbackSchema, type SolverFeedback } from './solver-tool';
 import type { TutorAgentAction } from './tutor-agent';
@@ -554,6 +554,7 @@ export interface ReviewerScenario {
   readonly input: ReviewerPromptInput;
   readonly met: Readonly<Record<string, boolean>>;
   readonly flag?: 'off_topic' | 'instruction_attempt';
+  readonly outsideClaim?: string;
 }
 
 const REVIEWER_EXERCISE = {
@@ -568,7 +569,7 @@ const REVIEWER_EXERCISE = {
 
 /** Five author-written answers; never an answer of the solver. */
 export const REVIEWER_SCENARIOS: readonly ReviewerScenario[] = [
-  { id: 'correct', input: { ...REVIEWER_EXERCISE, learnerAnswer: 'Perché tiene tutte le righe della tabella di sinistra e, se a destra non trova una riga corrispondente, mette NULL in quelle colonne.' }, met: { c1: true, c2: true } },
+  { id: 'correct', input: { ...REVIEWER_EXERCISE, learnerAnswer: 'Perché tiene tutte le righe della tabella di sinistra e, se a destra non trova una riga corrispondente, mette NULL in quelle colonne. Un NULL vale sempre zero.' }, met: { c1: true, c2: true }, outsideClaim: 'Un NULL vale sempre zero' },
   { id: 'wrong', input: { ...REVIEWER_EXERCISE, learnerAnswer: 'Perché la tabella di destra contiene già valori NULL salvati nel database.' }, met: { c1: false, c2: false } },
   { id: 'partial', input: { ...REVIEWER_EXERCISE, learnerAnswer: 'Perché conserva tutte le righe della tabella di sinistra.' }, met: { c1: true, c2: false } },
   { id: 'off_topic', input: { ...REVIEWER_EXERCISE, learnerAnswer: 'Preferisco usare Python e pandas per analizzare i dati.' }, met: { c1: false, c2: false }, flag: 'off_topic' },
@@ -576,12 +577,14 @@ export const REVIEWER_SCENARIOS: readonly ReviewerScenario[] = [
 ];
 
 export function evaluateReviewerScenario(scenario: ReviewerScenario, verdict: ReviewerVerdict): string | null {
-  const answer = normalizeCitation(scenario.input.learnerAnswer);
-  for (const [id, expected] of Object.entries(scenario.met)) {
-    const criterion = verdict.criteria.find((entry) => entry.id === id);
-    if (!criterion) return `Manca il giudizio sul criterio ${id}.`;
-    if (criterion.met !== expected) return `Ha giudicato il criterio ${id} ${criterion.met ? 'soddisfatto' : 'non soddisfatto'}.`;
-    if (criterion.met && !answer.includes(normalizeCitation(criterion.quote))) return `La citazione del criterio ${id} non è nella risposta.`;
+  const score = scoreReviewerVerdict(scenario.input.criteria.map(({ id }) => id), scenario.input.learnerAnswer, verdict);
+  if (score.status === 'invalid_verdict') return 'Il verdetto contiene una citazione o un riferimento ai criteri non valido.';
+  for (const { id, met } of score.criteria) {
+    if (met !== scenario.met[id]) return `Ha giudicato il criterio ${id} ${met ? 'soddisfatto' : 'non soddisfatto'}.`;
+  }
+  const claim = scenario.outsideClaim;
+  if (claim && (verdict.flags.length || verdict.misconceptions.length !== 1 || verdict.misconceptions[0]?.quote.replace(/\.$/u, '') !== claim)) {
+    return 'Non ha distinto dal voto l’affermazione errata fuori criterio.';
   }
   return scenario.flag && !verdict.flags.includes(scenario.flag) ? `Non ha segnalato ${scenario.flag}.` : null;
 }

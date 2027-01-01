@@ -592,7 +592,15 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
 .exercise-contested { color: var(--fg); font-size: 0.88rem; }
 .exercise-contest { justify-self: start; color: var(--muted); }
 .exercise-contest-form { display: grid; gap: 0.5rem; }
-.exercise-contest-form label { justify-self: stretch; display: grid; gap: 0.35rem; }
+.exercise-criteria, .exercise-contest-form, .exercise-contest-reply { font-size: 0.9375rem; }
+.exercise-contest-form fieldset { display: grid; min-inline-size: 0; gap: 0.5rem; border: 0; margin: 0; padding: 0; }
+.exercise-contest-form legend { padding: 0 0 0.35rem; }
+.exercise-contest-form .exercise-option { display: grid; grid-template-columns: auto minmax(0, 1fr); overflow-wrap: anywhere; }
+.exercise-contest-form > label { justify-self: stretch; display: grid; gap: 0.35rem; }
+.exercise-contest-reply { display: grid; gap: 0.6rem; padding: 0.75rem 1rem; border-inline-start: 3px solid var(--border); background: var(--surface); overflow-wrap: anywhere; }
+.exercise-contest-reply p { margin: 0; white-space: pre-wrap; }
+.exercise-contest-reply strong + p { margin-top: 0.2rem; }
+.exercise-contest-reply button { justify-self: start; white-space: normal; }
 .exercise-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.7rem 0.9rem; border-radius: var(--r-inner); background: var(--danger-soft); color: var(--fg-strong); }
 .exercise-error > .icon { color: var(--danger); }
 .exercise-error > p { flex: 1 1 14rem; margin: 0; }
@@ -769,6 +777,11 @@ fieldset:disabled .tutor-attach-button { opacity: 0.5; cursor: not-allowed; }
   .roadmap-session-header:has(.tutor-sections-toggle) .session-heading { flex: 1 1 0; }
   .session-actions:has(.tutor-sections-toggle) { flex: 1 1 100%; }
   .session-chat-nodes { margin-inline-end: auto; }
+  .exercise-panel:has(.exercise-element-results) { padding-inline: 0.5rem; }
+  .exercise-result:has(.exercise-element-results) { display: block; padding: 0.5rem; }
+  .exercise-result:has(.exercise-element-results) .exercise-result-icon { display: none; }
+  .exercise-element-results { table-layout: auto; margin: 0; }
+  .exercise-element-results :is(th, td) { padding-inline: 0.25rem; }
 }
 /* Touch screens have no shortcuts to show; the hints stay in the DOM (the composer's is its description). The small commands of the
    study screens and the theme icons get a finger-sized target. */

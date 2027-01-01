@@ -3,6 +3,7 @@ import { Value } from '@sinclair/typebox/value';
 import { PasswordResetRequestSchema } from '@mentat/contract';
 import { hashPassword, hashSecret, revokeAccountSessions } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
+import { scheduleContestationReplies } from '../../../../src/lib/contestation-reply';
 import { getRuntime } from '../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
@@ -46,6 +47,7 @@ export async function POST(request: Request): Promise<Response> {
     );
     await client.query('UPDATE account_email_tokens SET consumed_at = $2 WHERE token_hash = $1', [tokenHash, now]);
     await client.query('COMMIT');
+    scheduleContestationReplies(runtimeState, token.account_id);
     return jsonResponse({ message: 'Password updated. You can now sign in.' });
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);

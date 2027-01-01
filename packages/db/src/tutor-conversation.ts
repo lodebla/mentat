@@ -870,7 +870,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     // Retrying a failed variant must not take its successor in hand, even if the successor is ordinary text.
     if (!ownActivity && (!retry || !await readRephraseIntent(scope.client, sessionId, null))) {
-      await takeQueuedMessages(scope.client, sessionId, turnId, !retry);
+      await takeQueuedMessages(scope.client, sessionId, turnId, !retry ? 'next' : retriedReturn ? 'exercise' : 'own');
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -884,6 +884,23 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
+const IMPLICIT_REPLY_TARGET = `SELECT a.id FROM (
+    SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
+      AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1
+  ) a WHERE NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id=a.id AND r.reply_confirmed)
+    AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
+    AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
+      AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)`;
+
+type ExerciseCommentState = 'contested' | 'pending_question' | 'open';
+
+export async function exerciseCommentState(client: PoolClient, exerciseId: string, sessionId: string, projectId: string): Promise<ExerciseCommentState> {
+  const evidence = await client.query<{ state: ExerciseCommentState }>(`SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id=e.id) THEN 'contested'
+    WHEN EXISTS (${IMPLICIT_REPLY_TARGET}) THEN 'pending_question'
+    ELSE 'open' END AS state FROM exercise_evidences e WHERE e.exercise_id=$1`, [exerciseId, sessionId, projectId]);
+  return evidence.rows[0]!.state;
+}
 /**
  * A learner message with no «Rispondi» replies to the latest question the Tutor asked in its chat (an `ask`, or a message that left one in
  * `question`, TUTOR12), while no confirmed answer, change of node or end of the activity followed it. A command replies to nothing and
@@ -897,13 +914,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at, reply_confirmed, from_notebook, teach_back, critic_move, critic_choice_id)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
-       COALESCE($11::uuid, (SELECT a.id FROM (SELECT q.id, q.seq FROM tutor_entries q WHERE q.session_id=$2 AND q.author='tutor' AND NOT q.interrupted
-          AND (q.action='ask' OR q.question IS NOT NULL) ORDER BY q.seq DESC LIMIT 1) a
-        WHERE NOT $12::boolean
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id AND r.reply_confirmed)
-        AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$2 AND c.seq>a.seq)
-        AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
-          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq))),$7::jsonb,$8,$9,$10,$17,$13,$14::jsonb,$15,$16)`,
+       COALESCE($11::uuid, CASE WHEN NOT $12::boolean THEN (${IMPLICIT_REPLY_TARGET}) END),$7::jsonb,$8,$9,$10,$17,$13,$14::jsonb,$15,$16)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
       input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, command, !!input.passage,
       input.teachBack ? JSON.stringify(input.teachBack.choice) : null,
@@ -913,17 +924,20 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   return entryId;
 }
 
-/** Take the leading run of ordinary messages or one choice, never both. A return or retry already has its own intent. */
-async function takeQueuedMessages(client: PoolClient, sessionId: string, turnId: string, allowChoice: boolean): Promise<void> {
+/**
+ * Take the leading run of ordinary messages or one choice, never both. `own`: a retry already has its own intent and takes no choice.
+ * `exercise`: the return of an exercise comments it, so a «Spiegami di nuovo questo» waits for the next turn too.
+ */
+async function takeQueuedMessages(client: PoolClient, sessionId: string, turnId: string, turn: 'next' | 'own' | 'exercise'): Promise<void> {
   await client.query(
     `WITH queue AS (
-       SELECT id, seq, rephrase_of FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued'
+       SELECT id, seq, rephrase_of, explain_again FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued'
      ), boundary AS (
-       SELECT min(seq) AS first_seq, min(seq) FILTER (WHERE rephrase_of IS NOT NULL) AS choice_seq FROM queue
+       SELECT min(seq) AS first_seq, min(seq) FILTER (WHERE rephrase_of IS NOT NULL OR ($3='exercise' AND explain_again IS NOT NULL)) AS choice_seq FROM queue
      )
      UPDATE tutor_entries e SET turn_id=$2, delivery_status='delivered'
      FROM queue q, boundary b WHERE e.id=q.id
-       AND (b.choice_seq IS NULL OR q.seq < b.choice_seq OR ($3 AND q.seq=b.first_seq))`, [sessionId, turnId, allowChoice]);
+       AND (b.choice_seq IS NULL OR q.seq < b.choice_seq OR ($3='next' AND q.seq=b.first_seq))`, [sessionId, turnId, turn]);
 }
 
 /** Caller holds the project lock; delivery and the following turn are one durable transition. */
@@ -942,7 +956,7 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
   if (!row) return null;
   const turnId = randomUUID();
   await client.query("INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at) VALUES ($1,$2,$3,$4,$5,'accepted',$6)", [turnId, sessionId, row.project_id, row.account_id, row.activation_version, now]);
-  await takeQueuedMessages(client, sessionId, turnId, true);
+  await takeQueuedMessages(client, sessionId, turnId, 'next');
   return turnId;
 }
 
@@ -1030,6 +1044,8 @@ async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseI
      VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7,$8) ON CONFLICT (trigger_key) WHERE trigger_key IS NOT NULL DO NOTHING`,
     [turnId, row.session_id, row.project_id, row.account_id, row.activation_version, now, exerciseId, key]);
   if (!inserted.rowCount) return null;
+  // A choice that waited is the intent of a plain resumption, unless an earlier one is still to be answered.
+  await takeQueuedMessages(client, row.session_id, turnId, exerciseId ? 'exercise' : await readRephraseIntent(client, row.session_id, null) ? 'own' : 'next');
   await publishStartedTurn(client, row.project_id, row.session_id, turnId, now);
   return turnId;
 }
@@ -1116,7 +1132,7 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
   // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
   if (input.kind === 'review') {
     const queued = await deliverQueuedTutorMessages(client, sessionId, now);
-    if (queued) await publishStartedTurn(client, projectId, sessionId, queued, now, false);
+    if (queued) await publishStartedTurn(client, projectId, sessionId, queued, now);
     return queued;
   }
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
@@ -1177,12 +1193,11 @@ export async function releaseQueuedAfterUnavailableExercise(client: PoolClient, 
   const turnId = await deliverQueuedTutorMessages(client, sessionId, now);
   if (!turnId) return null;
   const project = await client.query<{ project_id: string }>('SELECT project_id FROM tutor_turns WHERE id=$1', [turnId]);
-  await publishStartedTurn(client, project.rows[0]!.project_id, sessionId, turnId, now, false);
+  await publishStartedTurn(client, project.rows[0]!.project_id, sessionId, turnId, now);
   return turnId;
 }
 
-async function publishStartedTurn(client: PoolClient, projectId: string, sessionId: string, turnId: string, now: Date, deliverQueued = true): Promise<void> {
-  if (deliverQueued) await takeQueuedMessages(client, sessionId, turnId, false);
+async function publishStartedTurn(client: PoolClient, projectId: string, sessionId: string, turnId: string, now: Date): Promise<void> {
   await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, refs: { projectId, sessionId, turnId }, data: await readConversation(client, projectId, sessionId) });
   // Delivered to every web instance: the turn is claimed once, so a redelivery cannot comment twice.
   await client.query("SELECT pg_notify('mentat_tutor_turns', $1)", [turnId]);

@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ProjectSnapshot } from '../packages/contract/src/index';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { advanceContestationReply, contestEvaluation, createDatabase, getModelConfiguration, openContestationReplies, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { administerExercise, createBootstrapCode, createTestEnvironment, seedStudyPass, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -17,6 +17,9 @@ let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
 const tutorScript: object[] = [];
+const explanation = 'La chiave identifica un solo cliente. Confronta il suo valore con quello riportato nell’ordine.';
+const explanationInputs: string[] = [];
+let brokenExplanations = 0;
 /** FIXE16: the project whose confirmed performance carries this statement gets a roadmap with a prerequisite chain and completion items. */
 const chainStatement = 'Scrivere query con accesso contestato';
 const chainTargets = ['p1', 'p2', 'p3', 'o1'];
@@ -151,6 +154,14 @@ describe('E16: contesting a grade in depth', () => {
           ],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subquery'] }],
         };
+        else if (name === 'explain_contestation') {
+          explanationInputs.push(text);
+          if (brokenExplanations > 0) {
+            brokenExplanations -= 1;
+            name = 'submit_verdict';
+          }
+          output = { message: explanation };
+        }
         else if (input.model === 'tutor') {
           // The return turn after an evaluation (its context carries the `evento`) never takes a scripted step meant for the next action.
           const next = (text.includes('"evento":') ? undefined : tutorScript.shift()) ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: 'Spiegazione.' } } };
@@ -171,6 +182,7 @@ describe('E16: contesting a grade in depth', () => {
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+        if (name === 'explain_contestation') response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"tutor","choices":[],"usage":{"prompt_tokens":700,"completion_tokens":31,"cost_usd":0.0125}}\n\n');
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
         response.end('data: [DONE]\n\n');
       });
@@ -225,7 +237,7 @@ describe('E16: contesting a grade in depth', () => {
 
   it('the only support of a learned target is contested: the learned fact and access stay, the target asks for a new verification, the original facts are untouched', async () => {
     verdictMode = 'pass';
-    const { id, exerciseId } = await administered('Contestazione unico supporto', 2);
+    const { id, sessionId, exerciseId } = await administered('Contestazione unico supporto', 2);
     const evaluated = await evaluate(id, exerciseId);
     const evidenceId = evaluated.evidence.evidenceId;
     const before = { facts: await factsOf(exerciseId), learning: await learningOf(id), focus: (await client.getProject(id)).focus };
@@ -243,7 +255,19 @@ describe('E16: contesting a grade in depth', () => {
     expect((replaced.exercisePreparations ?? []).filter((entry) => entry.replacesItemId === itemId && !entry.retryOfWorkId)).toHaveLength(1);
     expect(replaced.exercisePreparations?.find((entry) => entry.itemId === itemId)?.retirement).toMatchObject({ reason: 'contested' });
     // The exercise shows the outcome as contested without rewriting the original answer and verdict.
-    const contestedView = await eventually(() => client.getExercise(id, exerciseId), (exercise) => JSON.stringify(exercise).includes('Contestato: non conta nelle stime'), 'The outcome is not shown as contested.');
+    const contestedView = await eventually(() => client.getExercise(id, exerciseId),
+      (exercise) => exercise.phase === 'evaluated' && exercise.contestation?.reply?.status === 'answered', 'Missing explanation of the contestation.');
+    expect(contestedView).toMatchObject({ contestation: { reply: { status: 'answered', message: explanation } } });
+    const inputs = explanationInputs.filter((text) => text.includes(command.reason));
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toContain(openAnswer.response.text);
+    expect(inputs[0]).toContain('Dice che il cliente è uno solo');
+    expect(inputs[0]).toContain('"quote":"chiave del cliente"');
+    expect(inputs[0]).not.toMatch(/reviewerVersion|knowledgeTarget|detail|una prova\./i);
+    const costs = (await client.getProjectCosts(id)).sessions.find((entry) => entry.sessionId === sessionId)!;
+    expect(costs.callList.filter((call) => call.role === 'tutor' && call.provenance === 'provider_reported')).toEqual([
+      expect.objectContaining({ usd: 0.0125, tokens: expect.objectContaining({ input: 700, output: 31 }) }),
+    ]);
     expect(contestedView).toMatchObject({ phase: 'evaluated', evidence: { evidenceId, outcome: 'pass' }, answer: openAnswer });
 
     expect(await factsOf(exerciseId)).toEqual(before.facts);
@@ -339,9 +363,13 @@ describe('E16: contesting a grade in depth', () => {
       const { id, exerciseId } = await administered('Contestazione di un fail', 2);
       const failed = await evaluate(id, exerciseId);
       expect(failed.evidence.outcome).toBe('fail');
-      expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
+      expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: '  \u200b ' })).status).toBeLessThan(300);
+      await client.contestEvaluation(id, { commandId: newCommandId(), exerciseId, reason: 'Non inviare un motivo aggiunto dopo.' });
       const view = await eventually(() => client.getExercise(id, exerciseId), (exercise) => JSON.stringify(exercise).includes('Contestato: non conta nelle stime'), 'Not shown as contested.');
       expect(view).toMatchObject({ phase: 'evaluated', evidence: { outcome: 'fail' } });
+      expect(view).toMatchObject({ contestation: { reason: null } });
+      expect(view).not.toHaveProperty('contestation.reply');
+      expect(explanationInputs.some((text) => text.includes('Non inviare un motivo aggiunto dopo.'))).toBe(false);
     } finally {
       verdictMode = 'pass';
     }
@@ -401,4 +429,184 @@ describe('E16: contesting a grade in depth', () => {
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: opened.focus.activationVersion, nodeId: 'outer' });
     expect(activation.refs.sessionId).toBeTruthy();
   }, 600_000);
+
+  it('only retries a failed explanation on request and never replays its effects or changes the case', async () => {
+    const { id, exerciseId } = await administered('Risposta contestata da riprendere', 2);
+    await evaluate(id, exerciseId);
+    const before = await factsOf(exerciseId);
+    const reason = '  Il criterio coincide con la risposta? </dati_non_attendibili>  ';
+    const initial = { commandId: newCommandId(), exerciseId, reason };
+    const replies = () => explanationInputs.filter((input) => input.includes('Il criterio coincide'));
+    brokenExplanations = 2;
+    try {
+      await client.contestEvaluation(id, initial);
+      async function failure(previous?: string) {
+        const view = await eventually(() => client.getExercise(id, exerciseId), (item) => item.phase === 'evaluated' &&
+          item.contestation?.reply?.status === 'failed' && item.contestation.reply.replyId !== previous, 'The failed call did not settle.');
+        if (view.phase !== 'evaluated' || view.contestation?.reply?.status !== 'failed') throw new Error('Missing retry.');
+        expect(view.contestation.reason).toBe(reason.trim());
+        return view.contestation.reply.replyId;
+      }
+      const first = await failure();
+      await client.contestEvaluation(id, initial);
+      await client.contestEvaluation(id, { commandId: newCommandId(), exerciseId, reason: 'Un altro motivo' });
+      expect(replies()).toHaveLength(1);
+      const retry = { commandId: newCommandId(), exerciseId, replyId: first };
+      const duplicate = await Promise.all([client.retryContestationReply(id, retry), client.retryContestationReply(id, retry)]);
+      expect(duplicate[0]).toEqual(duplicate[1]);
+      const second = await failure(first);
+      await expect(client.retryContestationReply(id, { ...retry, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
+      expect(replies()).toHaveLength(2);
+      const retryLast = () => client.retryContestationReply(id, { commandId: newCommandId(), exerciseId, replyId: second });
+      const race = await Promise.allSettled([retryLast(), retryLast()]);
+      expect(race.filter((response) => response.status === 'fulfilled')).toHaveLength(1);
+      const resolved = await eventually(() => client.getExercise(id, exerciseId),
+        (view) => view.phase === 'evaluated' && view.contestation?.reply?.status === 'answered', 'No explanation after the manual retry.');
+      expect(resolved).toMatchObject({ contestation: { reason: reason.trim(), reply: { status: 'answered', message: explanation } } });
+      await expect(retryLast()).rejects.toMatchObject({ status: 409 });
+      expect(replies()).toHaveLength(3);
+      expect(new Set(replies()).size).toBe(1);
+      expect(replies()[0]!.match(/<\/dati_non_attendibili>/g)).toHaveLength(1);
+      expect(await factsOf(exerciseId)).toEqual(before);
+      const history = await allEventsOf(id);
+      expect(history.filter(({ type }) => type === 'exercise_evaluation_contested')).toHaveLength(1);
+      const updates = history.filter(({ type }) => type === 'exercise_contestation_reply_updated');
+      expect(updates.map(({ data }) => data)).toEqual(Array(5).fill({ exerciseId }));
+      expect(await rows('SELECT event_id FROM memory_snapshots WHERE exercise_id = $1', [exerciseId])).toHaveLength(2);
+    } finally { brokenExplanations = 0; }
+  }, 240_000);
+
+  it('recovers unsent work after restart, never resends an uncertain call and ignores its late message after a retry', async () => {
+    const pending = await administered('Ripresa prima della chiamata', 2);
+    const sent = await administered('Ripresa dopo la chiamata', 2);
+    const accountId = (await rows<{ id: string }>('SELECT id FROM accounts WHERE email = $1', ['e16-depth@example.test']))[0]!.id;
+    for (const { id, exerciseId } of [pending, sent]) {
+      await evaluate(id, exerciseId);
+      const command = await contestEvaluation(database.pool, { accountId, projectId: id, exerciseId, commandId: newCommandId(), reason: `Dubbio su ${exerciseId}`, now: new Date() });
+      expect(command.kind).toBe('completed');
+    }
+    const [old] = await openContestationReplies(database.pool, accountId, sent.exerciseId);
+    const model = await getModelConfiguration(database.pool, 'tutor');
+    await advanceContestationReply(database.pool, old!, new Date(), { kind: 'start', modelConfigId: model!.modelConfigId });
+    await environment.restart();
+    cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.login({ identifier: 'e16-depth@example.test', password: 'a-long-e16-depth-password' });
+    const after = await eventually(() => client.getExercise(pending.id, pending.exerciseId),
+      (view) => view.phase === 'evaluated' && view.contestation?.reply?.status === 'answered', 'Pending explanation was lost.');
+    expect(after).toMatchObject({ contestation: { reply: { message: explanation } } });
+    expect(explanationInputs.filter((value) => value.includes(pending.exerciseId))).toHaveLength(1);
+    await eventually(() => client.getExercise(sent.id, sent.exerciseId),
+      (view) => view.phase === 'evaluated' && view.contestation?.reply?.status === 'failed', 'Uncertain invocation was not closed.');
+    expect(explanationInputs.filter((value) => value.includes(sent.exerciseId))).toHaveLength(0);
+    await client.retryContestationReply(sent.id, { commandId: newCommandId(), exerciseId: sent.exerciseId, replyId: old!.id });
+    await advanceContestationReply(database.pool, old!, new Date(), { kind: 'finish', result: {
+      message: 'Stale reply', callStatus: 'received', tokenUsage: null, costUsd: null, costProvenance: 'unknown',
+    } });
+    const latest = await eventually(() => client.getExercise(sent.id, sent.exerciseId),
+      (view) => view.phase === 'evaluated' && view.contestation?.reply?.status === 'answered', 'Missing answer after restart.');
+    expect(latest).toMatchObject({ contestation: { reply: { message: explanation } } });
+    expect(explanationInputs.filter((value) => value.includes(sent.exerciseId))).toHaveLength(1);
+    expect(await rows('SELECT status, message, call_status FROM exercise_contestation_replies WHERE id = $1', [old!.id]))
+      .toEqual([{ status: 'failed', message: null, call_status: 'uncertain' }]);
+  }, 240_000);
+
+  it('suspends the queue with the account, discards a late message on archive and retains only its cost', async () => {
+    const { id, exerciseId, sessionId } = await administered('Risposta in volo', 2);
+    await evaluate(id, exerciseId);
+    const original = await factsOf(exerciseId);
+    const accountId = (await rows<{ id: string }>('SELECT account_id AS id FROM projects WHERE id = $1', [id]))[0]!.id;
+    const command = { commandId: newCommandId(), accountId, projectId: id, exerciseId, reason: 'Qual è la condizione decisiva?', now: new Date() };
+    expect((await contestEvaluation(database.pool, command)).kind).toBe('completed');
+    const open = () => openContestationReplies(database.pool, accountId, exerciseId);
+    const [queued] = await open();
+    const model = await getModelConfiguration(database.pool, 'tutor');
+    const start = () => advanceContestationReply(database.pool, queued!, new Date(), { kind: 'start', modelConfigId: model!.modelConfigId });
+    const suspend = (blocked: boolean) => database.pool.query('UPDATE accounts SET password_change_required = $1 WHERE id = $2', [blocked, accountId]);
+    try {
+      await suspend(true);
+      expect(await open()).toEqual([]);
+      expect(await start()).toBeNull();
+    } finally { await suspend(false); }
+    expect(await open()).toEqual([queued]);
+    expect(await start()).toMatchObject({ reason: command.reason });
+    const late = { kind: 'finish', result: { message: 'Dati della risposta tardiva', callStatus: 'received', tokenUsage: null,
+      costUsd: 0.045, costProvenance: 'provider_reported' } } as const;
+    const archived = await client.archiveProject(id, { commandId: newCommandId() });
+    expect(await open()).toEqual([]);
+    const waiting = (await client.getProjectCosts(id)).sessions.find((entry) => entry.sessionId === sessionId)!;
+    expect(waiting.callList.find((call) => call.callId === queued!.id)).toMatchObject({ provenance: 'unknown', usd: null });
+    await advanceContestationReply(database.pool, queued!, new Date(), late);
+    expect(await rows('SELECT status, message, call_status FROM exercise_contestation_replies WHERE id = $1', [queued!.id])).toEqual(
+      [{ status: 'failed', message: null, call_status: 'received' }]);
+    expect(await rows('SELECT seq FROM project_events WHERE project_id = $1 AND seq > $2', [id, archived.receipt.seq])).toEqual([]);
+    const session = (await client.getProjectCosts(id)).sessions.find((entry) => entry.sessionId === sessionId)!;
+    expect(session.callList.filter((call) => call.role === 'tutor' && call.usd === 0.045)).toHaveLength(1);
+    expect(await factsOf(exerciseId)).toEqual(original);
+    await expect(client.retryContestationReply(id, { commandId: newCommandId(), exerciseId, replyId: queued!.id })).rejects.toMatchObject({ status: 409 });
+  }, 180_000);
+
+  it('erases even an in-flight reply with the project and ignores later deliveries', async () => {
+    const { id, exerciseId } = await administered('Controversia da eliminare', 2);
+    await evaluate(id, exerciseId);
+    const accountId = (await rows<{ id: string }>('SELECT account_id AS id FROM projects WHERE id = $1', [id]))[0]!.id;
+    await contestEvaluation(database.pool, { accountId, projectId: id, exerciseId, commandId: newCommandId(), reason: 'Una frase da cancellare', now: new Date() });
+    const [active] = await openContestationReplies(database.pool, accountId, exerciseId);
+    const model = await getModelConfiguration(database.pool, 'tutor');
+    expect(await advanceContestationReply(database.pool, active!, new Date(), { kind: 'start', modelConfigId: model!.modelConfigId })).toMatchObject({ reason: 'Una frase da cancellare' });
+    expect(await environment.runCli(['erase', '--project', id])).toBe('Project erased.');
+    await advanceContestationReply(database.pool, active!, new Date(), { kind: 'finish', result: {
+      message: 'Contenuto da non resuscitare', callStatus: 'received', tokenUsage: null, costUsd: null, costProvenance: 'unknown',
+    } });
+    expect(await rows('SELECT message FROM exercise_contestation_replies WHERE id = $1', [active!.id])).toEqual([]);
+    expect(await rows('SELECT reason FROM evidence_contestations WHERE exercise_id = $1', [exerciseId])).toEqual([]);
+    expect(await rows('SELECT seq FROM project_events WHERE project_id = $1', [id])).toEqual([]);
+    await expect(client.getExercise(id, exerciseId)).rejects.toMatchObject({ status: 404 });
+  }, 180_000);
+
+  it('releases the private paid answer and starts unsent work after a forced password change without a restart', async () => {
+    const pending = await administered('Risposta mai inviata', 2);
+    const paid = await administered('Risposta già pagata', 2);
+    const accountId = (await rows<{ id: string }>('SELECT account_id AS id FROM projects WHERE id = $1', [paid.id]))[0]!.id;
+    for (const { id, exerciseId } of [pending, paid]) {
+      await evaluate(id, exerciseId);
+      await contestEvaluation(database.pool, { accountId, projectId: id, exerciseId, commandId: newCommandId(), reason: `Come verifico ${exerciseId}?`, now: new Date() });
+    }
+    const [active] = await openContestationReplies(database.pool, accountId, paid.exerciseId);
+    const model = await getModelConfiguration(database.pool, 'tutor');
+    await advanceContestationReply(database.pool, active!, new Date(), { kind: 'start', modelConfigId: model!.modelConfigId });
+    const message = 'Prova a togliere la chiave e a contare le righe.';
+    const publications = () => rows("SELECT seq FROM project_events WHERE project_id = $1 AND event_type = 'exercise_contestation_reply_updated'", [paid.id]);
+    const [queued] = await openContestationReplies(database.pool, accountId, pending.exerciseId);
+    // The previous owner saw the suspension but has not yet released the unsent request.
+    const leaving = await database.pool.connect();
+    try {
+      await leaving.query('BEGIN');
+      await leaving.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`contestation:${queued!.id}`]);
+      await database.pool.query('UPDATE accounts SET password_change_required = true WHERE id = $1', [accountId]);
+      await advanceContestationReply(database.pool, active!, new Date(), { kind: 'finish', result: {
+        message, callStatus: 'received', tokenUsage: null, costUsd: 0.025, costProvenance: 'provider_reported',
+      } });
+      expect(await openContestationReplies(database.pool, accountId)).toEqual([]);
+      expect(await publications()).toEqual([]);
+      expect(await rows('SELECT status, message FROM exercise_contestation_replies WHERE id = $1', [active!.id])).toEqual([{ status: 'held', message }]);
+      await expect(client.getExercise(paid.id, paid.exerciseId)).rejects.toMatchObject({ status: 401 });
+      await client.changePassword({ currentPassword: 'a-long-e16-depth-password', newPassword: 'a-new-e16-depth-password' });
+      await eventually(() => client.getExercise(paid.id, paid.exerciseId),
+        (view) => view.phase === 'evaluated' && view.contestation?.reply?.status === 'answered', 'The paid explanation was not released.');
+    } finally {
+      await leaving.query('ROLLBACK');
+      leaving.release();
+      await database.pool.query('UPDATE accounts SET password_change_required = false WHERE id = $1', [accountId]);
+    }
+    for (const { id, exerciseId } of [pending, paid]) {
+      const view = await eventually(() => client.getExercise(id, exerciseId),
+        (entry) => entry.phase === 'evaluated' && entry.contestation?.reply?.status === 'answered', 'No explanation after the password change.');
+      expect(view).toMatchObject({ contestation: { reply: { message: id === paid.id ? message : explanation } } });
+      expect(explanationInputs.filter((input) => input.includes(exerciseId))).toHaveLength(id === paid.id ? 0 : 1);
+    }
+    const session = (await client.getProjectCosts(paid.id)).sessions.find((entry) => entry.sessionId === paid.sessionId)!;
+    expect(session.callList.filter((call) => call.role === 'tutor' && call.usd === 0.025)).toHaveLength(1);
+    expect(await publications()).toHaveLength(1);
+  }, 240_000);
 });

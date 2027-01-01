@@ -117,7 +117,7 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'artifact-generator-prompt-v5': '65605d3ff85042ac',
     'artifact-generator-prompt-v6': '3e18629a010b4e49' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },
-  reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
+  reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065', 'reviewer-prompt-v3': '095774306175317d' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6', 'tutor-rules-v5': '2576c08bd1c5ee61', 'tutor-rules-v6': 'c5749a03d504fad4',
     'tutor-rules-v7': '69e5eeb3a1414c54',
     'tutor-rules-v8': '0bfac917da70d333' },

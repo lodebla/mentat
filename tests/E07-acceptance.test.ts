@@ -18,10 +18,9 @@ const providerCalls: string[] = [];
 const tutorInputs: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
-// The pool is refilled in background after administrations and evaluations: only these preparation roles may run meanwhile. The Tutor
-// (`ask`) runs after an outcome too, in the return turn the outcome starts (TAUGHT): it comments the correction, it does not make it.
+// Preparation and a comment after grading are not part of the scoring call.
 const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
-const foregroundCalls = (from: number) => providerCalls.slice(from).filter((name) => !backgroundPreparation[name] && name !== 'ask');
+const foregroundCalls = (from: number) => providerCalls.slice(from).filter((name) => !backgroundPreparation[name] && name !== 'explain');
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -97,16 +96,16 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
         const input = JSON.parse(body) as { model: string; messages: unknown[]; tools: { function: { name: string } }[] };
-        const name = input.tools.some((tool) => tool.function.name === 'ask') ? 'ask' : input.tools[0]!.function.name;
+        const name = input.tools.some((tool) => tool.function.name === 'explain') ? 'explain' : input.tools[0]!.function.name;
         providerCalls.push(name);
         let output: unknown;
-        if (name === 'ask') tutorInputs.push(JSON.stringify(input.messages));
+        if (name === 'explain') tutorInputs.push(JSON.stringify(input.messages));
         if (name === 'propose_roadmap') output = {
           version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
           targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: '1', statement: 'Riconoscere una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
-        else if (name === 'ask') output = { conceptId: 'joins', intent: 'Feedback', presentation: { message: 'Rivediamo gli abbinamenti.' }, response: { kind: 'free_text' } };
+        else if (name === 'explain') output = { conceptId: 'joins', intent: 'Feedback', presentation: { message: 'Rivediamo la seconda join.' } };
         else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
@@ -210,6 +209,8 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     expect(completed).toHaveLength(1);
     expect(completed[0]?.data).toEqual(evaluated);
     expect(evaluated.memorySnapshot).toMatchObject({ eventId: completed[0]?.eventId, seq: completed[0]?.seq, memory: evaluated.memory });
+    await eventually(() => client.getProject(projectId), (project) => project.conversation?.entries.some((entry) =>
+      entry.author === 'tutor' && entry.text.includes('spazio indicato')) ?? false, 'Missing feedback on the omitted space.');
   }, 120_000);
 
   it('rates a fully correct completion Good even when the learner calls it hard', async () => {

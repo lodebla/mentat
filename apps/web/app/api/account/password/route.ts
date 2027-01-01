@@ -8,6 +8,7 @@ import {
   verifyPassword,
 } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
+import { scheduleContestationReplies } from '../../../../src/lib/contestation-reply';
 import { getRuntime } from '../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
@@ -66,6 +67,7 @@ export async function POST(request: Request): Promise<Response> {
       [randomUUID(), session.accountId, now],
     );
     await client.query('COMMIT');
+    if (session.passwordChangeRequired) scheduleContestationReplies(runtimeState, session.accountId);
     return jsonResponse({ message: 'Password updated. Other access sessions have been closed.' });
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);
