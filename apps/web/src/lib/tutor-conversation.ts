@@ -49,7 +49,8 @@ type TutorTurn = { project_id: string; session_id: string; account_id: string; a
 
 function withoutErrorCheck(action: TutorAgentAction): TutorAgentAction {
   if (action.action !== 'explain' || !('errorCheck' in action.args)) return action;
-  const { errorCheck: _proposed, ...args } = action.args;
+  const args = { ...action.args };
+  delete args.errorCheck;
   return { ...action, args };
 }
 
