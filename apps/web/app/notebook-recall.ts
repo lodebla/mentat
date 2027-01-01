@@ -1,6 +1,6 @@
 type Review = { draft: string; first: string | null; question: string };
 
-type Recall =
+export type Recall =
   | { phase: 'recall'; draft: string }
   | ({ phase: 'compare' } & Review)
   | ({ phase: 'gap' } & Review);

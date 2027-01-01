@@ -6,6 +6,7 @@ import { Icon } from './icons';
 import { Field, fieldHintIds } from './ui';
 import { linkOrigin } from './notebook-origin';
 import { firstVisibleOffset, passageRects, rangeFor, segmentElements, selectionSpan, type ReaderRect } from './notebook-reader-dom';
+import type { Picked } from './notebook-lesson';
 import {
   adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, trimPassage, validSpan,
   type ReaderBlock, type ReaderBlockPlan, type ReaderImage, type ReaderMarker, type ReaderSegment, type ReaderSpan,
@@ -21,6 +22,7 @@ export interface NotebookReaderProps {
   onChat: (link: NotebookLink) => void;
   onAsk: (passage: NotebookPassage, quote: string) => Promise<string>;
   onExplain: (passage: NotebookPassage, quote: string) => void;
+  onLesson: ((item: Picked) => void) | undefined;
   onChange: (change: NotebookChange) => Promise<void>;
 }
 
@@ -131,7 +133,7 @@ function BlockView({ block, plan, text, images }: { block: ReaderBlock; plan: Re
 const Block = memo(BlockView, (before, after) => before.block === after.block && before.text === after.text && before.images === after.images
   && before.plan.signature === after.plan.signature);
 
-export function NotebookReader({ document: source, marks, links, focus, focusRequest, reattach, onChat, onAsk, onExplain, onChange }: NotebookReaderProps) {
+export function NotebookReader({ document: source, marks, links, focus, focusRequest, reattach, onChat, onAsk, onExplain, onChange, onLesson }: NotebookReaderProps) {
   const { text } = source;
   const id = useId().replaceAll(':', '');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -612,6 +614,12 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
             <button type="button" {...busyProps('appunti')} onClick={() => void run('appunti', span, () => onChange({ action: 'append', markdown: quoteMarkdown(source, images, span) }), 'Passaggio aggiunto agli Appunti.')}>
               <Glyph name="appunti" />Salva in Appunti
             </button>
+            {readable && onLesson && <button type="button" className="nr-add-to-lesson" data-testid="notebook-reader-lesson" onClick={() => {
+              window.getSelection()?.removeAllRanges();
+              setAnnouncement('');
+              close(true);
+              onLesson({ passage: passage(span), quote: text.slice(span.start, span.end), title: source.title });
+            }}><Icon name="plus" />Aggiungi alla lezione</button>}
             {readable && <button type="button" aria-haspopup="dialog" data-testid="notebook-reader-explain" onClick={() => startExplain(span)}><Glyph name="explain" />A parole tue</button>}
           </div>
           {itemsList(span, null)}

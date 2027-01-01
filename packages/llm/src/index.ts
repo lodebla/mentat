@@ -17,6 +17,7 @@ export * from './challenge';
 export * from './simplify';
 export * from './clarification-agent';
 export * from './contestation-reply';
+export * from './notebook-lesson';
 export * from './solver-tool';
 export * from './role-verification';
 export * from './provider-simulation';

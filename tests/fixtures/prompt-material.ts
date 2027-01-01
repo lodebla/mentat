@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { CriticFocusSchema, RoadmapPatchOutputSchema, TeachBackStrategySchema } from '../../packages/contract/src/index';
 import { CONTESTATION_TOOL, CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, REVIEWER_VERDICT_TOOL, SOLVER_FEEDBACK_TOOL, WEB_SEARCH_TUTOR_TOOL, challengeTurn, contrastTurn, simplifyTurn, teachBackTurn, workedExampleTurn } from '../../packages/llm/src/index';
+import { notebookLessonTool } from '../../packages/llm/src/notebook-lesson';
 import { summaryTool } from '../../apps/worker/src/context-summaries';
 import { decisionTool, draftTool, repairDecisionTool } from '../../apps/worker/src/exercise-preparation';
 import { refreshRepositoryReferencesTool } from '../../apps/worker/src/repository-roadmap-refresh';
@@ -18,7 +19,7 @@ import { artifactTool } from '../../apps/worker/src/static-artifacts';
  */
 export const PROMPT_SOURCES = {
   tutor: ['packages/llm/src/tutor-agent.ts', 'packages/llm/src/tutor-plugins.ts', 'packages/llm/src/plugins.ts', 'packages/llm/src/tutor-tools.ts', 'packages/llm/src/tutor-questions.ts', 'packages/llm/src/teach-back.ts', 'packages/llm/src/critic.ts', 'packages/llm/src/pupil.ts', 'packages/llm/src/clarification-agent.ts', 'packages/llm/src/contestation-reply.ts', 'packages/llm/src/contestation-context.ts', 'apps/worker/src/performance-proposals.ts', 'apps/web/src/lib/tutor-context.ts', 'apps/web/src/lib/exercise-focus.ts', 'apps/web/src/lib/node-evidence.ts',
-    'packages/llm/src/worked-example.ts', 'packages/llm/src/contrast.ts', 'packages/llm/src/contrast-values.ts',
+    'packages/llm/src/notebook-lesson.ts', 'packages/llm/src/worked-example.ts', 'packages/llm/src/contrast.ts', 'packages/llm/src/contrast-values.ts',
     'packages/llm/src/challenge.ts', 'packages/llm/src/challenge-values.ts',
     'packages/llm/src/simplify.ts', 'packages/llm/src/simplify-values.ts',
     'packages/engine/src/study-coach.ts', 'packages/engine/src/error-history.ts', 'packages/engine/src/preparation-context.ts', 'packages/db/src/model-read-texts.ts', 'packages/engine/src/context-summary.ts'],
@@ -42,6 +43,7 @@ export const PROMPT_SOURCES = {
  */
 export const PROMPT_TOOLS: Readonly<Record<keyof typeof PROMPT_SOURCES, readonly unknown[]>> = {
   tutor: [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, NOTEBOOK_TUTOR_TOOL, WEB_SEARCH_TUTOR_TOOL, CONTESTATION_TOOL,
+    notebookLessonTool,
     ...[undefined, ...TeachBackStrategySchema.anyOf.map((item) => item.const)].flatMap((strategy) =>
       teachBackTurn({ conceptId: 'a', title: 'Alfa', text: 'Una regola', strategy }).registry.tools),
     ...teachBackTurn({ conceptId: 'a', title: 'Alfa', text: 'Una domanda', strategy: 'socratic' }).registry.tools,

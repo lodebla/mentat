@@ -48,7 +48,7 @@ import { Badge, Callout, Disclosure, Field, TabPanel, Tabs, type TabItem } from 
 import { Icon } from './icons';
 import { openWorkspace, projectHomeHash, restoreWorkspaceHash, workspaceHash, workspaceScreen, type WorkspaceTab } from './workspace-nav';
 import { projectState } from './project-state';
-import { ProjectNotebook } from './notebook-context';
+import { ProjectNotebook, type NotebookRevision } from './notebook-context';
 import { NotebookPage } from './notebook-page';
 
 const WORKSPACE_TABS: readonly TabItem[] = [
@@ -210,7 +210,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [poolRevisions, setPoolRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, DashboardSnapshot>>(() => new Map());
-  const [notebookRevisions, setNotebookRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [notebookRevisions, setNotebookRevisions] = useState<ReadonlyMap<string, NotebookRevision>>(() => new Map());
+  const invalidateNotebook = useCallback((projectId: string, status?: NotebookRevision['status']) => {
+    setNotebookRevisions(current => {
+      const previous = current.get(projectId);
+      const version = previous?.version ?? 0;
+      return new Map(current).set(projectId, {
+        version: !status || status === 'ready' ? version + 1 : version,
+        status: status ?? previous?.status ?? 'ready',
+      });
+    });
+  }, []);
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
   // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
@@ -548,7 +558,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       window.dispatchEvent(new CustomEvent('mentat:study-preferences', { detail: event.projectId }));
     }
     if (event.type === 'notebook_changed') {
-      setNotebookRevisions((current) => new Map(current).set(event.projectId, event.seq));
+      invalidateNotebook(event.projectId);
       return;
     }
     if (event.type === 'conversation_updated') {
@@ -697,7 +707,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
     if (refreshesSnapshot(event.type)) refreshProject(event.projectId, 'L’attività è stata aggiornata; ricarica per riallineare la sessione in pausa.');
-  }, [applySnapshot, client, drafts, forgetArchivedProject, refreshProject, reloadTesterReadings]);
+  }, [applySnapshot, client, drafts, forgetArchivedProject, invalidateNotebook, refreshProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -753,15 +763,22 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onResync: (projectId, event) => {
         qaResync(projectId, event.reason);
         window.dispatchEvent(new CustomEvent('mentat:study-results', { detail: projectId }));
+        // The stream drops its cursor on reset. A missed removal or exercise can already
+        // have invalidated the lesson, even if the request for the new snapshot fails.
+        invalidateNotebook(projectId, 'pending');
         void client.getProject(projectId, { includeArchived: true }).then((snapshot) => {
           if (!active.current || archivedProjects.current.has(projectId)) return;
           if (snapshot.archivedAt) { forgetArchivedProject(projectId); return; }
           applySnapshot(snapshot);
+          // A missed notebook_changed is not part of the project snapshot.
+          invalidateNotebook(projectId, 'ready');
           // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
           reloadTesterReadings({ kind: 'resync', projectId });
           subscribeProject(projectId, snapshot.asOfSeq);
         }).catch(() => {
-          if (active.current && !archivedProjects.current.has(projectId)) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
+          if (!active.current || archivedProjects.current.has(projectId)) return;
+          invalidateNotebook(projectId, 'failed');
+          setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
         });
       },
       onClientOutdated: () => {
@@ -809,7 +826,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       subscription.close();
       streams.current = null;
     };
-  }, [account.accountId, applyEvent, applyProvisional, applySnapshot, client, forgetArchivedProject, initialProjects, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
+  }, [account.accountId, applyEvent, applyProvisional, applySnapshot, client, forgetArchivedProject, initialProjects, invalidateNotebook, loadSnapshot, markStreamReconnecting, qaFact, qaResync, refreshTesterView, reloadTesterReadings, subscribeProject]);
 
 
   async function toggleTesterView() {

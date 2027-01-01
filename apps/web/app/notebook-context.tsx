@@ -13,6 +13,7 @@ interface ProjectNotes {
   projectId: string;
   data: Notebook | null;
   current: boolean;
+  lessonIssue: string;
   byEntry: Map<string, NotebookLink[]>;
   sources: Map<string, Notebook['sources'][number]>;
   bookmarks: Map<string, string>;
@@ -22,21 +23,26 @@ interface ProjectNotes {
 }
 
 export const NotebookContext = createContext<ProjectNotes | null>(null);
+export type NotebookRevision = { version: number; status: 'pending' | 'failed' | 'ready' };
 
 export function notebookChanged(reason: unknown) {
   return reason instanceof MentatApiError && reason.details && 'conflictType' in reason.details && reason.details.conflictType === 'notebook_changed';
 }
 
 export function ProjectNotebook({ snapshot, client, revision, children }: {
-  snapshot: ProjectSnapshot; client: MentatClient; revision?: number; children: ReactNode;
+  snapshot: ProjectSnapshot; client: MentatClient; revision?: NotebookRevision; children: ReactNode;
 }) {
   const { projectId } = snapshot;
   const lastEntry = snapshot.conversation?.entries.at(-1)?.entryId;
-  const cursor = useRef({ lastEntry, revision });
-  const [loaded, setLoaded] = useState<{ data: Notebook; lastEntry?: string; revision?: number }>();
+  const version = revision?.version ?? 0;
+  const resync = revision?.status;
+  const cursor = useRef({ lastEntry, version });
+  const [loaded, setLoaded] = useState<{ data: Notebook; lastEntry?: string; version: number }>();
   const data = loaded?.data ?? null;
-  const current = !!loaded && loaded.lastEntry === lastEntry && loaded.revision === revision;
+  const current = !!loaded && loaded.lastEntry === lastEntry && loaded.version === version;
   const [error, setError] = useState('');
+  const lessonIssue = resync === 'failed' ? 'Il progetto non è aggiornato. Copia le risposte e ricarica la pagina.'
+    : error || (current && resync !== 'pending' ? '' : 'Aggiorno il Notebook…');
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
@@ -50,9 +56,9 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
   }, [client, projectId]);
   const lastPreparation = snapshot.preparation?.entries.at(-1)?.entryId;
   useEffect(() => {
-    cursor.current = { lastEntry, revision };
+    cursor.current = { lastEntry, version };
     if (snapshot.status === 'ready') void refresh();
-  }, [snapshot.status, refresh, lastEntry, lastPreparation, revision]);
+  }, [snapshot.status, refresh, lastEntry, lastPreparation, version]);
   const retry = useRef<{ change: NotebookChange; commandId: string } | null>(null);
   const change = useCallback(async (change: NotebookChange, commandId?: string) => {
     // A caller tracking its own intent (one per web result) must not reuse another control's retry.
@@ -84,8 +90,8 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       sources.set(source.sourceId, source);
       if (source.format === 'link' && source.url) bookmarks.set(source.url, source.sourceId);
     }
-    return { data, current, projectId, change, error, refresh, byEntry, sources, bookmarks };
-  }, [data, current, projectId, change, error, refresh]);
+    return { data, current, lessonIssue, projectId, change, error, refresh, byEntry, sources, bookmarks };
+  }, [data, current, lessonIssue, projectId, change, error, refresh]);
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
 
