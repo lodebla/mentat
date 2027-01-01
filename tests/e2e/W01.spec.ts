@@ -17,7 +17,7 @@ test('la scelta delle parole è esplicita e una revoca senza ricevuta non rassic
     const permission = page.getByRole('checkbox', { name: 'Ricerca web del Tutor' });
     const words = page.getByLabel('Parole pubbliche');
     const chat = await openStudy(page, provider, {
-      topic: 'Commessa Glicine', email: 'ricerca-esplicita@example.test', bootstrapCode: await createBootstrapCode(environment),
+      topic: 'Commessa Glicine', email: 'ricerca-esplicita@example.test', bootstrapCode: await createBootstrapCode(environment), firstReplyHeld: true,
       onMap: async () => {
         await expect(words).toHaveValue('');
         await expect(permission).toBeDisabled();
