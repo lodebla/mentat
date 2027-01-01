@@ -45,24 +45,24 @@ export async function studyEnvironment(reviewer?: (request: string) => ProviderA
       }
     }
   } catch (error) { await close(); throw error; }
-  async function project(topic: string) {
-    const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });
-    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
+  async function project(topic: string, learner = client) {
+    const { projectId } = await learner.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: topic, expectedCapabilities: 'Applicare' } });
+    await expect.poll(async () => (await learner.getProject(projectId)).status, { timeout: 60_000 }).toBe('ready');
     provider.performanceId.current = randomUUID();
-    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: provider.performanceId.current, statement: 'Risultato' }] });
-    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
-    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'a' });
+    await learner.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: provider.performanceId.current, statement: 'Risultato' }] });
+    await learner.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await learner.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await learner.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await learner.getProject(projectId)).roadmap!.version });
+    const activation = await learner.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'a' });
     const sessionId = activation.refs.sessionId!;
     async function begin(text: string, ...calls: ProviderAnswer[]) {
-      const current = (await client.getProject(projectId)).focus;
+      const current = (await learner.getProject(projectId)).focus;
       answers.push(...calls);
-      return client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: current.activeSessionId!, expectedActivationVersion: current.activationVersion, text });
+      return learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: current.activeSessionId!, expectedActivationVersion: current.activationVersion, text });
     }
     async function send(text: string, ...calls: ProviderAnswer[]) {
       const sent = await begin(text, ...calls);
-      const read = async () => (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
+      const read = async () => (await learner.getProject(projectId)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
       await expect.poll(read, { timeout: 30_000 }).toBeDefined();
       return (await read())!;
     }

@@ -14,7 +14,7 @@ const APP = 'apps/web/app';
 const SELF = 'tests/G22-security-matrix.test.ts';
 const UNAUTHENTICATED_TITLE = 'ogni rotta riservata risponde 401 senza sessione e ogni pagina riservata rimanda al login';
 const ADMIN_TITLE = 'ogni rotta dell’amministratore risponde 403 alla sessione di un learner';
-const OTHER_ACCOUNT_TITLE = 'ogni rotta di un progetto risponde 404 o 403 alla sessione di un altro learner sul progetto vero, mai 2xx né 5xx';
+const OTHER_ACCOUNT_TITLE = 'rifiuta il progetto altrui con 404 o 403, oppure con 400 per i comandi senza dati';
 const TESTER_TITLE = 'ogni rotta della vista tester e dell’account di prova respinge un learner ordinario con 403 o 404';
 const ACCESS = ['pubblica', 'sessione', 'amministratore', 'vista tester', 'account di prova'] as const;
 type Access = (typeof ACCESS)[number];
@@ -59,6 +59,12 @@ const projectScoped = (row: Pick<RouteRow, 'route' | 'access'>) => row.access ==
 
 function routeRows(): RouteRow[] {
   return table(readFileSync(MATRIX, 'utf8'), 'Rotte HTTP').map(([route, method, access, otherAccount, proofs]) => ({ route: route!, method: method!, access: access as Access, otherAccount: otherAccount ?? '', proofs: proofs ?? '' }));
+}
+
+/** The empty command body reaches validation, not the owner check. A lost session or a redirect proves neither. */
+function matchesProjectProbe(row: RouteRow, status: number): boolean {
+  if (row.otherAccount === '404/403') return status === 403 || status === 404;
+  return row.otherAccount === 'non coperta' && row.method === 'POST' && row.route.includes('/commands/') && status === 400;
 }
 
 describe('G22: matrice di sicurezza', () => {
@@ -117,6 +123,7 @@ describe('G22: matrice di sicurezza', () => {
 
   describe('accesso dichiarato, sul server reale', () => {
     let environment: TestEnvironment;
+    let admin: MentatClient;
     let learnerCookie = '';
     let ownerProjectId = '';
     let learnerProjectId = '';
@@ -151,7 +158,7 @@ describe('G22: matrice di sicurezza', () => {
     beforeAll(async () => {
       environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
       let adminCookie = '';
-      const admin = new MentatClient({
+      admin = new MentatClient({
         baseUrl: environment.baseUrl!,
         fetch: async (input, init = {}) => {
           const headers = new Headers(init.headers);
@@ -220,14 +227,18 @@ describe('G22: matrice di sicurezza', () => {
       expect(wrong).toEqual([]);
     }, 300_000);
 
+    it('solo l’amministratore può leggere i fornitori dei plugin', async () => {
+      // A 403 alone would also pass for a service closed to everyone. The SDK validates the administrator's response.
+      await expect(admin.getPluginProviders()).resolves.toEqual(expect.any(Array));
+      const route = routeRows().find((row) => row.route === '/api/models/plugin-providers' && row.method === 'GET')!;
+      expect((await call(route, learnerCookie)).status).toBe(403);
+    });
+
     it(OTHER_ACCOUNT_TITLE, async () => {
       const wrong: string[] = [];
       for (const row of routeRows().filter(projectScoped)) {
         const { status } = await call(row, learnerCookie, ownerProjectId);
-        const name = `${row.method} ${row.route}: ${status}`;
-        if ((status >= 200 && status < 300) || status >= 500) wrong.push(`${name} sul progetto di un altro account`);
-        // The declaration follows the answer: «non coperta» when the route answers otherwise (a body validated before the owner).
-        else if ((status === 403 || status === 404) !== (row.otherAccount === '404/403')) wrong.push(`${name}, dichiarata «${row.otherAccount}»`);
+        if (!matchesProjectProbe(row, status)) wrong.push(`${row.method} ${row.route}: ${status}, dichiarata «${row.otherAccount}»`);
       }
       expect(wrong).toEqual([]);
     }, 300_000);

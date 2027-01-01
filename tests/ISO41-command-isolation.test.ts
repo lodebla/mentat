@@ -1,4 +1,4 @@
-// ISO41: isolation of every project command. Account B sends each command route, with a body the owner's own call accepts, to the
+// ISO41: isolation of every project command. Account B sends each command route, with a body that passes schema validation, to the
 // real project of account A: the answer is the 404 the route gives for a project that does not exist, and nothing of A's project
 // changes. The list of commands is read from the route directories, so a new command without a body here fails the test.
 // Real web, worker and database; the only stand-in is the model provider (a local endpoint).
@@ -64,10 +64,19 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
 }
 
+/** A 409 may be a valid command in the wrong project state. The two maintenance commands need additional rights. */
+function matchesOwnerControl(name: string, status: number, body: unknown): boolean {
+  if (OBJECT_NOT_BUILT.includes(name)) return status === 404;
+  if (name === 'retire_exercise_item' || name === 'retry_item_replacement') {
+    return status === 403 && typeof body === 'object' && body !== null && 'error' in body && body.error === 'forbidden';
+  }
+  return status === 200 || status === 202 || status === 409;
+}
+
 /** POST of a project command with a session cookie, as a browser of this instance would send it. */
 async function command(cookie: string, project: string, name: string, body: unknown): Promise<{ status: number; body: unknown }> {
   const response = await fetch(`${environment.baseUrl}/api/projects/${project}/commands/${name}`, {
-    method: 'POST', headers: { origin: environment.baseUrl!, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', redirect: 'manual', headers: { origin: environment.baseUrl!, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   const text = await response.text();
   try { return { status: response.status, body: JSON.parse(text) as unknown }; } catch { return { status: response.status, body: text }; }
@@ -271,17 +280,13 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
     const changed = Object.keys(before).filter((table) => before[table] !== after[table]).map((table) => `${table}: ${before[table]} → ${after[table]}`);
     expect(changed).toEqual([]);
 
-    // The same bodies are valid: the owner's own call is not refused as a malformed request (400). It reaches the command: only the
-    // commands whose object this setup does not build answer 404 to the owner too (the body passed the route's validation all the same).
+    // A redirect, lost session or unrelated denial must not pass for an owner control.
     const ownerOrder = [...routes.filter((name) => !OWNER_LAST.includes(name)), ...OWNER_LAST];
     const refused: string[] = [];
-    const ownerNotFound: string[] = [];
     for (const name of ownerOrder) {
       const answer = await command(ownerCookie, projectId, name, bodies[name]);
-      if (answer.status === 400 || answer.status >= 500) refused.push(`${name}: ${answer.status} ${JSON.stringify(answer.body)}`);
-      if (answer.status === 404) ownerNotFound.push(name);
+      if (!matchesOwnerControl(name, answer.status, answer.body)) refused.push(`${name}: ${answer.status} ${JSON.stringify(answer.body)}`);
     }
     expect(refused).toEqual([]);
-    expect(ownerNotFound.sort()).toEqual(OBJECT_NOT_BUILT);
   }, 300_000);
 });
