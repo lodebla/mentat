@@ -110,7 +110,8 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await reloadConversation(page);
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
-    await expect(chat.getByText('Una LEFT JOIN conserva tutte le righe a sinistra.')).toBeVisible();
+    // The text shows while it is being written: its question waits for an answer only once the message is complete.
+    await expect(chat.locator('.tutor-entry[data-author="tutor"]')).toContainText('Una LEFT JOIN conserva tutte le righe a sinistra.');
 
     // The composer button asks for an exercise with an ordinary message; the Tutor's answer is held at the provider.
     const askExercise = page.getByRole('button', { name: 'Chiedi un esercizio', exact: true });

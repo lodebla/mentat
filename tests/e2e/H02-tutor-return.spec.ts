@@ -53,7 +53,8 @@ test('returning from help finds the chosen question, even across a reload, witho
     await expect(original).toBeFocused();
     await expect(original).toBeInViewport();
     await expect(input).toHaveValue('Mi manca la scrittura');
-    await expect(chat.getByLabel('Domanda a cui rispondi')).toHaveCount(0);
+    // The draft keeps the question chosen for it, also after a reload.
+    await expect(chat.getByLabel('Domanda a cui rispondi')).toContainText(first);
     await reloadConversation(page);
     await expect(revisit).toBeVisible();
     expect(writes).toEqual(['rephrase_tutor_entry']);

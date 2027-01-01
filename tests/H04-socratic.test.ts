@@ -61,7 +61,7 @@ it('spiega la domanda scelta, non assegna evidenze, non inoltra la storia e non 
     expect(requests).toHaveLength(now + 2);
     expect((await client.getProject(projectId)).focus.activeSessionId).toBe(sessionId);
     enqueue(teach('La copia si aggiorna in un secondo momento.'));
-    await client.sendTutorMessage(projectId, { sessionId, commandId: newCommandId(), expectedActivationVersion: 1, text: options[1]!, replyToEntryId: selected.entryId });
+    await client.sendTutorMessage(projectId, { sessionId, commandId: newCommandId(), expectedActivationVersion: 1, text: options[1]!, replyToEntryId: selected.entryId, selectedOption: true });
     await expect.poll(async () => (await chat()).status).toBe('idle');
     const replied = await chat();
     expect(replied.entries.at(-2)?.replyToEntryId).toEqual(selected.entryId);
