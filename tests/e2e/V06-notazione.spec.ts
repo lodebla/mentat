@@ -14,7 +14,7 @@ test('un comando diverso o una spiegazione vuota non cancellano il richiamo', as
     const button = (name: string) => dialog.getByRole('button', { name, exact: true });
     const status = dialog.getByRole('status');
     const results = dialog.getByRole('definition');
-    const blank = 'Nessuna prova valutabile';
+    const blank = 'Non osservato';
     const review = async (concept: string, explanation: string) => {
       await input.fill(`/verify ${concept}`);
       await expect(chat.getByTestId('tutor-send')).toBeEnabled();
@@ -28,14 +28,19 @@ test('un comando diverso o una spiegazione vuota non cancellano il richiamo', as
       await dialog.getByRole('group', { name: /scritto a memoria/ }).getByRole('radio', { name: 'Sì' }).check();
     };
     await review('Alfa', '?! …');
-    await expect(results).toHaveText([blank, 'Sì', blank, blank, blank]);
+    await expect(results).toHaveText([blank, 'Riuscito', blank, blank, blank]);
     await expect(status).toContainText('L’ultima risposta');
     await expect(status).toContainText('In «Risposte precedenti»');
     await expect(status).not.toContainText(/\/5|nuova domanda del Tutor/);
+    const recall = dialog.getByRole('group', { name: /scritto a memoria/ });
+    await recall.getByRole('radio', { name: 'No', exact: true }).check();
+    await expect(status).toContainText(/Non misurato.*L’ultima risposta non contiene un testo.*Prossima prova: Ricordare/);
+    await recall.getByRole('radio', { name: 'Non so' }).check();
+    await expect(status).toContainText(/L’ultima risposta non contiene un testo.*In «Risposte precedenti»/);
     await button('Torna alla chat').click();
     await review('Beta', 'In Vim, `P` incolla dopo il cursore; `p` incolla prima.');
     await dialog.getByRole('group', { name: /dettaglio che distingue/ }).getByRole('radio', { name: 'No', exact: true }).check();
-    await expect(results).toHaveText([blank, 'Sì', 'No', blank, blank]);
+    await expect(results).toHaveText([blank, 'Riuscito', 'Da consolidare', blank, blank]);
     await expect(status).not.toContainText('Confermato da te');
   } finally { await provider.close(); }
 });

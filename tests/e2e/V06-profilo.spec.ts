@@ -19,7 +19,7 @@ test('una decisione e il suo perché si possono controllare e correggere separat
     const pick = (group: RegExp, name: string) => dialog.getByRole('group', { name: group }).getByRole('radio', { name, exact: true }).check();
     const profile = report.getByRole('group', { name: 'I tuoi riscontri' });
     const results = profile.getByRole('definition');
-    const untested = 'Nessuna prova valutabile';
+    const untested = 'Non osservato';
     await input.fill('/verify Alfa');
     await expect(chat.getByTestId('tutor-send')).toBeEnabled();
     await input.press('Enter');
@@ -35,16 +35,16 @@ test('una decisione e il suo perché si possono controllare e correggere separat
     await pick(/Hai applicato la regola/, 'Sì');
     await expect(report).toContainText('In «Risposte precedenti»');
     await expect(profile.getByRole('term')).toHaveText(['Riconoscere', 'Ricordare', 'Spiegare', 'Applicare', 'Insegnare']);
-    await expect(results).toHaveText([untested, 'Non so', 'Non so', 'Sì', untested]);
+    await expect(results).toHaveText([untested, 'Da controllare', 'Da controllare', 'Riuscito', untested]);
     const previous = dialog.getByText('Risposte precedenti', { exact: true });
     await previous.click();
     await expect(dialog.getByText(distinction, { exact: true })).toBeVisible();
     const why = /dettaglio che distingue i due concetti/;
     await pick(why, 'No');
-    await expect(results).toHaveText([untested, 'Non so', 'No', 'Sì', untested]);
+    await expect(results).toHaveText([untested, 'Da controllare', 'Da consolidare', 'Riuscito', untested]);
     await expect(report).toContainText('Quale condizione giustifica la tua scelta?');
     await pick(/scritto a memoria/, 'Sì');
-    await expect(results).toHaveText([untested, 'Sì', 'No', 'Sì', untested]);
+    await expect(results).toHaveText([untested, 'Riuscito', 'Da consolidare', 'Riuscito', untested]);
     const viewport = page.viewportSize()!;
     await page.setViewportSize({ width: 320, height: 568 });
     const positions = await profile.getByRole('term').evaluateAll((terms) => terms.map((term) => term.getBoundingClientRect().top));
@@ -52,7 +52,7 @@ test('una decisione e il suo perché si possono controllare e correggere separat
     await page.setViewportSize(viewport);
     await expect(report).not.toContainText(/Confermato da te|[0-5]\/5/);
     await pick(why, 'Non so');
-    await expect(results).toHaveText([untested, 'Sì', 'Non so', 'Sì', untested]);
+    await expect(results).toHaveText([untested, 'Riuscito', 'Da controllare', 'Riuscito', untested]);
     await expect(report).not.toContainText('Quale condizione giustifica la tua scelta?');
     await expect(report).not.toContainText('Il richiamo a memoria è da verificare');
     await pick(/scritto a memoria/, 'No');
@@ -60,7 +60,7 @@ test('una decisione e il suo perché si possono controllare e correggere separat
     await pick(/scritto a memoria/, 'Sì');
     await pick(why, 'Sì');
     await pick(/Hai applicato la regola/, 'No');
-    await expect(results).toHaveText([untested, 'Sì', 'Sì', 'No', untested]);
+    await expect(results).toHaveText([untested, 'Riuscito', 'Riuscito', 'Da consolidare', untested]);
     await expect(report).toContainText('Riprendi lo stesso caso');
     await expect(report).toContainText('non misura il ricordo nel tempo');
     await button('Torna alla chat').press('Enter');
@@ -88,12 +88,12 @@ test('una decisione e il suo perché si possono controllare e correggere separat
     const rows = pair.getByRole('definition');
     for (const criterion of [/scritto a memoria/, /Hai applicato la regola/, /Era un caso nuovo/, /quale condizione cambia/]) await pick(criterion, 'Sì');
     await expect(pair).toContainText('4/5');
-    await expect(rows).toHaveText([untested, 'Sì', untested, 'Sì', 'Non so']);
+    await expect(rows).toHaveText([untested, 'Riuscito', untested, 'Riuscito', 'Da controllare']);
     await pick(/Il tuo esempio spiega/, 'Sì');
     await expect(pair).toContainText('5/5');
-    await expect(rows).toHaveText([untested, 'Sì', untested, 'Sì', 'Sì']);
+    await expect(rows).toHaveText([untested, 'Riuscito', untested, 'Riuscito', 'Riuscito']);
     await pick(/Era un caso nuovo/, 'No');
     await expect(pair).not.toContainText(/[45]\/5/);
-    await expect(rows).toHaveText([untested, 'Sì', untested, 'Sì', 'Sì']);
+    await expect(rows).toHaveText([untested, 'Riuscito', untested, 'Riuscito', 'Riuscito']);
   } finally { await provider.close(); }
 });

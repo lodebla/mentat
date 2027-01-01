@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type Dispatch } from 'react';
 import { evidence, type Verdict } from './verify-evidence';
 import type { Case, Path, PathEvent, Step } from './verify-path';
+import { isSkill, priority, skillNames, skills, type Priority } from './verify-priority';
 import { profile, type Profile, type Skill } from './verify-profile';
 import { checks, report, singleCriterion, type Report } from './verify-report';
 
@@ -41,7 +42,7 @@ const strengths = {
   explain: 'Hai spiegato perché quel dettaglio distingue i due concetti.',
   guided: 'Hai applicato la regola con una traccia.',
   recall: 'Il richiamo della regola coincide con la fonte.',
-  teach: 'Hai spiegato la regola con un esempio.',
+  teach: 'Hai trovato un esempio per chi inizia.',
   edge: 'Hai messo alla prova un limite della regola.',
   pair: 'Hai ricordato la regola e l’hai applicata da solo in un caso nuovo.',
   teachAndEdge: 'Hai anche spiegato la regola con un esempio e ne hai chiarito il limite.',
@@ -80,51 +81,52 @@ const next = {
   retry: 'Dopo una nuova domanda del Tutor, riprova senza aiuti con parole tue.',
 };
 
-function uncertainty(path: Comparison, gap: Report['gap'], reason?: string) {
-  if (gap === 'retry') return reason ?? 'Non c’è una risposta da controllare.';
-  if (gap === 'later') return gaps.later;
-  const { review, extra, self } = path;
-  const marks = review && typeof review === 'object' ? review : null;
-  if (gap === 'source') return marks ? gaps.source : 'Manca un esito del confronto con la fonte.';
-  if (gap === 'recognize' || gap === 'explain' || gap === 'guided') return missed[gap];
-  if (gap === 'alone' && !marks) return 'Resta da provare un caso nuovo senza aiuti.';
-  const value = gap === 'teach' || gap === 'edge' ? extra?.marks?.[gap] ?? self
-    : gap === 'follow' ? self : marks?.[gap] ?? self;
-  return value === 'no' ? missed[gap] : gaps[gap];
+// A correction to an earlier answer can change the advice, not why the last result is limited.
+function limitation(path: Comparison, gap: Report['gap'], reason?: string) {
+  if (gap === 'retry') return Object.keys(path.earlier).length
+    ? 'L’ultima risposta non contiene un testo da controllare.'
+    : reason ?? 'Non c’è una risposta da controllare.';
+  if (gap === 'source') return path.pairedWith ? gaps.source : 'Manca il confronto con la fonte per l’ultima risposta.';
+  if (gap === 'alone') {
+    const marks = path.review;
+    if (!marks || typeof marks === 'string') return 'Resta da provare un caso nuovo senza aiuti.';
+    return marks.alone === 'no' ? missed.alone : gaps.alone;
+  }
+  return null;
 }
 
-function guidance(path: Comparison, rows: Profile, gap: Report['gap'], reason?: string) {
-  if (gap === 'retry' && Object.keys(path.earlier).length > 0) return {
-    missing: 'L’ultima risposta non contiene un testo da controllare.',
-    prompt: 'In «Risposte precedenti» puoi confrontare le altre risposte con la fonte.',
+function guidance(path: Comparison, rows: Profile, gap: Priority) {
+  if (gap === 'pair') return {
+    missing: 'Manca una prova con richiamo e caso nuovo senza aiuti.',
+    prompt: 'Scrivi la regola a memoria e prova anche un caso nuovo, senza consultare la fonte.',
   };
+  if (gap === 'retry') return {
+    missing: null,
+    prompt: Object.keys(path.earlier).length ? 'In «Risposte precedenti» puoi confrontare le altre risposte con la fonte.'
+      : path.entry === 'unavailable' ? 'Quando potrai usare la memoria della scheda, riprova senza aiuti.' : next.retry,
+  };
+  if (gap === 'source' || gap === 'alone') return { missing: null, prompt: next[gap] };
+  if (gap === 'later') return { missing: gaps.later, prompt: next.later };
   const { application } = rows;
-  if (application?.value === 'yes' && rows.explain?.value === 'no'
-    && (path.current.step === application.step || path.current.step === 'explain')) {
-    return { missing: 'Il confronto non conferma la spiegazione.', prompt: cases[application.step].why };
-  }
+  const row = isSkill(gap) ? rows[gap] : null;
+  if (row?.value === 'unknown' && path.earlier[row.step]) return {
+    missing: 'Il confronto con la fonte è ancora in sospeso.',
+    prompt: 'In «Risposte precedenti» confronta quella risposta con la fonte.',
+  };
+  if (gap === 'explain' && application?.value === 'yes') return {
+    missing: 'Hai confermato l’applicazione, non la spiegazione della differenza tra i due concetti.',
+    prompt: `${cases[application.step].why} Verifica la risposta nella fonte.`,
+  };
   let prompt: string;
   if (gap === 'application' || gap === 'guided') {
     prompt = application ? `Riprendi lo stesso caso. ${cases[application.step].next}` : 'Prova la regola in un caso nuovo. Quale dato cambia la scelta?';
-  } else if (gap === 'retry' && path.entry === 'unavailable') {
-    prompt = 'Quando potrai usare la memoria della scheda, riprova senza aiuti.';
   } else {
     prompt = next[gap];
   }
-  if (gap === 'recall' || gap === 'application' || gap === 'teach') {
-    const prior = rows[gap];
-    if (!prior || !path.earlier[prior.step]) return { missing: uncertainty(path, gap, reason), prompt };
-    if (prior.value === 'no') return { missing: missed[gap], prompt };
-    if (prior.value === 'unknown') return {
-      missing: gaps[gap],
-      prompt: 'In «Risposte precedenti» confronta quella risposta con la fonte.',
-    };
-    return {
-      missing: 'Manca una prova con richiamo e caso nuovo senza aiuti.',
-      prompt: 'Scrivi la regola a memoria e prova anche un caso nuovo, senza consultare la fonte.',
-    };
-  }
-  return { missing: uncertainty(path, gap, reason), prompt };
+  if (row && path.earlier[row.step]) prompt = `È il primo «No» nell’elenco, non per forza il più importante. ${prompt}`;
+  if (gap === 'recognize' || gap === 'explain' || gap === 'guided') return { missing: missed[gap], prompt };
+  const value = gap === 'edge' ? path.extra?.marks?.edge ?? path.self : gap === 'follow' ? path.self : row?.value;
+  return { missing: value === 'no' ? missed[gap] : gaps[gap], prompt };
 }
 
 const answers = { yes: 'Sì', no: 'No', unknown: 'Non so' };
@@ -152,24 +154,47 @@ export function EarlierCheck({ id, step, value, send }: {
     onChange={(value) => send({ type: 'assessPrevious', step, value })} />;
 }
 
-const skills = [
-  ['recognize', 'Riconoscere'], ['recall', 'Ricordare'], ['explain', 'Spiegare'],
-  ['application', 'Applicare'], ['teach', 'Insegnare'],
-] as const satisfies readonly [Skill, string][];
+const results = { yes: 'Riuscito', no: 'Da consolidare', unknown: 'Da controllare' };
+const practiceTasks: Record<Skill, string> = {
+  recognize: 'Trova nella fonte due esempi simili. Quale dei due rispetta la regola? Indica il dettaglio decisivo.',
+  recall: 'Chiudi la fonte e scrivi la regola. Poi riaprila e cerca una condizione che potresti aver tralasciato.',
+  explain: 'Pensa a un concetto simile. Quale dettaglio li distingue e perché conta? Verificalo nella fonte.',
+  application: 'Riparti dal caso. Completa «Se osservo … scelgo …». Quale dato ti farebbe cambiare scelta?',
+  teach: 'Fai un esempio per chi inizia. Quale domanda ti aiuterebbe a scoprire un equivoco?',
+};
 
-function Results({ rows, id }: { rows: Profile; id: string }) {
+function Results({ rows, path, id, send }: { rows: Profile; path: Comparison; id: string; send: Dispatch<PathEvent> }) {
+  const { practice, notes } = path;
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!practice) return;
+    field.current!.focus({ preventScroll: true });
+    field.current!.scrollIntoView({ block: 'center' });
+  }, [practice]);
   return <div role="group" aria-labelledby={`${id}-results`}>
     <h3 id={`${id}-results`}>I tuoi riscontri</h3>
-    <dl>{skills.map(([key, title]) => {
+    <p>Scegli una capacità per esercitarti, anche senza un riscontro.</p>
+    <dl>{skills.map(key => {
       const row = rows[key];
+      const selected = practice === key;
       return <div key={key}>
-        <dt>{title}</dt>
-        <dd>{row
-          ? <>{answers[row.value]}{row.guided && (key === 'recognize' ? ', tra opzioni' : ', dopo la traccia')}</>
-          : <span className="visually-hidden">Nessuna prova valutabile</span>}</dd>
+        <dt><button type="button" className="ghost" data-testid={`verify-practice-${key}`} aria-pressed={selected}
+          aria-label={`Esercitati: ${skillNames[key]}`} aria-describedby={`${id}-${key}-result`}
+          onClick={() => send({ type: 'practice', skill: selected ? null : key })}>{skillNames[key]}</button></dt>
+        <dd id={`${id}-${key}-result`}>{row
+          ? <>{results[row.value]}{row.guided && (key === 'recognize' ? ', tra opzioni' : ', dopo la traccia')}</>
+          : 'Non osservato'}</dd>
       </div>;
     })}</dl>
-    <p><small>Una riga vuota indica che manca una prova valutabile. «Non so» indica un controllo in sospeso.</small></p>
+    {practice && <div className="verify-practice">
+      <label htmlFor={`${id}-notes`}>Appunti di pratica: {skillNames[practice]}</label>
+      <p id={`${id}-exercise`}>{practice === 'application' && !rows.application
+        ? 'Pensa a una decisione concreta. Quale dato controlleresti prima di applicare la regola?' : practiceTasks[practice]}</p>
+      <textarea key={practice} ref={field} id={`${id}-notes`} data-testid="verify-practice-notes" rows={3} autoComplete="off"
+        aria-describedby={`${id}-exercise ${id}-private`} value={notes[practice] ?? ''}
+        onChange={event => send({ type: 'note', skill: practice, text: event.target.value })} />
+      <small id={`${id}-private`}>Questi appunti non cambiano il risultato. Non li inviamo e li perdi se chiudi o ricarichi.</small>
+    </div>}
     {rows.teach && <p><small>Per «Insegnare» valuti il tuo esempio, non cosa ha capito chi lo legge.</small></p>}
   </div>;
 }
@@ -200,7 +225,9 @@ export function VerificationComparison({ path, title, id, send, reason }: {
   const confirmed = strength === 'application' ? cases[caseStep!].strength : strength && strengths[strength];
   const caseQuestion = caseStep && applicationQuestion(caseStep);
   const question = single === 'guided' || single === 'application' ? caseQuestion : single && questions[single];
-  const { missing, prompt } = guidance(path, rows, gap, reason);
+  const focus = priority(path, rows, gap);
+  const limit = limitation(path, gap, reason);
+  const { missing, prompt } = guidance(path, rows, focus);
   return <>
     {path.extra?.answer.trim() && <>
       <h3>Esempio e limite</h3>
@@ -224,10 +251,10 @@ export function VerificationComparison({ path, title, id, send, reason }: {
       <h3 id={`${id}-report`}>Rapporto su {title}</h3>
       <div role="status" ref={result}>
         <p><strong>{states[kind]}{level !== null && ` · ${level}/5`}</strong>{single && path.previous.length > 0 && ' · Ultima risposta'}{kind !== 'unmeasured' && ' · È il tuo giudizio, non è un voto di Mentat.'}</p>
-        <p>{confirmed && `${confirmed} `}{missing}</p>
-        <p><strong>Prossima prova.</strong> {prompt}</p>
+        <p>{confirmed && `${confirmed} `}{limit}{limit && missing && ' '}{missing}</p>
+        <p><strong>Prossima prova{isSkill(focus) ? `: ${skillNames[focus]}` : focus === 'guided' ? ': Applicare' : ''}.</strong> {prompt}</p>
       </div>
-      <Results rows={rows} id={id} />
+      <Results rows={rows} path={path} id={id} send={send} />
       {gap !== 'later' && <p><small>{gaps.later}</small></p>}
       <details><summary>Come leggere la scala da 0 a 5</summary>
         <p>La scala descrive il tuo controllo su questa prova. Se i riscontri non bastano per un livello, il numero resta vuoto.</p>
