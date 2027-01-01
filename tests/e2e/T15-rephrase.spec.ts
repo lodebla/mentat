@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from './support/audited-test';
-import { openOnlyProject } from '../../packages/testing/src/browser';
+import { openOnlyProject, reloadConversation } from '../../packages/testing/src/browser';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const performanceId = crypto.randomUUID();
@@ -295,4 +295,38 @@ test('two overlapping choices keep a command each: the retry of the one whose an
   expect((JSON.parse((await retried).postData()!) as { commandId: string }).commandId).toBe(b.commandId);
   await expect.poll(async () => (await entries()).filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBeGreaterThanOrEqual(tutorEntries.length + 2);
   expect(await choicesOfB()).toHaveLength(1);
+});
+
+test('T06: after reload the variant can reach an older original, not another message with the same prefix', async ({ page, baseURL }) => {
+  const prefix = 'La tabella dei clienti compare per prima. Per capire chi appare nel risultato devi guardare la join: ';
+  const source = `${prefix}LEFT JOIN mantiene i clienti senza ordini.`;
+  await say('Primo caso', explain(source));
+  const original = (await entries()).at(-1)!;
+  const focus = (await client.getProject(projectId)).focus;
+  for (let i = 0; i < 25; i++) {
+    const text = `${prefix}INNER JOIN lascia solo le corrispondenze. Caso ${i}.`;
+    tutorScript.push(explain(text));
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: focus.activationVersion, text: `Caso ${i}` });
+    await expect.poll(async () => (await entries()).at(-1)?.text).toBe(text);
+  }
+  await openChat(page, baseURL!);
+  const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+  await chat.getByRole('button', { name: 'Mostra messaggi precedenti' }).click();
+  const from = chat.locator('.tutor-entry').filter({ hasText: source });
+  await from.getByRole('button', { name: 'Riformula', exact: true }).click();
+  tutorScript.push(explain('Rimangono i clienti senza ordini.'));
+  await chat.getByRole('button', { name: 'più breve', exact: true }).click();
+  await expect.poll(async () => (await entries()).at(-1)).toMatchObject({ author: 'tutor', rephraseOf: original.entryId });
+  await expect(chat.getByText('Rimangono i clienti senza ordini.', { exact: true })).toBeVisible();
+  await reloadConversation(page);
+  await expect(from).toHaveCount(0);
+  const draft = chat.getByLabel('Messaggio al Tutor');
+  await draft.fill('Controllo il tipo di join.');
+  const back = chat.locator('.tutor-entry').last().getByRole('button', { name: 'Vai all’originale' });
+  await expect(back).toBeVisible();
+  await back.press('Enter');
+  await expect(from).toBeFocused();
+  await expect(from).toBeInViewport();
+  await expect(draft).toHaveValue('Controllo il tipo di join.');
+  expect((await entries()).at(-1)?.text).toBe('Rimangono i clienti senza ordini.');
 });

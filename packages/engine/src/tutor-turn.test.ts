@@ -53,6 +53,14 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse({ ...rephrase, internalReads: 0 }, [read])).toMatchObject({ decision: 'run_internal_tool' });
   });
 
+  it('T06: a rephrasing cannot introduce another structured question, even in a review', () => {
+    for (const mode of ['study', 'review'] as const) {
+      const state = { ...study, mode, rephrase: true };
+      expect(judgeTutorResponse(state, [{ kind: 'pedagogical', action: 'explain', asksQuestion: true }])).toMatchObject({ decision: 'reject', reason: 'blocked_in_rephrase' });
+      expect(judgeTutorResponse(state, [action('explain')])).toEqual({ decision: 'confirm_action', action: 'explain' });
+    }
+  });
+
   it('admits only explain during a clarification', () => {
     const clarification = { ...study, mode: 'clarification' as const };
     expect(judgeTutorResponse(clarification, [action('explain')])).toMatchObject({ decision: 'confirm_action' });

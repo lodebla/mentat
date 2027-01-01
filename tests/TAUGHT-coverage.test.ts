@@ -245,6 +245,21 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect(view.coveredTargets).toEqual(['t1']);
   }, 240_000);
 
+  it('T06: quoting the label of a rephrasing cannot open an exercise on a new target', async () => {
+    const { id, sessionId, activationVersion } = await study('Un esempio non attesta conoscenza', explainAction('La LEFT JOIN conserva tutti i clienti.', ['t1']));
+    const original = (await client.getProject(id)).conversation!.entries.at(-1)!;
+    const base = { sessionId, expectedActivationVersion: activationVersion };
+    tutorScript.push(explainAction('Anche chi non ha ordini resta nel risultato.', ['t1']));
+    await client.rephraseTutorEntry(id, { ...base, commandId: newCommandId(), entryId: original.entryId, choice: 'example' });
+    await expect.poll(async () => (await client.getProject(id)).conversation?.entries.at(-1)?.author).toBe('tutor');
+    const message = 'Una INNER JOIN richiede una corrispondenza.';
+    tutorScript.push(exerciseAction('t2', { alreadyKnown: { quote: 'con un esempio' } }), explainAction(message, ['t2']));
+    await client.sendTutorMessage(id, { ...base, commandId: newCommandId(), text: 'E una INNER JOIN?' });
+    const view = await eventually(() => client.getProject(id), (state) => state.conversation?.status === 'idle', 'Tutor still responding.');
+    expect(view.exercises ?? []).toHaveLength(0);
+    expect(view.conversation?.entries.at(-1)?.text).toBe(message);
+  }, 120_000);
+
   it('T05: the comment can illustrate the answer, not ask for a prediction through an existing or a new block', async () => {
     const prediction = { type: 'predict', question: 'Quanti clienti senza ordini rimangono?', options: ['Tutti', 'Nessuno'], reveal: { text: 'Tutti quelli della tabella di sinistra.' } };
     const opening = { name: 'artifact', args: { ...explainAction('La LEFT JOIN conserva i clienti a sinistra.', ['t1']).args, artifact: prediction } };
