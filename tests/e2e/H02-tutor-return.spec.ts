@@ -72,6 +72,9 @@ test('returning from help finds the chosen question, even across a reload, witho
     await revisit.click();
     await expect(tutor.filter({ hasText: clarification })).toBeFocused();
     // The old explanation is still reachable, but a new request on the resumption question belongs to that question.
+    // The draft would otherwise keep the return on the question it answers.
+    await chat.getByTestId('tutor-reply-cancel').click();
+    await expect(input).toHaveValue('Mi manca la scrittura');
     const resumed = tutor.last();
     await resumed.getByRole('button', { name: 'Riformula', exact: true }).click();
     await resumed.getByRole('button', { name: 'con un esempio' }).click();

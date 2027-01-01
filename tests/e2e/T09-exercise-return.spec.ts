@@ -174,7 +174,8 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     const entries = (await client.getProject(projectId)).conversation!.entries;
     expect(entries.find((entry) => entry.text === 'Restano, con valori NULL.')?.replyToEntryId).toBe(questionId);
     await askExercise.click();
-    await expect(chat.getByText('Proviamo la INNER JOIN.')).toBeVisible();
+    // A requested exercise shows its objective, never the Tutor's words: they could give the answer away.
+    await expect(chat.getByText('Obiettivo dell’esercizio: Usare la INNER JOIN')).toBeVisible();
     const pending = await client.getProject(projectId);
     for (const choice of ['contrast', 'example'] as const) {
       const command = `/${choice} INNER JOIN`;

@@ -16,17 +16,17 @@ const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predi
 
 type Entry = Pick<Conversation['entries'][number], 'entryId' | 'sessionId' | 'seq' | 'artifacts'>;
 type Prediction = Extract<TutorBlock, { type: 'predict' }>;
-type BlockProps = { projectId: string; entry: Entry; onConfirmed: () => void; blocked: boolean };
+type BlockProps = { projectId: string; entry: Entry; onConfirmed: () => void; blocked: boolean; refreshing: boolean };
 
 /** Mentat components filled with Tutor contents: navigable steps, a complete comparison table, a locked prediction. */
-function TutorBlockDisplay({ block, projectId, entry, onConfirmed, blocked }: BlockProps & { block: TutorBlock }) {
+function TutorBlockDisplay({ block, projectId, entry, onConfirmed, blocked, refreshing }: BlockProps & { block: TutorBlock }) {
   useArtifactDisplayOutcome(projectId, block.artifactId, block.artifactVersion, block.status === 'ready' ? 'displayed' : undefined);
   if (block.status === 'reported') return <figure><p role="status">Grazie, non lo userò più</p><figcaption>{block.semanticSummary}</figcaption></figure>;
   return <figure className="tutor-block" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={BLOCK_LABELS[block.type]}>
     {block.type === 'coding' && <CodingExercise block={block} projectId={projectId} />}
     {block.type === 'steps' && <StepsBlock block={block} projectId={projectId} sessionId={entry.sessionId} />}
     {block.type === 'compare' && <CompareBlock block={block} />}
-    {block.type === 'predict' && <PredictBlock block={block} projectId={projectId} entry={entry} onConfirmed={onConfirmed} blocked={blocked} />}
+    {block.type === 'predict' && <PredictBlock block={block} projectId={projectId} entry={entry} onConfirmed={onConfirmed} blocked={blocked} refreshing={refreshing} />}
     <figcaption>{block.type === 'coding'
       ? <small>Modifichi una copia privata. I test aiutano a fare pratica, non danno un voto.</small>
       : <><small>Controllato che funzioni, non che sia corretto</small><details><summary data-testid={`tutor-block-description-${block.artifactId}`}>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></>}</figcaption>
@@ -93,7 +93,7 @@ function EntryArtifact({ stored, projectId, entry, revision }: { stored: TutorBl
   const choicePending = artifact.type === 'predict' && artifact.choice === undefined && request?.confirmed === true;
   return <>
     {artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict' || artifact.type === 'coding'
-      ? <TutorBlockDisplay block={artifact} projectId={projectId} entry={entry} onConfirmed={() => read(true)} blocked={choicePending || refreshing || failure !== undefined} />
+      ? <TutorBlockDisplay block={artifact} projectId={projectId} entry={entry} onConfirmed={() => read(true)} blocked={choicePending || failure !== undefined} refreshing={refreshing} />
       : <VisualWithCitations artifact={artifact} projectId={projectId} />}
     {choicePending && !failure && <p role="status">Sto recuperando la previsione salvata…</p>}
     {failure && !locked && <>
@@ -111,7 +111,7 @@ function EntryArtifact({ stored, projectId, entry, revision }: { stored: TutorBl
  * The learner chooses once. The choice counts only when the server has stored it: the block never shows an
  * unconfirmed choice as final, and what it shows afterwards always comes from the stored choice.
  */
-function PredictBlock({ block, projectId, entry: { sessionId }, onConfirmed, blocked }: BlockProps & { block: Prediction }) {
+function PredictBlock({ block, projectId, entry: { sessionId }, onConfirmed, blocked, refreshing }: BlockProps & { block: Prediction }) {
   const client = useMemo(() => new MentatClient(), []);
   const group = useId();
   const readOnly = useContext(ArtifactsReadOnly);
@@ -122,8 +122,10 @@ function PredictBlock({ block, projectId, entry: { sessionId }, onConfirmed, blo
   const { choice, artifactId } = block;
   const locked = choice !== undefined;
   const canChoose = !readOnly && !blocked && !locked && (state === 'idle' || state === 'unconfirmed');
+  // A refresh holds the confirmation only: an option picked meanwhile is not lost.
+  const canConfirm = canChoose && !refreshing && selected !== null;
   const confirm = async () => {
-    if (selected === null || !canChoose) return;
+    if (selected === null || !canConfirm) return;
     if (command.current?.choice !== selected) command.current = { choice: selected, commandId: newCommandId() };
     setState('saving');
     try {
@@ -150,7 +152,7 @@ function PredictBlock({ block, projectId, entry: { sessionId }, onConfirmed, blo
       </label>)}
     </fieldset>
     {locked ? <p role="status">Previsione bloccata: hai scelto «{block.options[choice - 1]}».</p> : <>
-      {!blocked && state !== 'unavailable' && <button type="button" data-testid={`tutor-predict-confirm-${artifactId}`} onClick={confirm} disabled={selected === null || !canChoose}>Conferma la previsione</button>}
+      {!blocked && state !== 'unavailable' && <button type="button" data-testid={`tutor-predict-confirm-${artifactId}`} onClick={confirm} disabled={!canConfirm}>Conferma la previsione</button>}
       {state === 'saving' && <p role="status">Sto salvando la previsione…</p>}
       {state === 'unconfirmed' && <p role="alert">Non ho ricevuto conferma del salvataggio. Riprova.</p>}
       {state === 'unavailable' && <p role="alert">Questa previsione non è disponibile nella chat attiva. Riapri la conversazione.</p>}
