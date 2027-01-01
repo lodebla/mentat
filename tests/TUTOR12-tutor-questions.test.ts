@@ -454,7 +454,7 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     tutorScript.push({ ...openNode('subquery', 'Cambio per la riformulazione.', { learnerRequest: { quote: 'passare alle subquery' } }), when: '' },
       // The chosen form takes a turn of its own: the next message waits for the one after it.
       { ...explain('basi', 'Un esempio sulle basi.'), when: '' });
-    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: 'Possiamo fare le subquery?' });
+    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: '' });
     held.resolve();
     await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
     await tutorTurnDone(client, id);

@@ -35,8 +35,9 @@ test('una risposta parziale distingue i criteri e la contestazione li ritira anc
       FROM projects p JOIN accounts a ON p.account_id=a.id WHERE a.email=$1`, [email])).rows[0];
     await pool.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal,'{targets,0,requiredLevel}','3'::jsonb)
       WHERE project_id=$1 AND status='approved'`, [projectId]);
-    // The result counts for the strategy of the last completed turn: the text shows before the turn is complete.
+    // A suggested prediction counts only once the learner makes one: this result follows another strategy.
     await tutorTurnDone(client, projectId, 20_000);
+    await pool.query("UPDATE study_guidance SET technique='retrieval' WHERE project_id=$1", [projectId]);
     const workId = await admit(pool, projectId, 'a1', 'open');
     const scope = { projectId, accountId, now: new Date('2026-01-02T03:04:05.000Z') };
     const direct = { workId, targetRevision: '1', verified: true as const };
