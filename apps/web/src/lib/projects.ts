@@ -187,6 +187,7 @@ export async function readProjectSnapshot(
       await client.query('ROLLBACK');
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     }
+    // `practiceOnly` reads the pool once for the project: correlated to each preparation it compares every pair of them.
     const result = await client.query<ProjectSnapshotRow>(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
               web.provider AS web_provider, web.version AS web_version, web.public_terms AS web_terms,
@@ -241,7 +242,7 @@ export async function readProjectSnapshot(
               ) || jsonb_strip_nulls(jsonb_build_object('replacesItemId', ep.replaces_item_id, 'retryOfWorkId', ep.retry_of_work_id,
                 'pendingSessionId', CASE WHEN ${trialBookingDue('ep', 'w')} THEN ep.administration_request->>'sessionId' END,
                 'pendingTestOut', CASE WHEN ep.administration_request->>'sessionId' IS NULL AND ${trialBookingDue('ep', 'w')} THEN true END,
-                'practiceOnly', CASE WHEN ep.status = 'admitted' AND NOT EXISTS (SELECT 1 FROM assessment_pool ap WHERE ap.work_id = ep.work_id) THEN true END,
+                'practiceOnly', CASE WHEN ep.status = 'admitted' AND ep.work_id NOT IN (SELECT ap.work_id FROM assessment_pool ap WHERE ap.project_id = $1) THEN true END,
                 'purpose', CASE WHEN ep.purpose = 'pretest_probe' THEN ep.purpose END))
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
