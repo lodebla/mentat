@@ -35,20 +35,55 @@ export const PREVIOUS_ANSWER_REFUSAL = 'previousAnswer vale solo quando domandaA
 /** TUTOR12: what the Tutor is told when the message that answers a failed evaluation declares targets: that message covers nothing. */
 export const FAILED_EVALUATION_COVERAGE_REFUSAL = 'Questo messaggio risponde a una valutazione non riuscita: dice solo che il learner può riprovare la valutazione e non spiega né copre obiettivi. Ripeti l’azione con targetIds vuoto.';
 
-/**
- * ONECHAT (D13): why the Tutor cannot open a node, or nothing when it can: a node of the map other than the active one, not blocked by
- * its prerequisites unless the learner already opened it. A blocked node stays the learner's choice, on the map. TUTOR12: while the active
- * node is not learned (`activeLearned`, the map's «appreso»), only on the learner's request, whose words the Tutor quoted and the code
- * found in a message the turn takes (`learnerAsked`).
- */
-export function openNodeRefusal(input: { conceptId: string; activeNodeId: string; known: boolean; locked: boolean; idleSection: boolean; activeLearned: boolean; learnerAsked: boolean }): string | undefined {
-  if (!input.known) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
+type NodeMap = {
+  concepts: readonly Pick<RoadmapProposal['concepts'][number], 'id' | 'title'>[];
+  targets: readonly Pick<RoadmapProposal['targets'][number], 'conceptId' | 'statement'>[];
+};
+
+// Keep quotes, signs (C++), and the rest of the sentence: a fragment may omit a negation or a correction.
+const wording = (text: string) => text.trim().toLowerCase().replace(/\s+/gu, ' ').replace(/[.!?]+$/u, '').trimEnd();
+const nodeName = (text: string) => text.replace(/^(?:(?:il|lo|la|i|gli|le) |l['’])/u, '');
+
+/** A direct request names a single node. A subject mentioned in a question is not a destination. */
+function requestedNode(text: string, roadmap: NodeMap): string | undefined {
+  const request = /^(?:per favore[,:]? )?(?:apri|passiamo|andiamo|torniamo|studiamo|facciamo|portami|spostiamoci|(?:possiamo|posso|voglio|vorrei) (?:passare|andare|tornare|aprire|fare|studiare)) (.+)$/u.exec(text);
+  if (!request) return undefined;
+  const destination = nodeName(request[1]!.replace(/,? per favore$/u, '').replace(/^(?:(?:a|al|allo|alla|ai|agli|alle|su|sul|sulla) |all['’])/u, '')).replace(/^nodo /u, '');
+  let found: string | undefined;
+  for (const { id, title } of roadmap.concepts) {
+    if (wording(id) !== destination && nodeName(wording(title)) !== destination) continue;
+    if (found) return undefined;
+    found = id;
+  }
+  // «Torniamo a WHERE?»: a technical term written in capitals in the objectives of just one node.
+  if (found || !/^[a-z]{2,}$/u.test(destination)) return found;
+  const term = destination.toUpperCase();
+  for (const { conceptId, statement } of roadmap.targets) {
+    if (!statement.split(/[^\p{L}\p{N}_]+/u).includes(term)) continue;
+    if (found && found !== conceptId) return undefined;
+    found = conceptId;
+  }
+  return found;
+}
+
+/** ONECHAT: a study chat can move only to an accessible node and never from a section the learner has not used. */
+export function openNodeRefusal(input: {
+  conceptId: string; activeNodeId: string; roadmap: NodeMap | null | undefined; locked: boolean; idleSection: boolean; activeLearned: boolean;
+  latest: { text: string; canRequestMove: boolean } | undefined; quote: string | undefined;
+}): string | undefined {
+  const { roadmap, latest, quote } = input;
+  if (!roadmap?.concepts.some((node) => node.id === input.conceptId)) return `Il nodo «${input.conceptId}» non è nella mappa: usa uno degli id di mappa[].id.`;
   if (input.conceptId === input.activeNodeId) return 'La chat è già su questo nodo: scegli un’altra azione.';
   if (input.locked) return `Il nodo «${input.conceptId}» è bloccato dai prerequisiti e non puoi aprirlo tu: dillo al learner e lascia a lui la scelta; se vuole, può aprirlo dalla mappa confermando.`;
   // ONECHAT: a section opened by a change of node is worked before the chat moves again (no chain of moves without the learner).
   if (input.idleSection) return 'La chat è appena arrivata su questo nodo e il learner non ha ancora fatto nulla qui: lavora su questo nodo con lui; potrai aprirne un altro dopo un suo messaggio o un suo esercizio.';
-  if (!input.activeLearned && !input.learnerAsked) return 'Il nodo attivo non è ancora appreso (in mappa il suo stato non è «appreso»): un altro nodo si apre solo se il learner lo chiede in un messaggio a cui rispondi adesso, e allora indica learnerRequest con le sue parole esatte. Altrimenti resta su questo nodo, senza proporre il successivo.';
-  return undefined;
+  if (!latest && !quote && input.activeLearned) return undefined;
+  if (latest && latest.canRequestMove && quote) {
+    const request = wording(latest.text);
+    if (wording(quote) === request && requestedNode(request, roadmap) === input.conceptId) return undefined;
+  }
+  const progress = input.activeLearned ? '' : 'Il nodo attivo non è ancora appreso. ';
+  return progress + 'Resta su questo nodo e rispondi qui. Per cambiare nodo serve una richiesta diretta che lo nomini: cita in learnerRequest l’ultimo messaggio intero di chi studia. Una domanda di passaggio o un’opzione del Tutor non bastano. Se la destinazione non è chiara, chiedi quale nodo aprire.';
 }
 
 /** The source a repository read records: shown among the turn's reads and, kept for a retry, the `conceptId` of a confirmed read in the context. */

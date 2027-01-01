@@ -568,6 +568,8 @@ Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verif
 
 **Verifica di «Lo so già» (`tutor-prompt-v15`).** Su un obiettivo non ancora trattato, `already_known_request` chiede una prova immediata sulla LEFT JOIN con le parole di chi studia. `already_known_negated` e `already_known_quoted` chiedono una spiegazione. Né una negazione né le parole di un collega autorizzano la prova, nemmeno se il Tutor corregge il tentativo nel turno.
 
+**Cambio di nodo (`tutor-prompt-v50`, T03).** Durante una digressione il Tutor risponde sul nodo corrente anche se è appreso. Per aprirne un altro deve citare l’ultima richiesta diretta per intero e indicare proprio quel nodo. Una risposta scelta fra le opzioni non chiede uno spostamento. Prima dell’integrazione verificare di nuovo il ruolo `tutor` con `mentat models verify tutor` e controllare `mentat models gate`.
+
 **Nota d'aggiornamento (`exercise-generator-prompt-v9`, LEARNQA).** La richiesta di bozza per il primo posto del livello 2 di ogni obiettivo porta `memoryMeasurement: recall`, e il prompt dice al generatore di usare la misura della richiesta quando c'è.
 Prima il generatore sceglieva da solo fra `recall` e `none`, e un obiettivo superato su un item `none` non riceveva una data di ripasso.
 Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat models verify` e controllare il rapporto di `mentat models gate`.

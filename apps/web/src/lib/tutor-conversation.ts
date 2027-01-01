@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
 import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { newCommandId } from '@mentat/sdk';
@@ -35,9 +35,10 @@ type TutorTurn = { project_id: string; session_id: string; account_id: string; a
 
 /**
  * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
- * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes; `explain_again`: a «Spiegami di nuovo questo».
+ * latest question it followed). Only a guided choice is already confirmed when the turn takes it. A choice, or a message written
+ * before the current section, cannot request a move. `rephrase_of`: the Tutor entry a «Riformula» choice redoes; `explain_again`: a «Spiegami di nuovo questo».
  */
-type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null; explain_again: boolean };
+type TakenMessage = { id: string; seq: number; text: string; canRequestMove: boolean; reply_to_entry_id: string | null; rephrase_of: string | null; explain_again: boolean };
 
 /**
  * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
@@ -48,7 +49,9 @@ type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: 
  */
 async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
   const taken = await db.query<TakenMessage>(
-    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
+    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again,
+            NOT e.reply_confirmed AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=e.session_id AND c.seq>e.seq) AS "canRequestMove"
+     FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
      WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered'
        AND (t.id = $2 OR (t.status = 'failed'
          AND NOT EXISTS (SELECT 1 FROM tutor_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
@@ -410,13 +413,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(REPOSITORY_READ_SOURCES.search((args as SearchCodeArgs).query), () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const idleSection = movable && await chatSectionIdle(pool, turn.session_id);
-    // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message this
-    // turn takes (`readTakenMessages`): a request an earlier turn took, served or followed by the learner's choice to stay, is no request.
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    const takenMessages = taken.map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
-    const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
-      locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId), idleSection,
-      activeLearned, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, takenMessages, null) }) : undefined;
+    const latest = taken.at(-1);
+    const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({
+      conceptId, activeNodeId: turn.node_id, roadmap, idleSection, activeLearned, latest, quote: learnerRequest?.quote,
+      locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId),
+    }) : undefined;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;
@@ -677,11 +679,15 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
       } else if (action.action === 'open_node') {
-        // ONECHAT: the announcement is the last entry of the section it closes, on the node left.
-        entryId = randomUUID();
-        const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
-        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids) VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[])",
-          [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message]);
+        // The learner may have changed their mind while the model was answering. Under the project lock, let the next
+        // turn take the newer message here. Without an announcement there is no section change below.
+        const queued = await client.query("SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued' LIMIT 1", [turn.session_id]);
+        if (!queued.rowCount) {
+          entryId = randomUUID();
+          const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
+          await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids) VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[])",
+            [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message]);
+        }
       } else {
         entryId = randomUUID();
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);

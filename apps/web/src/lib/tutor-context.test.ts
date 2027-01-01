@@ -1,6 +1,62 @@
 import { describe, expect, it } from 'vitest';
 import type { PretestOrientation, RoadmapProposal } from '@mentat/engine';
-import { tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+import { openNodeRefusal, tutorMap, tutorTurnContext, type TutorActionFact } from './tutor-context';
+
+describe('open_node: the learner chooses a destination, not merely a topic', () => {
+  const map = {
+    concepts: [
+      { id: 'filtro', title: 'Filtrare le righe' }, { id: 'join', title: 'Join' }, { id: 'formule', title: 'C++' },
+    ],
+    targets: [
+      { conceptId: 'filtro', statement: 'Usare WHERE in una SELECT' },
+      { conceptId: 'join', statement: 'Scrivere una SELECT su più tabelle' },
+    ],
+  };
+  const turn = { activeNodeId: 'join', conceptId: 'filtro', locked: false, idleSection: false, activeLearned: false, roadmap: map };
+
+  it.each([
+    ['Passiamo al nodo Filtrare le righe?', 'passiamo al nodo filtrare le righe'],
+    ['Apri Filtro', 'Apri Filtro'],
+    ['Per favore, torniamo a WHERE.', 'per favore, torniamo a where'],
+    ['Possiamo fare Filtrare le righe?', 'Possiamo fare Filtrare le righe?'],
+  ])('accepts a direct request with a unique destination: %s', (text, quote) => {
+    expect(openNodeRefusal({ ...turn, latest: { text, canRequestMove: true }, quote })).toBeUndefined();
+  });
+
+  it.each([
+    ['Non voglio aprire Filtro.', 'aprire Filtro'],
+    ['«Apri Filtro»', 'Apri Filtro'],
+    ['Apri Filtro, anzi no.', 'Apri Filtro'],
+    ['Apri Filtro', 'Filtro'],
+    ['Che cosa fa WHERE?', 'Che cosa fa WHERE?'],
+    ['Possiamo fare un esempio sul filtro?', 'Possiamo fare un esempio sul filtro?'],
+    ['Passiamo a C++?', 'Passiamo a C++?'],
+    ['Passiamo a SELECT?', 'Passiamo a SELECT?'],
+    ['Apri Filtro', undefined],
+  ])('keeps the chat in place, even on a learned node: %s (%s)', (text, quote) => {
+    for (const activeLearned of [true, false]) {
+      expect(openNodeRefusal({ ...turn, activeLearned, latest: { text, canRequestMove: true }, quote })).toBeDefined();
+    }
+  });
+
+  it('distinguishes punctuation in the target name and refuses ambiguous names', () => {
+    const request = { ...turn, conceptId: 'formule', latest: { text: 'Apri C++', canRequestMove: true }, quote: 'Apri C++' };
+    expect(openNodeRefusal(request)).toBeUndefined();
+    expect(openNodeRefusal({ ...request, quote: 'Apri C' })).toBeDefined();
+    const concepts = [...map.concepts, { id: 'altro', title: 'C++' }];
+    expect(openNodeRefusal({ ...request, roadmap: { ...map, concepts } })).toBeDefined();
+  });
+
+  it('allows initiative on a learned node only outside a reply, without bypassing the section or prerequisite checks', () => {
+    const result = { ...turn, activeLearned: true, latest: undefined, quote: undefined };
+    expect(openNodeRefusal(result)).toBeUndefined();
+    expect(openNodeRefusal({ ...result, idleSection: true })).toBeDefined();
+    expect(openNodeRefusal({ ...result, locked: true })).toBeDefined();
+    expect(openNodeRefusal({ ...result, activeLearned: false })).toBeDefined();
+    expect(openNodeRefusal({ ...result, quote: 'Apri Filtro' })).toBeDefined();
+    expect(openNodeRefusal({ ...result, latest: { text: 'Apri Filtro', canRequestMove: false }, quote: 'Apri Filtro' })).toBeDefined();
+  });
+});
 
 // TUTORCTX after PRETEST: the map says «verificato», and opens the node's targets from a problem, only when the node's own pretest probe
 // passed on a current revision (`probeVerifiedConceptIds`), the qualification the coverage gate and the ladder read.

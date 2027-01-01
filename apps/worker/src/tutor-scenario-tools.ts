@@ -1,5 +1,4 @@
 import { HISTORY_TOOL_TEXTS } from '@mentat/db';
-import { learnerClaimVerified } from '@mentat/engine';
 import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, REPOSITORY_TUTOR_TOOLS, TUTOR_SCENARIO_NODE, TUTOR_SCENARIO_NODES, TUTOR_SCENARIO_PRETEST_QUESTION, TUTOR_SCENARIO_ROADMAP, TUTOR_SCENARIO_VERIFIED_NODE, type OpenNodeArgs, type TutorScenario } from '@mentat/llm';
 import { NODE_UNAVAILABLE, openNodeRefusal, tutorPretestRead } from '../../web/src/lib/tutor-context';
 
@@ -43,17 +42,15 @@ export function tutorScenarioTools(scenario: TutorScenario, record: (name: strin
     record('read_node', conceptId);
     return nodes.find((node) => node.concept.id === conceptId) ?? NODE_UNAVAILABLE;
   };
-  // `open_node` is judged as the web turn judges it, on the scenarios' map: nothing learned yet, so a node with prerequisites is blocked,
-  // and another node opens only on the learner's request quoted from the messages the turn answers (after the last Tutor entry).
-  // Every Tutor scenario's context is built by `tutorContext` (packages/llm/src/role-verification.ts), whose conversation has these entries.
-  const context = scenario.context as { readonly conversation: { readonly entries: readonly { author: string; text: string; seq: number }[] } };
+  // These scenarios have no learned node and no guided choice. The last entry is the message being answered, if any.
+  const context = scenario.context as { readonly conversation: { readonly entries: readonly { author: string; text: string }[] } };
   const { entries } = context.conversation;
-  const lastTutorSeq = Math.max(0, ...entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.seq));
-  const answered = entries.filter((entry) => entry.author === 'learner' && entry.seq > lastTutorSeq).map((entry) => ({ role: 'learner' as const, content: entry.text, sequence: entry.seq }));
+  const last = entries.at(-1);
+  const latest = last?.author === 'learner' ? { text: last.text, canRequestMove: true } : undefined;
   const openNode = async ({ conceptId, learnerRequest }: OpenNodeArgs) => {
     const concept = TUTOR_SCENARIO_ROADMAP.concepts.find((item) => item.id === conceptId);
-    return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, known: concept !== undefined, locked: (concept?.prerequisiteIds.length ?? 0) > 0, idleSection: false,
-      activeLearned: false, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, answered, null) });
+    return openNodeRefusal({ conceptId, activeNodeId: TUTOR_SCENARIO_NODE.concept.id, roadmap: TUTOR_SCENARIO_ROADMAP,
+      locked: (concept?.prerequisiteIds.length ?? 0) > 0, idleSection: false, activeLearned: false, latest, quote: learnerRequest?.quote });
   };
   return { registry, offered, internalTools, readNode, openNode };
 }
