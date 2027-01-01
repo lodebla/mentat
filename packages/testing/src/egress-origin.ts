@@ -23,7 +23,9 @@ export interface TestHttpsOrigin {
   close(): Promise<void>;
 }
 
-function dnsAnswer(query: Buffer, hosts: Readonly<Record<string, string>>): Buffer {
+type Hosts = Readonly<Record<string, string | readonly string[]>>;
+
+function dnsAnswer(query: Buffer, hosts: Hosts): Buffer {
   const labels: string[] = [];
   let offset = 12;
   while (query[offset] !== 0) {
@@ -33,7 +35,7 @@ function dnsAnswer(query: Buffer, hosts: Readonly<Record<string, string>>): Buff
   }
   const address = hosts[labels.join('.').toLowerCase()];
   const type = query.readUInt16BE(offset + 1);
-  const answers = address !== undefined && type === 1 ? [address] : [];
+  const answers = address === undefined || type !== 1 ? [] : typeof address === 'string' ? [address] : address;
   const records = answers.map((ip) => {
     const record = Buffer.alloc(16);
     record.writeUInt16BE(0xc00c, 0);
@@ -57,7 +59,7 @@ function dnsAnswer(query: Buffer, hosts: Readonly<Record<string, string>>): Buff
  * A local HTTPS origin reachable through the egress checks: `hosts` maps names to IPv4 addresses the scripted DNS returns (a public
  * one is routed to this origin; an internal one stays internal and is refused by the checks). The certificate covers every name.
  */
-export async function createTestHttpsOrigin(hosts: Readonly<Record<string, string>>, handler: RequestListener): Promise<TestHttpsOrigin> {
+export async function createTestHttpsOrigin(hosts: Hosts, handler: RequestListener): Promise<TestHttpsOrigin> {
   const directory = mkdtempSync(join(tmpdir(), 'mentat-egress-origin-'));
   const keyPath = join(directory, 'origin.key');
   const certificatePath = join(directory, 'origin.pem');
@@ -74,7 +76,7 @@ export async function createTestHttpsOrigin(hosts: Readonly<Record<string, strin
   dns.on('message', (query, remote) => dns.send(dnsAnswer(query, hosts), remote.port, remote.address));
   dns.bind(0, '127.0.0.1');
   await once(dns, 'listening');
-  const routes = Object.fromEntries([...new Set(Object.values(hosts))].map((ip) => [`${ip}:443`, `127.0.0.1:${port}`]));
+  const routes = Object.fromEntries([...new Set(Object.values(hosts).flat())].map((ip) => [`${ip}:443`, `127.0.0.1:${port}`]));
   return {
     egress: { dnsServer: `127.0.0.1:${dns.address().port}`, routes, caCertificatesFile: certificatePath },
     close: async () => {

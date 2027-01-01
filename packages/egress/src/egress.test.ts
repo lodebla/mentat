@@ -286,6 +286,17 @@ describe('egressGet', () => {
     expect((await refusal(egressGet('https://data.example.test/a', { hostPolicy: allowAll, resolver, dialer }))).code).toBe('invalid_redirect');
   });
 
+  it('does not open a TLS connection if the deadline elapsed while resolving the host', async () => {
+    const controller = new AbortController();
+    const slow: Resolver = async () => {
+      controller.abort();
+      return [PUBLIC_A, PUBLIC_B];
+    };
+    const error = await refusal(egressGet('https://data.example.test/a', { hostPolicy: allowAll, resolver: slow, dialer, signal: controller.signal }));
+    expect(error.code).toBe('aborted');
+    expect(dials).toEqual([]);
+  });
+
   it('stops when the consumer aborts', async () => {
     const controller = new AbortController();
     controller.abort();

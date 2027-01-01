@@ -239,6 +239,7 @@ export async function egressRequest(input: string | URL, request: EgressRequest)
   for (;;) {
     const target = await approveUrl(next, request, context);
     const current = target.url.href;
+    if (request.signal?.aborted) throw new EgressError('aborted', current, 'The request was aborted.');
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(request.headers?.(target.url, context) ?? {})) {
       if (FORBIDDEN_REQUEST_HEADERS[name.toLowerCase()] !== true && name.toLowerCase() !== 'content-length') {

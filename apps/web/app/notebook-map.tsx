@@ -67,6 +67,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   }
 
   const sourceById = new Map(sources.map((source) => [source.sourceId, source]));
+  const byTitle = groupBy(sources, (source) => source.title);
   const repeats = repeatedQuotes(links);
   const bySource = groupBy(links, (link) => link.sourceId);
   const bySession = groupBy([...links].sort(bySeq), (link) => link.sessionId);
@@ -76,6 +77,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
 
   const row = (link: NotebookLink, side: 'source' | 'message') => {
     const source = sourceById.get(link.sourceId)!;
+    const bookmark = source.format === 'link';
     const id = `${link.entryId}-${link.start}`;
     const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.linkId}`;
     const repeat = repeats.get(link.linkId);
@@ -92,7 +94,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
           <blockquote id={quoteId} className="notebook-link-quote">{link.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>
           <NoteExcerpt link={link} />
           <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(link)}>
-            <Icon name="book" />Leggi il brano
+            <Icon name="book" />{bookmark ? 'Apri la scheda' : 'Leggi il brano'}
           </button>
         </div>
         <div className="notebook-link-message">
@@ -109,22 +111,26 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     );
   };
 
-  const sourceGroup = ({ sourceId, title, format, figures, recognized, searchable }: Source) => {
+  const sourceGroup = ({ sourceId, title, format, url, figures, recognized, searchable }: Source) => {
     const own = bySource.get(sourceId);
     const appunti = format === 'appunti';
+    const address = format === 'link' && url
+      ? byTitle.get(title)!.length > 1 ? url.slice('https://'.length) : new URL(url).host
+      : null;
     const headingId = `${base}-s-${sourceId}`;
     return (
       <li key={sourceId} className="notebook-group" data-format={format}>
         <div className="notebook-group-head">
           <h3 id={headingId} className="notebook-group-title">
             <Icon name={appunti ? 'book' : 'archive'} />
-            <span>{title}</span>
+            <span>{title}{address && <span className="notebook-group-count"> · {address}</span>}</span>
           </h3>
-          {!appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
+          {address ? <span className="notebook-group-count">Solo link · pagina non importata</span>
+            : !appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
             : !figures ? 'Testo cercabile' : recognized === figures ? 'Testo delle immagini cercabile'
               : recognized ? `Testo cercabile in ${recognized} immagini su ${figures}` : 'Solo il testo originale è cercabile'}</span>}
           <button type="button" className="small notebook-group-open" data-testid={`notebook-source-${sourceId}`} aria-describedby={headingId} onClick={() => onSource(sourceId)}>
-            <Icon name="arrowRight" />Apri la fonte
+            <Icon name="arrowRight" />{address ? 'Apri la scheda' : 'Apri la fonte'}
           </button>
         </div>
         {own && <Connections id={sourceId} label={plural(own.length, 'collegamento', 'collegamenti')}>

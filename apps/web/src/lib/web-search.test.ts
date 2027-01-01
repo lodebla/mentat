@@ -25,6 +25,17 @@ describe('validWebQuery', () => {
     expect(approvedWords('HTTP RFC 9110')).toBe('http rfc 9110');
   });
 
+  it.each(['contatto 333 123 4567', 'contatto ٣٣٣ ١٢٣ ٤٥٦٧', 'contatto 333 333 333', 'contatto 333-123-4567', 'codice １２３４５'])('rejects grouped or long numbers before authorisation as well as dispatch: %s', (query) => {
+    expect(approvedWords(query)).toBeNull();
+    expect(validWebQuery(query)).toBe(false);
+  });
+
+  it('keeps distinct technical terms and short ranges usable', () => {
+    expect(approvedWords('C++ C# HTTP RFC 9110 HTTP')).toBe('c++ c# http rfc 9110');
+    expect(approvedWords('guerra 1914 1918')).toBe('guerra 1914 1918');
+    expect(validWebQuery('guerra 1914 1918')).toBe(true);
+  });
+
   it.each([
     'derivata pendenza tangente', 'teorema di Pitagora esempi', "l'integrale definito", 'eventi JavaScript', 'guerra 1914 1918', 'TCP/IP livelli', 'h2o legami',
   ])('accepts the topical query «%s»', (query) => {

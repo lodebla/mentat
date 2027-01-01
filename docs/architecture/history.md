@@ -1,8 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-12-26
 lastUpdated: 2027-01-01
-lastUpdated: 2026-12-29
 knowledge:
   - observed
 ---

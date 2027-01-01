@@ -1,5 +1,4 @@
 ---
-lastUpdated: 2026-12-21
 lastUpdated: 2026-12-31
 ---
 

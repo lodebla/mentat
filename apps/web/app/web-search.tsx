@@ -3,7 +3,8 @@
 import { useContext, useRef, useState } from 'react';
 import type { ProjectSnapshot, SetWebSearchRequest, WebResource, WebSearchIssue } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
-import { NotebookContext } from './notebook-context';
+import { citationPath, CurrentCitation, NotebookContext } from './notebook-context';
+import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
 import { Spinner } from './ui';
 import { approvedWords } from '../src/lib/public-search-terms';
@@ -22,8 +23,9 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
   const pending = useRef<SetWebSearchRequest | null>(null);
   if (!setting) return null;
   const { provider, version, enabled } = setting;
-  const words = draft?.projectId === projectId && draft.version === version ? draft.text : setting.publicTerms ?? snapshot.topic;
+  const words = draft?.projectId === projectId && draft.version === version ? draft.text : setting.publicTerms ?? '';
   const publicTerms = approvedWords(words);
+  const invalid = Boolean(words.trim()) && !publicTerms;
 
   async function save(want: boolean) {
     if (busy) return;
@@ -36,21 +38,32 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
     pending.current = command;
     setBusy(true);
     setMessage('');
-    let conflict = false;
+    const uncertain = want
+      ? 'Non posso confermare l’attivazione. La ricerca potrebbe essere attiva. Ricarica il progetto per controllare.'
+      : 'Non posso confermare la revoca. La ricerca potrebbe essere ancora attiva. Riprova o ricarica il progetto.';
     try {
+      let conflict = false;
       try {
         await client.setWebSearch(projectId, command);
       } catch (error) {
-        if (!(error instanceof MentatApiError && error.status === 409)) throw error;
-        conflict = true;
+        // A missing receipt is not a rejection: check the server before asking to retry the same command.
+        conflict = error instanceof MentatApiError && error.status === 409;
       }
       const current = await client.getProject(projectId);
-      if (!want && !conflict && current.webSearch?.version === version + 1) setDraft({ projectId, version: version + 1, text: words });
       onReload(current);
+      const saved = current.webSearch;
+      if (!conflict && saved?.provider === provider && saved.version === version) {
+        setMessage(uncertain);
+        return;
+      }
       pending.current = null;
-      if (conflict) setMessage('La preferenza è cambiata altrove. Controlla lo stato aggiornato prima di riprovare.');
+      if (conflict || saved?.provider !== provider || saved.version !== version + 1 || saved.enabled !== want || saved.publicTerms !== allowed) {
+        setMessage('La preferenza è cambiata altrove. Controlla lo stato aggiornato prima di riprovare.');
+      } else if (!want) {
+        setDraft({ projectId, version: saved.version, text: words });
+      }
     } catch {
-      setMessage('Non posso confermare la modifica. Riprova o ricarica il progetto.');
+      setMessage(uncertain);
     } finally {
       setBusy(false);
     }
@@ -58,6 +71,7 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
 
   const host = hostOf(provider);
   const hintId = `web-search-hint-${projectId}`;
+  const invalidId = `web-search-invalid-${projectId}`;
   return <section className="search-exclusion web-search" aria-label={`Ricerca web per ${snapshot.topic}`} aria-busy={busy || undefined}>
     <div className="search-exclusion-row">
       <label className="search-exclusion-label">
@@ -68,14 +82,17 @@ export function WebSearchSettings({ snapshot, client, onReload }: { snapshot: Pr
       {busy && <Spinner label="Salvataggio in corso" />}
     </div>
     <p className="search-exclusion-hint" id={hintId}>
-      Il Tutor può cercare solo con queste parole e i filtri di ricerca. Le invia a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
-      {enabled ? ' Disattiva per cambiare le parole o fermare le ricerche.' : ' Prima di attivare, togli i dati privati.'}
+      Per questo progetto il Tutor può inviare fino a 12 parole dell’elenco e i filtri di ricerca a <span className="web-search-host">{host}</span> e ai motori che usa, senza chiedertelo ogni volta.
+      {enabled ? ' Disattiva per fermare le nuove ricerche o cambiare le parole.' : ' Scegli solo parole che puoi rendere pubbliche.'}
     </p>
     <label className="web-search-terms">Parole pubbliche
-      <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words}
+      <textarea rows={2} maxLength={960} readOnly={enabled} disabled={busy} value={words} placeholder="Esempio: particelle alfa Rutherford"
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${hintId} ${invalidId}` : hintId}
         onChange={(event) => setDraft({ projectId, version, text: event.currentTarget.value })} />
     </label>
-    {!enabled && !publicTerms && <p className="search-exclusion-hint">Scrivi fino a 96 parole separate da spazi, senza virgolette, indirizzi, link o codici. Separa le sigle dai numeri, per esempio RFC 9110.</p>}
+    {invalid && <p className="web-search-error" id={invalidId}>
+      {enabled ? 'Disattiva la ricerca e correggi l’elenco. ' : ''}Usa fino a 96 parole separate da spazi, senza indirizzi, link, telefoni o codici. Separa le sigle dai numeri, per esempio RFC 9110.
+    </p>}
     {message && <p role="alert" className="web-search-error">{message}</p>}
   </section>;
 }
@@ -110,9 +127,9 @@ const normal = (text: string) => text.trim().toLocaleLowerCase('it').replace(/[.
 
 /** The pages the Tutor found on the web for one of its messages: external links, never part of the Tutor's text or of the Notebook until saved. */
 const issues: Record<WebSearchIssue, string> = {
-  refused: 'Ricerca non inviata. Servono un obiettivo attivo e parole autorizzate nella roadmap del progetto.',
-  empty: 'Nessun link pertinente trovato sul web.',
-  unavailable: 'Ricerca web non disponibile per questa risposta.',
+  refused: 'Ricerca non inviata. Controlla le parole pubbliche e il consenso nella roadmap del progetto.',
+  empty: 'Nessun link pertinente tra i risultati di questa ricerca.',
+  unavailable: 'Ricerca web non disponibile. La richiesta potrebbe essere già arrivata al motore.',
 };
 
 export function WebSuggestions({ entry }: { entry: { entryId: string; webResources?: WebResource[]; webSearchIssue?: WebSearchIssue } }) {
@@ -120,39 +137,63 @@ export function WebSuggestions({ entry }: { entry: { entryId: string; webResourc
   return entry.webSearchIssue ? <p className="tutor-note">{issues[entry.webSearchIssue]}</p> : null;
 }
 
-function WebResources({ entryId, resources }: { entryId: string; resources: WebResource[] }) {
-  const notes = useContext(NotebookContext);
-  const [saving, setSaving] = useState<string | null>(null);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  // Confirmed by a receipt: told apart from what the Notebook shows only while the Notebook could not be reloaded.
-  const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
-  const shown = resources.filter((resource) => safeHttps(resource.url)).slice(0, 2);
-  if (!shown.length) return null;
-  const linked = notes?.byEntry.get(entryId)?.filter((link) => link.clipped);
+function SaveBookmark({ entryId, resource, existing }: { entryId: string; resource: WebResource; existing: boolean }) {
+  const notes = useContext(NotebookContext)!;
+  const [status, setStatus] = useState<'idle' | 'pending' | 'confirmed'>('idle');
+  const [error, setError] = useState('');
+  // One intent per mounted button. A later save after removal must not replay the old receipt.
+  const retry = useRef<string | null>(null);
 
-  async function bookmark(resource: WebResource) {
-    if (!notes) return;
-    setSaving(resource.resourceId);
-    setErrors((previous) => ({ ...previous, [resource.resourceId]: '' }));
+  async function save() {
+    setStatus('pending');
+    setError('');
+    const commandId = retry.current ?? newCommandId();
+    retry.current = null;
     try {
-      await notes.change({ action: 'bookmark', entryId, resourceId: resource.resourceId });
-      setConfirmed((previous) => new Set(previous).add(resource.resourceId));
+      await notes.change({ action: 'bookmark', entryId, resourceId: resource.resourceId }, commandId);
+      setStatus('confirmed');
     } catch (reason) {
-      setErrors((previous) => ({ ...previous, [resource.resourceId]: reason instanceof MentatApiError && reason.status < 500
-        ? reason.status === 409 ? 'Il Notebook era cambiato nel frattempo: ora è aggiornato. Riprova.' : reason.message
-        : 'Link non salvato nel Notebook. Riprova.' }));
-    } finally {
-      setSaving(null);
+      if (reason instanceof MentatApiError && reason.status < 500) {
+        setError(reason.status === 409 ? 'Il Notebook è cambiato. Controlla la scheda prima di riprovare.' : reason.message);
+      } else {
+        retry.current = commandId;
+        await notes.refresh();
+        setError('Salvataggio non confermato. Controlla il Notebook o riprova.');
+      }
+      setStatus('idle');
     }
   }
 
+  const saving = status === 'pending';
+  if (status === 'confirmed' && notes.error) return <span className="web-resource-saved" role="status" data-testid={`web-saved-${resource.resourceId}`}>
+    <Icon name="check" />Link salvato, ma il Notebook non si è aggiornato.
+    <button type="button" className="small" data-testid={`web-refresh-${resource.resourceId}`} onClick={() => void notes.refresh()}>Aggiorna</button>
+  </span>;
+  const action = existing ? 'Collega questo messaggio' : 'Salva link nel Notebook';
+  return <>
+    {existing && <span>Link già nel Notebook</span>}
+    <button type="button" className="small" data-testid={`web-save-${resource.resourceId}`} disabled={saving}
+      aria-busy={saving || undefined} aria-label={`${action}: ${resource.title} (${resource.source})`} onClick={() => void save()}>
+      {saving ? <Spinner /> : <Icon name="book" />}{action}
+    </button>
+    {error && <span role="alert" className="web-resource-error">{error}</span>}
+  </>;
+}
+
+function WebResources({ entryId, resources }: { entryId: string; resources: WebResource[] }) {
+  const notes = useContext(NotebookContext);
+  const current = useContext(CurrentCitation);
+  const shown = resources.filter((resource) => safeHttps(resource.url)).slice(0, 2);
+  if (!shown.length) return null;
+  const linked = notes?.byEntry.get(entryId);
+
   const headingId = `web-resources-${entryId}`;
   return <section className="web-resources" aria-labelledby={headingId} data-testid={`web-resources-${entryId}`}>
-    <p className="web-resources-heading" id={headingId}><Icon name="search" />Dal web · pagine non verificate dal Tutor</p>
+    <p className="web-resources-heading" id={headingId}><Icon name="search" />Dal web · il Tutor non ha letto le pagine</p>
     <ul>
       {shown.map((resource) => {
-        const saved = linked?.some((link) => notes?.data?.sources.some((s) => s.sourceId === link.sourceId && s.format === 'link' && s.url === resource.url));
-        const error = errors[resource.resourceId];
+        const sourceId = notes?.bookmarks.get(resource.url);
+        const saved = sourceId && linked?.find((link) => link.clipped && link.sourceId === sourceId);
         const meta = [TYPE_LABEL[resource.contentType], resource.source || hostOf(resource.url),
           resource.estimatedDuration != null && resource.estimatedDuration > 0 ? durationLabel(resource.estimatedDuration) : null,
           resource.language ? languageLabel(resource.language) : null].filter(Boolean).join(' · ');
@@ -167,15 +208,14 @@ function WebResources({ entryId, resources }: { entryId: string; resources: WebR
           <p className="web-resource-meta">{meta}</p>
           {reason && <p className="web-resource-why">{reason}</p>}
           {showTarget && <p className="web-resource-target">Obiettivo: {target}</p>}
-          {notes && !saved && <div className="web-resource-actions">
-            {confirmed.has(resource.resourceId) && notes.error
-              ? <span className="web-resource-saved" data-testid={`web-saved-${resource.resourceId}`}><Icon name="check" />Link salvato, ma il Notebook non si è aggiornato.
-                <button type="button" className="small" data-testid={`web-refresh-${resource.resourceId}`} onClick={() => void notes.refresh()}>Aggiorna</button></span>
-              : <button type="button" className="small" data-testid={`web-save-${resource.resourceId}`} disabled={saving !== null}
-                aria-busy={saving === resource.resourceId || undefined} onClick={() => void bookmark(resource)}>
-                {saving === resource.resourceId ? <Spinner /> : <Icon name="book" />}Salva link nel Notebook
-              </button>}
-            {error && <span role="alert" className="web-resource-error">{error}</span>}
+          {notes && <div className="web-resource-actions">
+            {saved ? <>
+              <span role="status" className="web-resource-saved"><Icon name="check" />Link salvato</span>
+              <a className="notebook-citation" href={`${workspaceHash(notes.projectId, 'notebook')}/${citationPath(saved)}`}
+                aria-current={current?.linkId === saved.linkId ? 'location' : undefined} ref={current?.linkId === saved.linkId ? current.reveal : undefined}
+                data-testid={`notebook-citation-${entryId}-clip-${resource.resourceId}`}
+                aria-label={`Apri nel Notebook: ${resource.title} (${resource.source})`}>Apri nel Notebook</a>
+            </> : <SaveBookmark entryId={entryId} resource={resource} existing={!!sourceId} />}
           </div>}
         </li>;
       })}

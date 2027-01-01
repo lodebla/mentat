@@ -1,7 +1,5 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-30
-lastUpdated: 2026-12-29
 lastUpdated: 2026-12-31
 knowledge:
   - intent
@@ -398,7 +396,7 @@ Se cade la connessione, riapri la proposta nella stessa scheda. Puoi ritentare l
 
 **Ricerca web del Tutor.** Per offrire l’opzione, imposta `MENTAT_WEB_SEARCH_ORIGIN` sull’origine HTTPS pubblica di un’istanza [SearXNG](https://docs.searxng.org/dev/search_api.html) con `json` tra i formati di ricerca abilitati. Non aggiungere `/search`, porte non standard o credenziali. Il Tutor non cerca nulla per impostazione iniziale. Il learner autorizza il motore indicato nella roadmap del singolo progetto. La preferenza non vale per un’altra origine; il ripristino di un backup richiede un nuovo consenso.
 
-Prima di attivare la ricerca, controlla il campo **Parole pubbliche**. Il titolo del progetto è solo una proposta: puoi sostituirlo con gli argomenti da cercare. Il Tutor sceglie fino a 12 parole dall’elenco, senza conferme a ogni invio. Per cambiare l’elenco, disattiva la ricerca e riattivala dopo la modifica. Se nessuna parola è adatta, la chat continua senza inviarne altre.
+Nel campo **Parole pubbliche** scrivi solo gli argomenti che vuoi rendere pubblici per questo progetto. Il titolo non viene inserito automaticamente. Separa le parole con spazi, per esempio `HTTP RFC 9110`. Puoi indicarne fino a 96. Attiva **Ricerca web del Tutor**: il Tutor può scegliere fino a 12 di queste parole per ricerca, nell’ordine indicato, senza chiedertelo a ogni invio. Disattiva la ricerca per modificare l’elenco. Se la revoca non è confermata, controlla lo stato prima di proseguire.
 
 **Simulazioni e animazioni.** Il Tutor le richiede solo quando i blocchi e i grafici del catalogo non bastano. Senza `MENTAT_LAB_ORIGIN` restano disponibili il catalogo e la descrizione delle simulazioni già salvate. Per attivarle, configura il ruolo `artifact_generator` e due nomi HTTPS distinti, ad esempio `MENTAT_PUBLIC_URL=https://studio.example.org` e `MENTAT_LAB_ORIGIN=https://laboratorio.example.net` (solo origine, senza slash finale). Non usare cookie condivisi. Inoltra solo `GET /mentat-lab` e `GET /mentat-code` dell’host del laboratorio alla porta `127.0.0.1:3001` di Compose (`MENTAT_LAB_PORT` per scegliere una diversa porta locale), conservando `Host`, CSP e gli altri header della risposta. Non inoltrare il laboratorio alla porta dell’app. Il container include Chromium; fuori da Docker esegui `pnpm --filter @mentat/worker exec playwright install --with-deps --only-shell chromium`.
 
@@ -411,6 +409,12 @@ La pagina e l’immagine si caricano soltanto quando il laboratorio è visibile.
 «Salva copia» conserva file e tappa nella sessione. «Ricomincia» sostituisce la copia con i file iniziali. Per un chiarimento, seleziona le righe e scegli «Chiedi al Tutor». Senza selezione, includere il file è facoltativo. Controlla da quale file viene il risultato prima di spuntarlo. Con «Aggiorna riferimento» scegli di nuovo tappa, righe e risultati disponibili senza riscrivere la domanda. Controlla la bozza e aggiungila alla chat: solo «Invia» la condivide con il Tutor. Non condividere segreti o dati privati.
 
 Quando il Tutor cerca, invia parole chiave, lingua ed eventuali filtri al motore e ai servizi che questo interroga. Anche una frase breve può rivelare informazioni personali. Mentat seleziona fino a due link HTTPS sulla base dei metadati, senza aprire le pagine. La chat mostra il motivo della scelta e l’obiettivo. «Salva link nel Notebook» conserva il collegamento e il rimando al messaggio, non copia il sito. Disattivare la ricerca interrompe gli invii futuri ma non cancella la chat né i link salvati.
+
+Nel Notebook, «Solo link» identifica una scheda, non una pagina importata. Puoi riaprire il sito o tornare al messaggio che ha suggerito la risorsa. Se il Tutor propone di nuovo lo stesso indirizzo, «Collega questo messaggio» aggiunge il rimando alla scheda esistente. Il Tutor può ritrovarne il titolo e le tue eventuali note, non il testo del sito. Né il salvataggio né l’apertura indicano che hai imparato il contenuto.
+
+Se manca la conferma, controlla il Notebook. Puoi riprovare senza creare un doppione. Se invece il link è già salvato ma il Notebook non si è aggiornato, «Aggiorna» rilegge l’elenco senza risalvare.
+
+«Ricerca non inviata» significa che Mentat non ha trasmesso la domanda al motore. «Ricerca web non disponibile» non esclude che il motore l’abbia ricevuta. Se manca la risposta, Mentat non reinvia la domanda a un altro indirizzo dello stesso motore dopo la connessione. Se non seleziona link, non significa che sul web manchino risorse. Trovare un link non equivale a leggerlo o a verificare la spiegazione.
 
 La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio legge tutti i prerequisiti e le proiezioni pedagogiche dallo snapshot, non dagli archi visibili.
 

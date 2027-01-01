@@ -14,10 +14,11 @@ interface ProjectNotes {
   data: Notebook | null;
   current: boolean;
   byEntry: Map<string, NotebookLink[]>;
-  titles: Map<string, string>;
+  sources: Map<string, Notebook['sources'][number]>;
+  bookmarks: Map<string, string>;
   error: string;
   refresh: () => Promise<void>;
-  change: (change: NotebookChange) => Promise<CompletedReceipt>;
+  change: (change: NotebookChange, commandId?: string) => Promise<CompletedReceipt>;
 }
 
 export const NotebookContext = createContext<ProjectNotes | null>(null);
@@ -53,17 +54,18 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
     if (snapshot.status === 'ready') void refresh();
   }, [snapshot.status, refresh, lastEntry, lastPreparation, revision]);
   const retry = useRef<{ change: NotebookChange; commandId: string } | null>(null);
-  const change = useCallback(async (change: NotebookChange) => {
-    const previous = retry.current;
-    const request = previous && JSON.stringify(previous.change) === JSON.stringify(change) ? previous : { change, commandId: newCommandId() };
+  const change = useCallback(async (change: NotebookChange, commandId?: string) => {
+    // A caller tracking its own intent (one per web result) must not reuse another control's retry.
+    const previous = !commandId && retry.current;
+    const request = previous && JSON.stringify(previous.change) === JSON.stringify(change) ? previous : { change, commandId: commandId ?? newCommandId() };
     try {
       const receipt = await client.updateNotebook(projectId, request);
-      retry.current = null;
+      if (!commandId) retry.current = null;
       await refresh();
       return receipt;
     } catch (reason) {
       if (!(reason instanceof MentatApiError) || reason.status >= 500) {
-        retry.current = request;
+        if (!commandId) retry.current = request;
         if (change.action === 'save') void refresh();
       } else if (reason.status === 409 || (reason.status === 404 && (change.action === 'mark' || change.action === 'reattach'))) void refresh();
       throw reason;
@@ -76,8 +78,13 @@ export function ProjectNotebook({ snapshot, client, revision, children }: {
       if (links) links.push(link);
       else byEntry.set(link.entryId, [link]);
     }
-    const titles = new Map(data?.sources.map((item) => [item.sourceId, item.title]));
-    return { data, current, projectId, change, error, refresh, byEntry, titles };
+    const sources = new Map<string, Notebook['sources'][number]>();
+    const bookmarks = new Map<string, string>();
+    for (const source of data?.sources ?? []) {
+      sources.set(source.sourceId, source);
+      if (source.format === 'link' && source.url) bookmarks.set(source.url, source.sourceId);
+    }
+    return { data, current, projectId, change, error, refresh, byEntry, sources, bookmarks };
   }, [data, current, projectId, change, error, refresh]);
   return <NotebookContext.Provider value={value}>{children}</NotebookContext.Provider>;
 }
@@ -104,12 +111,13 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
   const render = (items: NotebookLink[]) => {
     if (!items.length) return null;
     const citations = items.map((link, index) => {
-      const title = notes.titles.get(link.sourceId)!;
+      const { title, format } = notes.sources.get(link.sourceId)!;
+      const bookmark = format === 'link';
       const quote = link.quote.replaceAll('\uFFFC', '[immagine]');
       const selected = current?.linkId === link.linkId;
       const picture = !link.clipped && link.image;
       const label = link.clipped ? 'Salvato in' : link.explanation ? 'Brano non allegato a questa spiegazione' : link.author === 'learner' ? 'Brano inviato'
-        : link.via === 'selection' ? 'Immagine indicata da te' : link.via ? 'Ricerca del Tutor' : 'Collegamento precedente';
+        : bookmark ? 'Scheda del link' : link.via === 'selection' ? 'Immagine indicata da te' : link.via ? 'Ricerca del Tutor' : 'Collegamento precedente';
       return <div key={link.linkId} className={picture ? 'nb-illustration' : 'notebook-reference'}>
         {picture && <PictureLink projectId={notes.projectId} linkId={link.linkId} label={picture.label} title={title} />}
         <div>
@@ -119,7 +127,7 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
             <Icon name="link" /><span>{items.length > 1 && `${index + 1}. `}{label} · {title}{picture && ` · ${picture.label}`}</span>
           </a>
           {picture && picture.recognized && <span>Testo riconosciuto (OCR)</span>}
-          {link.author === 'tutor' && !link.clipped && link.quote !== '\uFFFC' && <q>{quote}</q>}
+          {link.author === 'tutor' && !link.clipped && !bookmark && link.quote !== '\uFFFC' && <q>{quote}</q>}
           <NoteExcerpt link={link} />
         </div>
       </div>;
@@ -133,7 +141,8 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
       {citations}
     </details>;
   };
-  return <>{render(links.filter((link) => !link.clipped))}{render(links.filter((link) => link.clipped))}</>;
+  // The save confirmation opens its own resource directly in WebSuggestions.
+  return <>{render(links.filter((link) => !link.clipped))}{render(links.filter((link) => link.clipped && notes.sources.get(link.sourceId)?.format !== 'link'))}</>;
 }
 
 function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; entryId?: string; testId: string; children: ReactNode }) {

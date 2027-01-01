@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { explainAnswer, startProvider, type ProviderAnswer, type StudyProvider } from './e2e/support/fixtb-study';
@@ -101,11 +102,22 @@ describe('Risorse esterne del Tutor', () => {
     expect(page.text).not.toContain('cambia nodo');
     const fromBook = await send({ name: 'search_notebook', args: { query: 'particelle' } });
     expect(requests[fromBook.offset + 1]).toContain('Particelle alfa: una dimostrazione');
+    expect(requests[fromBook.offset + 1]).not.toContain(webUrl);
+    expect(requests[fromBook.offset + 1]).toMatch(/pagina non importata/i);
     expect(fromBook.entry.webResources).toBeUndefined();
     await client.setWebSearch(id, preference(false, 1));
     await expect(client.setWebSearch(id, preference(true, 1))).rejects.toMatchObject({ status: 409 });
     await client.setWebSearch(id, grant);
     expect(offered((await send()).offset)).not.toContain('web_search');
+    const start = page.text.indexOf(webUrl);
+    const passage = { sourceId: page.sourceId, version: page.version, start, end: start + webUrl.length };
+    await client.updateNotebook(id, { commandId: newCommandId(), change: { action: 'mark', kind: 'note', passage, note: 'Controllare la deviazione nel rivelatore.' } });
+    const annotated = await send({ name: 'search_notebook', args: { query: 'rivelatore' } });
+    expect(requests[annotated.offset + 1]).toContain('Controllare la deviazione nel rivelatore.');
+    expect(requests[annotated.offset + 1]).not.toContain(webUrl);
+    expect((await client.getNotebook(id)).links).toContainEqual(expect.objectContaining({
+      ...passage, entryId: annotated.entry.entryId, quote: webUrl, markId: expect.any(String),
+    }));
     expect(search.requests).toHaveLength(1);
     await environment.runCli(['erase', '--session', sessionId]);
     expect((await client.getNotebook(id)).links).toEqual([]);
@@ -146,6 +158,35 @@ describe('Risorse esterne del Tutor', () => {
     expect(moved.entry.webResources?.[0]?.url).toBe(webUrl);
     expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(Array(4).fill('particelle alfa'));
   }, 150_000);
+
+  it('non ripete la POST su un altro indirizzo dopo la ricezione, neanche se il modello riprova', async () => {
+    const { id, send } = await project('Due indirizzi');
+    await client.setWebSearch(id, preference(true, 0, 'interruzione particelle alfa'));
+    const before = search.requests.length;
+    const { entry } = await send({ ...query, args: { ...query.args, query: 'interruzione' } }, query);
+    expect(entry.webSearchIssue).toBe('unavailable');
+    expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(['interruzione']);
+    expect((await send(query)).entry.webResources?.[0]?.url).toBe(webUrl);
+  }, 120_000);
+
+  it('non attende lo sblocco di una preferenza in modifica per eseguire una ricerca tardiva', async () => {
+    const { id, send } = await project('Preferenza in modifica');
+    await client.setWebSearch(id, preference(true, 0));
+    const { pool } = createDatabase(environment.databaseUrl);
+    const lock = await pool.connect();
+    const before = search.requests.length;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM project_web_search WHERE project_id=$1 FOR UPDATE', [id]);
+      expect((await send(query)).entry.webSearchIssue).toBe('refused');
+      expect(search.requests).toHaveLength(before);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+      await pool.end();
+    }
+    expect((await send(query)).entry.webResources?.[0]?.url).toBe(webUrl);
+  }, 120_000);
 
   it.each([false, true])('una revoca dopo l’offerta dello strumento impedisce l’uscita anche se il consenso viene poi rinnovato: %s', async (renew) => {
     const { id, send } = await project('Revoca');

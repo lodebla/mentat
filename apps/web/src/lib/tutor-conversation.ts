@@ -24,7 +24,7 @@ import { notebookRaster } from './notebook-raster';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorPlainText } from '../../app/tutor-markdown';
-import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, tutorWebResource, unknownTargetRefusal, type TutorQuestionFact } from './tutor-context';
+import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorNotebookHit, tutorPreparationContext, tutorPretestRead, tutorTurnContext, tutorWebResource, unknownTargetRefusal, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
 import type { CodeCitation, CriticFocus, IsolatedTutorChoice, ProviderSimulationOutcome, RephraseChoice } from '@mentat/contract';
 import { challengeTurn, contrastTurn, simplifyTurn, teachBackTurn, workedExampleTurn, type IsolatedTutorTurn } from '@mentat/llm';
@@ -434,7 +434,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
       search_notebook: (args: unknown) => recordRead(NOTEBOOK_READ_SOURCE, async () => {
         const hits = await searchNotebook(pool, { accountId: turn.account_id, projectId: turn.project_id, turnId, query: (args as SearchNotebookArgs).query });
         notebookReads.push(...hits);
-        return hits;
+        return hits.map(tutorNotebookHit);
       }, false),
     } : {};
     const internalTools = hasSources ? {

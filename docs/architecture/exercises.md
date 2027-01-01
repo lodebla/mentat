@@ -1,8 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-12-30
 lastUpdated: 2027-01-01
-lastUpdated: 2026-12-28
 knowledge:
   - intent
   - observed

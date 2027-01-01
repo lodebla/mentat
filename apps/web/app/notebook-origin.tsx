@@ -4,6 +4,7 @@ export function linkOrigin(link: NotebookLink, format: NotebookDocument['format'
   if (link.clipped) return format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor';
   if (link.explanation) return 'Tua spiegazione';
   if (link.author === 'learner') return 'Tua domanda';
+  if (format === 'link') return 'Scheda del link';
   if (link.via === 'selection') return 'Immagine indicata da te';
   return link.via ? 'Consultata dal Tutor' : 'Collegamento precedente';
 }

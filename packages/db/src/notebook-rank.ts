@@ -144,7 +144,11 @@ export function rankNotebook(hits: readonly NotebookHit[], query: string, limit:
   const taken = new Set<string>();
   for (const { hit } of scored) if (hit.markId) taken.add(passage(hit));
   const ranked: NotebookHit[] = [];
-  for (const { hit } of scored) {
+  for (const { hit: match } of scored) {
+    // One saved link can span many chunks. Cite its title once, but keep a personal note's own anchor.
+    const hit = match.format === 'link' && !match.markId
+      ? { ...match, start: 0, end: match.title.length, text: match.title }
+      : match;
     const key = hit.markId ?? passage(hit);
     if (taken.has(key)) continue;
     taken.add(key);

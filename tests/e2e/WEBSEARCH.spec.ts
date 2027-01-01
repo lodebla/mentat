@@ -46,9 +46,21 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
     await expect(chat.getByText(/Obiettivo: Alfa 1/)).toBeVisible();
     await link.scrollIntoViewIfNeeded();
     await shot('risultati');
-    await chat.getByTestId(/^web-save-/).click();
-    const saved = chat.getByTestId(/^notebook-citation-.*-clip-0$/);
-    await expect(saved).toHaveText('Particelle alfa: una dimostrazione');
+    const save = chat.getByRole('button', { name: /Salva link nel Notebook: Particelle alfa/ });
+    const commands: string[] = [];
+    await page.route('**/commands/update_notebook', async (route) => {
+      commands.push(route.request().postDataJSON().commandId);
+      if (commands.length === 1) await route.abort('failed');
+      else await route.continue();
+    });
+    await save.click();
+    await expect(chat.getByRole('alert')).toContainText('Salvataggio non confermato');
+    await save.click();
+    const saved = chat.getByRole('link', { name: /Apri nel Notebook: Particelle alfa/ });
+    await expect(saved).toBeVisible();
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toBeTruthy();
+    expect(commands[1]).toBe(commands[0]);
     await page.reload();
     await expect(saved).toBeVisible();
     await expect(chat.getByTestId(/^web-save-/)).toHaveCount(0);
@@ -59,7 +71,7 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
     await page.setViewportSize({ width: 1360, height: 900 });
     await chat.getByLabel('Messaggio al Tutor').fill('Hai una seconda dimostrazione?');
     await chat.getByTestId('tutor-send').click();
-    await expect(chat.getByText('Ricerca web non disponibile per questa risposta.')).toBeVisible({ timeout: 30_000 });
+    await expect(chat.getByText(/richiesta potrebbe .*arrivata al motore/i)).toBeVisible({ timeout: 30_000 });
     await expect(link).toHaveCount(1);
     await shot('motore-non-disponibile');
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
@@ -69,6 +81,7 @@ test('dalla ricerca autorizzata alla fonte e alla chat, anche dopo la revoca', a
     await saved.click();
     await expect(page.getByTestId('notebook-origin')).toHaveAttribute('href', webUrl);
     await expect(page.getByTestId('notebook-reader-text')).toContainText('Solo collegamento');
+    await expect(page.getByTestId('notebook-origin')).toHaveText('Apri il sito');
     await expect(chat.locator('[data-notebook-target]')).toContainText('direzione del fascio');
     await shot('ritorno');
     expect(search.requests.map((request) => request.fields.q)).toEqual([query.args.query, query.args.query]);

@@ -45,16 +45,16 @@ export async function searchForTurn(pool: Pool, input: {
 }, args: WebSearchArgs): Promise<WebRead> {
   const { target, state, signal, now, provider } = input;
   if (!target || !validWebQuery(args.query)) return { webSearchIssue: 'refused' };
-  // Only consent is locked across the bounded request: stop and chat commands can still run. A revocation
-  // committed after the tool was offered but before it is used wins, even after another opt-in.
+  // Keep the grant stable until the search ends. If a writer already holds it, refuse this attempt:
+  // waiting for an edit to roll back could send a late query on an old permission.
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const grant = await client.query<{ public_terms: string }>(`SELECT g.public_terms FROM project_web_search g JOIN projects p ON p.id = g.project_id
       JOIN tutor_turns t ON t.project_id = p.id AND t.account_id = p.account_id AND t.activation_version = p.activation_version
       JOIN learning_sessions s ON s.id = t.session_id AND s.status = 'active'
-      JOIN accounts a ON a.id = t.account_id AND a.deactivated_at IS NULL
-      WHERE g.project_id = $1 AND g.provider = $2 AND g.version = $3 AND t.id = $4 AND t.status = 'running' FOR SHARE OF g`,
+      JOIN accounts a ON a.id = t.account_id AND a.deactivated_at IS NULL AND NOT a.password_change_required
+      WHERE g.project_id = $1 AND g.provider = $2 AND g.version = $3 AND t.id = $4 AND t.status = 'running' FOR SHARE OF g SKIP LOCKED`,
     [input.projectId, provider, input.version, input.turnId]);
     if (!grant.rowCount || provider !== webSearchOrigin()) return { webSearchIssue: 'refused' };
     // The Tutor selects words; it cannot supply the bytes sent to SearXNG, even from a short private note or a history read.
