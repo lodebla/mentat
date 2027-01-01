@@ -13,7 +13,8 @@ test('returning from help finds the chosen question, even across a reload, witho
   const answers = [ask(first), explainAnswer('Il primario invia il registro alla replica.'), ask(second), workedAnswer,
     ask('Da dove vuoi riprendere?'),
     explainAnswer('Riparti dal registro delle scritture.'),
-    explainAnswer('Esatto, manca ancora quella scrittura.'),
+    // Only the Tutor's verdict closes a question.
+    { name: 'explain', args: { conceptId: 'a', intent: 'Confermare', previousAnswer: 'correct', presentation: { message: 'Esatto, manca ancora quella scrittura.' } } },
     ...[beta, 'Una copia può restare indietro.'].map((message) => ({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message } } })),
     ask('Quale nodo accetta le scritture?'),
     { name: 'explain', args: { conceptId: 'a', intent: 'Collegare', presentation: { message: 'Il primario ordina le scritture. Chi legge il registro?' }, question: 'Chi legge il registro?' } },
