@@ -7,7 +7,7 @@ import { Icon } from './icons';
 import { NotebookContext } from './notebook-context';
 import { blocksLesson, lesson, selectionProblem, startLesson, type Comparison, type Picked } from './notebook-lesson';
 import { providerLabel } from './provider-labels';
-import { chatExercise } from './tutor-conversation';
+import { chatExercise } from './practice-request';
 import { Field, fieldHintIds, Spinner } from './ui';
 
 type Generated = NotebookLesson & { activation: number };

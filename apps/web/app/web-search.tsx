@@ -3,7 +3,8 @@
 import { useContext, useRef, useState } from 'react';
 import type { ProjectSnapshot, SetWebSearchRequest, WebResource, WebSearchIssue } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
-import { citationPath, CurrentCitation, NotebookContext } from './notebook-context';
+import { CurrentCitation, NotebookContext } from './notebook-context';
+import { citationPath } from './notebook-navigation';
 import { workspaceHash } from './workspace-nav';
 import { Icon } from './icons';
 import { Spinner } from './ui';
