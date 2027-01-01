@@ -31,7 +31,7 @@ it('letture e modifiche post-MVP usano la sessione, il turno e gli artefatti del
     const owner = await study.project('Aree di A');
     const pA = owner.projectId;
     const b = await secondLearner(a, study.environment.baseUrl!);
-    const mine = await study.project('Geometria di B', b);
+    const mine = await study.project('Geometria di B', { learner: b });
     const pB = mine.projectId;
 
     /**

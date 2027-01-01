@@ -77,7 +77,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
     expect(configured).toEqual([201, 201, 201, 201]);
     const cookie = (await page.context().cookies()).map((entry) => `${entry.name}=${entry.value}`).join('; ');
     const client = new MentatClient({ baseUrl: new URL(page.url()).origin, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
-    const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL browser', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const { projectId } = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic: 'SQL browser', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
     await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -111,9 +111,12 @@ test('a pass contested after a later review stays visible, is excluded from the 
       await expect(panel.getByRole('button', { name: 'Segnala', exact: true })).toHaveCount(0);
       await expect(panel.getByRole('button', { name: 'Aggiorna dati', exact: true })).toHaveCount(0);
       if (level === 1) await panel.getByLabel('LEFT JOIN', { exact: true }).check();
-      else await panel.getByLabel('Spazio s1').fill('LEFT JOIN');
+      else {
+        await panel.getByLabel('Spazio s1').fill('LEFT JOIN');
+        await panel.getByTestId('exercise-confidence').selectOption('80');
+      }
       await panel.getByRole('button', { name: 'Invia', exact: true }).click();
-      await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
+      if (round === 0) await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
       await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();
       // The return after the first outcome lands before the second exercise is given, so it stays above it.
       if (round === 0) await expect(tutorMessages).toHaveCount(1);

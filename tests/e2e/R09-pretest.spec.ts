@@ -88,7 +88,7 @@ test.beforeAll(async ({ baseURL }) => {
 /** A project with the two-node roadmap, approved: its pretest is offered. */
 async function approvedProject(topic: string): Promise<string> {
   performanceId = crypto.randomUUID();
-  const { projectId: id } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+  const { projectId: id } = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
   await expect.poll(async () => (await client.getProject(id)).status).toBe('ready');
   await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -112,15 +112,16 @@ test.beforeEach(async ({ page, baseURL }) => {
 });
 
 /** A wrong answer: an open one to a pretest probe, a completion to a test-out trial. */
-async function answerWrong(scope: Locator) {
+async function answerWrong(scope: Locator, question: 'difficulty' | 'confidence' = 'difficulty') {
   const panel = scope.getByTestId('exercise-panel');
   const open = panel.getByTestId('exercise-open-answer');
   const space = panel.getByLabel('Spazio s1');
   await expect(open.or(space)).toBeVisible();
   if (await open.isVisible()) await open.fill('Spariscono.');
   else await space.fill('INNER JOIN');
+  if (question === 'confidence') await panel.getByTestId('exercise-confidence').selectOption('cannot_say');
   await panel.getByTestId('exercise-submit').click();
-  await panel.getByTestId('exercise-difficulty-easy').click();
+  if (question === 'difficulty') await panel.getByTestId('exercise-difficulty-easy').click();
 }
 
 test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
@@ -202,7 +203,7 @@ test('a node test-out gives real trials without a learning session, and offers Â
     }
     await expect(testOut.getByTestId('exercise-panel')).toBeVisible();
     await expect(testOut.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
-    await answerWrong(testOut);
+    await answerWrong(testOut, attempt === 0 ? 'difficulty' : 'confidence');
     await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery â€” livello richiesto 2: da riprendere');
     await expect(testOut.getByTestId('exercise-result')).toContainText('LEFT JOIN');
     await expect(testOut.getByText(/^Completa il nome della join/)).toBeVisible();

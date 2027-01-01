@@ -86,7 +86,7 @@ test.beforeAll(async ({ baseURL }) => {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-  const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL FIXEB browser', goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Spiegare il ritardo' } });
+  const created = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic: 'SQL FIXEB browser', goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Spiegare il ritardo' } });
   projectId = created.projectId;
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Spiegare il ritardo' }] });
@@ -122,10 +122,11 @@ async function startTrial(page: Page) {
   return panel;
 }
 
-async function answerAndClose(panel: Locator) {
+async function answerAndClose(panel: Locator, question: 'difficulty' | 'confidence') {
   await panel.getByLabel('Risposta', { exact: true }).fill(answer);
+  if (question === 'confidence') await panel.getByTestId('exercise-confidence').selectOption('skip');
   await panel.getByTestId('exercise-submit').click();
-  await panel.getByRole('button', { name: 'Facile', exact: true }).click();
+  if (question === 'difficulty') await panel.getByRole('button', { name: 'Facile', exact: true }).click();
 }
 
 test('a second request does not hide the open trial behind another one', async ({ page }) => {
@@ -136,7 +137,7 @@ test('a second request does not hide the open trial behind another one', async (
   await expect(page.getByText('Hai già una prova aperta: rispondi prima a quella.', { exact: true })).toBeVisible();
   expect((await openTrials()).map((entry) => entry.exerciseId)).toEqual([opened!.exerciseId]);
   await expect(panel).toHaveAttribute('data-exercise-id', opened!.exerciseId);
-  await answerAndClose(panel);
+  await answerAndClose(panel, 'difficulty');
   await expect(panel.getByRole('heading', { name: /In parte|Corretta/ })).toBeVisible();
   expect(await openTrials()).toEqual([]);
 });
@@ -144,7 +145,7 @@ test('a second request does not hide the open trial behind another one', async (
 test('a certain Reviewer rejection is announced on the trial of the node detail', async ({ page }) => {
   reviewerScript = ['busy', 'verdict'];
   const panel = await startTrial(page);
-  await answerAndClose(panel);
+  await answerAndClose(panel, 'confidence');
   await expect(panel.getByTestId('exercise-provider-busy')).toContainText(/Il provider è occupato, nuovo tentativo tra \d+ s/);
   await expect(panel.getByRole('heading', { name: /In parte|Corretta/ })).toBeVisible();
 });
@@ -152,7 +153,7 @@ test('a certain Reviewer rejection is announced on the trial of the node detail'
 test('the wait notice ends with the wait and is not reused by the retry cycle', async ({ page }) => {
   reviewerScript = ['busy', 'hold', 'fault', 'hold'];
   const panel = await startTrial(page);
-  await answerAndClose(panel);
+  await answerAndClose(panel, 'confidence');
   await expect(panel.getByTestId('exercise-provider-busy')).toContainText(/nuovo tentativo tra \d+ s/);
   // The wait is over and the next call is still pending: the evaluation goes on, the notice does not.
   await expect.poll(() => held.length).toBe(1);

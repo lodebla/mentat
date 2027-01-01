@@ -424,6 +424,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     const correction = 'NULL indica un dato assente, non il numero zero.';
     const message = 'Hai indicato le righe conservate.';
     const reworded = 'Prova a spiegare una join.';
+    const later = 'Sì, le righe di sinistra restano tutte.';
     const session = { sessionId, expectedActivationVersion: activationVersion };
     script.push(exerciseAction('Prova una join.'), { name: 'read_node', args: { conceptId: 'joins' } });
     await client.startTutor(id, { ...session, commandId: newCommandId() });
@@ -446,7 +447,7 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
     if (mode === 'challenge') {
       await client.contestEvaluation(id, { commandId: newCommandId(), exerciseId });
       script.push(explainAction('Lascio da parte questo risultato.'));
-    } else script.push({ name: 'explain', args: { ...explainAction(message).args, outsideCorrections: [correction] } }, explainAction(reworded));
+    } else script.push({ name: 'explain', args: { ...explainAction(message).args, outsideCorrections: [correction] } }, explainAction(reworded), ...(mode === 'rephrase then text' ? [explainAction(later)] : []));
     await client.retryTutor(id, { ...session, commandId: newCommandId() });
     const result = await eventually(() => client.getProject(id), (project) => project.conversation?.status === 'idle', 'The retry did not finish.');
     const entries = result.conversation!.entries.filter((entry) => entry.author === 'tutor' && !entry.interrupted);
@@ -458,7 +459,11 @@ describe('FIXTB: the return of an exercise to the Tutor', () => {
       expect(entries.some((entry) => entry.text.includes(correction))).toBe(false);
     } else {
       expect(retried).toContain(quote);
-      if (mode === 'rephrase then text') expect(retried).toContain('Ricorda anche le righe di sinistra.');
+      // The text was sent after the choice, so it waits for its own turn: the comment, the variant, then the answer to the text.
+      if (mode === 'rephrase then text') {
+        expect(retried).not.toContain('Ricorda anche le righe di sinistra.');
+        expect(entries.pop()).toMatchObject({ text: later });
+      }
       expect(entries.at(-2)?.text).toContain(correction);
       expect(entries.at(-2)?.rephraseOf).toBeUndefined();
       expect(entries.at(-1)).toMatchObject({ text: reworded, rephraseOf: original.entryId });

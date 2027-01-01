@@ -62,7 +62,7 @@ test('la scelta di studio resta personale e si può finire la domanda anche dopo
     await dialog.getByRole('button', { name: 'Salva preferenze' }).click();
     await expect(dialog.getByText('Preferenze salvate.')).toBeVisible();
     await dialog.getByText('Risultati e sicurezza').click();
-    await expect(dialog.getByText('Indica la sicurezza', { exact: false })).toBeVisible();
+    await expect(dialog.getByText('Quando una prova ti chiede di stimare il punteggio', { exact: false })).toBeVisible();
     expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     await shot('preferenze-telefono');
     await dialog.getByRole('button', { name: 'Chiudi', exact: true }).click();

@@ -112,13 +112,12 @@ it('attribuisce la prova solo a una previsione confermata prima dell’esercizio
       if (sequence === 'indizio') await send(HINT_REQUEST_MESSAGE, explainAnswer('Guarda le righe del quadrato.'));
       await admit(db, projectId, 'a1');
       const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' }, 12_000);
-      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, confidence: 80,
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
         answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['one'] } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 15_000 }).toBe('evaluated');
       if (sequence === 'dopo') await confirm();
       const { guidance } = (await client.getStudyCoach(projectId)).active!;
-      expect(guidance.calibration.count, sequence).toBe(1);
       expect(guidance.outcomes.find((result) => result.technique === 'prediction')?.count ?? 0, sequence).toBe(sequence === 'prima' ? 1 : 0);
     }
   } finally { await db.end(); await close(); }

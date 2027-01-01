@@ -50,12 +50,12 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
         const samples = view.limits.samplesPerPhase.toLocaleString('it-IT');
         const atLeast = (count: number, reached: boolean) => reached ? `almeno ${count}` : String(count);
         const { costs } = view.performance;
+        const difficulty = view.experience.perceivedDifficulty;
         return (
         <>
           {(() => {
             const { outcomes } = view.reviewer;
             const judged = outcomes.pass + outcomes.partial + outcomes.fail;
-            const difficulty = view.experience.perceivedDifficulty;
             const firstWord = view.performance.latencies.find((latency) => latency.phase === 'tutor_first_token');
             const timed = firstWord && firstWord.sampleSize > 0 && firstWord.median !== null && firstWord.p95 !== null ? firstWord : null;
             const knownCalls = costs.calls - costs.callsWithoutKnownCost;
@@ -90,7 +90,7 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
               <h4>Esperienza</h4>
               <p className="pnl-lede">Segnali per migliorare lo studio: non tolgono nulla a te né ai tuoi progressi.</p>
               <ul className="pnl-list" aria-label="Esperienza" data-testid="dashboard-experience">
-                <li>Difficoltà percepita su {view.experience.perceivedDifficulty.sampleSize} risposte: facile {view.experience.perceivedDifficulty.easy}, impegnativo {view.experience.perceivedDifficulty.effortful}, molto difficile {view.experience.perceivedDifficulty.very_hard}. Non indicata per scelta: {view.experience.perceivedDifficulty.skipped} (le risposte «Non lo so» non la chiedono).</li>
+                <li>Difficoltà percepita su {difficulty.sampleSize} risposte: facile {difficulty.easy}, impegnativo {difficulty.effortful}, molto difficile {difficulty.very_hard}. Domanda saltata: {difficulty.skipped}. «Non so dirlo»: {difficulty.uncertain}.</li>
                 <li>Risposte del Tutor che hai fermato: {view.experience.interruptions}.</li>
                 <li>Richieste di passare al nodo successivo: {view.experience.continueRequests}.</li>
                 <li>Richieste di riformulare: {view.experience.feedback.rephrase}. Artefatti segnalati: {view.experience.feedback.reports}.</li>

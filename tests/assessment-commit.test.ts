@@ -134,6 +134,7 @@ async function createReadyProject(topic: string): Promise<string> {
   const receipt = await client.createProject({
     commandId: newCommandId(),
     topic,
+    scorePredictions: true,
     goal: { expectedKnowledge: 'Understand replication', expectedCapabilities: 'Explain replication lag' },
   });
   await eventually(() => client.getProject(receipt.projectId), (project) => project.status === 'ready', 'The project did not become ready.');
@@ -322,6 +323,66 @@ describe('transactional contracts of evaluative work', () => {
     await expect(client.getExercise(projectId, other)).resolves.toMatchObject({ phase: 'awaiting_answer' });
   }, 90_000);
 
+  it('D09 keeps zero, a skipped estimate and an uncertain estimate distinct, even across repeated submissions', async () => {
+    const projectId = await createReadyProject('Stime prima della correzione');
+    for (const confidence of [0, 100, 'skip', 'cannot_say'] as const) {
+      const exerciseId = await seedExercise(projectId, choiceItem);
+      const request = { exerciseId, answer: choiceAnswer, confidence, commandId: newCommandId() };
+      const first = await client.submitExerciseAnswer(projectId, request);
+      expect(await client.submitExerciseAnswer(projectId, request)).toEqual(first);
+      const repeat = await client.submitExerciseAnswer(projectId, { ...request, commandId: newCommandId() });
+      expect(first.refs.workId).toBeTruthy();
+      expect(repeat.refs.workId).toBe(first.refs.workId);
+      await expectApiError(client.submitExerciseAnswer(projectId, { exerciseId, answer: choiceAnswer, commandId: newCommandId() }), 409, 'conflict');
+      await expectApiError(client.closeExerciseDifficulty(projectId, { exerciseId, commandId: newCommandId(), choice: 'skip' }), 409, 'conflict');
+      const result = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Missing grade after estimate.');
+      expect(result).toMatchObject({ confidence, difficulty: { status: 'skipped', reason: 'not_asked' }, evidence: { outcome: 'pass' } });
+    }
+    expect((await eventsOf(projectId, 'exercise_answer_submitted')).map(({ data }) => data)).toMatchObject([
+      { confidence: 0 }, { confidence: 100 }, { confidence: 'skip' }, { confidence: 'cannot_say' },
+    ]);
+    expect(await eventsOf(projectId, 'exercise_difficulty_closed')).toEqual([]);
+    expect((await client.getPersonalDashboard({ projectId })).experience.perceivedDifficulty).toEqual({
+      easy: 0, effortful: 0, very_hard: 0, skipped: 0, uncertain: 0, sampleSize: 0,
+    });
+  }, 90_000);
+
+  it('D09 commits only the first assessment across tabs and never adds an estimate after the answer', async () => {
+    const projectId = await createReadyProject('Un giudizio per prova');
+    const exerciseId = await seedExercise(projectId, choiceItem);
+    for (const confidence of [0, 'skip', 'cannot_say'] as const) {
+      await expect(client.submitExerciseAnswer(projectId, {
+        commandId: newCommandId(), exerciseId, answer: { kind: 'dont_know' }, confidence,
+      })).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'awaiting_answer' });
+    const submit = (confidence: 'cannot_say' | 'skip') => client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(), exerciseId, answer: choiceAnswer, confidence,
+    });
+    const race = await Promise.allSettled([submit('cannot_say'), submit('skip')]);
+    expect(race.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1);
+    expect(race.find((attempt) => attempt.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    const winner = race[0]!.status === 'fulfilled' ? 'cannot_say' : 'skip';
+    const result = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Missing grade after race.');
+    expect(result).toMatchObject({ confidence: winner, difficulty: { reason: 'not_asked' }, evidence: { outcome: 'pass' } });
+    expect(await eventsOf(projectId, 'exercise_answer_submitted')).toHaveLength(1);
+
+    for (const choice of ['skip', 'cannot_say'] as const) {
+      const id = await seedExercise(projectId, choiceItem);
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: id, answer: choiceAnswer });
+      await expect(client.getExercise(projectId, id)).resolves.toMatchObject({ phase: 'difficulty_pending', confidence: 'not_asked' });
+      await expectApiError(client.submitExerciseAnswer(projectId, { exerciseId: id, answer: choiceAnswer, confidence: 0, commandId: newCommandId() }), 409, 'conflict');
+      const close = { exerciseId: id, choice, commandId: newCommandId() };
+      await client.closeExerciseDifficulty(projectId, close);
+      await client.closeExerciseDifficulty(projectId, { ...close, commandId: newCommandId() });
+      await expectApiError(client.closeExerciseDifficulty(projectId, { ...close, commandId: newCommandId(), choice: choice === 'skip' ? 'cannot_say' : 'skip' }), 409, 'conflict');
+      const view = await eventually(() => client.getExercise(projectId, id), (v) => v.phase === 'evaluated', 'Missing grade after difficulty.');
+      expect(view).toMatchObject({ confidence: 'not_asked', difficulty: { status: 'skipped', reason: choice }, evidence: { outcome: 'pass' } });
+    }
+    expect(await eventsOf(projectId, 'exercise_difficulty_closed')).toHaveLength(2);
+    expect((await client.getPersonalDashboard({ projectId })).experience.perceivedDifficulty).toMatchObject({ skipped: 1, uncertain: 1, sampleSize: 0 });
+  }, 90_000);
+
   it('paginates event history without overlapping multi-event pages', async () => {
     const projectId = await createReadyProject('History pagination');
     const exerciseId = await seedExercise(projectId, choiceItem);
@@ -402,7 +463,7 @@ describe('transactional contracts of evaluative work', () => {
     const receipt = await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'dont_know' } });
     expect(receipt.status).toBe('accepted');
     const immediate = await client.getExercise(projectId, exerciseId);
-    expect(immediate).toMatchObject({ difficulty: { status: 'skipped', reason: 'dont_know' } });
+    expect(immediate).toMatchObject({ confidence: 'not_asked', difficulty: { status: 'skipped', reason: 'dont_know' } });
     expect(phaseOf(immediate)).not.toBe('difficulty_pending');
 
     const evaluated = await eventually(

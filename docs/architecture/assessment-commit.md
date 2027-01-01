@@ -1,6 +1,6 @@
 ---
 title: Contratti transazionali dei lavori valutativi
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-28
 knowledge:
   - decision
   - observed
@@ -14,12 +14,17 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 
 - **Risposta immutabile.**
   `submit_exercise_answer` salva risposta e fatto di invio una sola volta (trigger SQL sulle colonne).
-  Una ripetizione con altro `commandId` salva solo la propria ricevuta e restituisce lo stesso `workId`/`evaluationRunId`; una risposta diversa è `409 conflict` (`exercise_answer_already_submitted`, `factId` = fatto di invio).
+  Una ripetizione con altro `commandId` salva solo la propria ricevuta e restituisce lo stesso `workId`/`evaluationRunId`; una risposta o stima diversa, anche rimossa, è `409 conflict` (`exercise_answer_already_submitted`, `factId` = fatto di invio).
 - **Barriera dei metadati.**
-  Il lavoro nasce `blocked`.
-  `close_exercise_difficulty` chiude la difficoltà e porta il lavoro a `accepted` nella stessa transazione; non esiste altra via.
-  «Non lo so» chiude la difficoltà come `skipped/dont_know` e abilita subito il lavoro.
-  Stessa scelta ripetuta = ricevuta, scelta diversa = `409`.
+  La web app invia `scorePredictions: true` alla creazione, anche per «Impara Mentat». Un client SDK può fare la stessa scelta. Senza questa opzione le nuove prove chiedono solo la difficoltà. Vale anche per i progetti già presenti all’aggiornamento. Ripetere il comando di creazione non cambia la scelta.
+
+  Nei progetti con stime, `selfAssessment` identifica la domanda assegnata dalla presentazione fino al risultato e nell’archivio scaricato. Senza l’opzione, il normale percorso risposta e difficoltà omette `selfAssessment` e la stima non richiesta dalla vista. Un client A04 può leggere quel percorso. Per i progetti con stime, i nuovi motivi di chiusura e il riepilogo personale serve un client aggiornato.
+
+  - `confidence` accetta un intero da 0 a 100, `cannot_say` se la stima è incerta o `skip` se la persona la salta. Se il client non ha chiesto la stima omette il campo. Mentat registra `not_asked`, senza inventare un salto. In tutti questi casi il lavoro nasce `accepted` e la difficoltà è `skipped/not_asked`.
+  - `difficulty` rifiuta una stima con `400`, senza consumare la risposta. Dopo la consegna il lavoro è `blocked`. `close_exercise_difficulty` lo porta ad `accepted` insieme alla scelta. «Non so dirlo» e «Salta» hanno motivi distinti. La stessa scelta restituisce la ricevuta, una diversa dà `409`.
+  - «Non lo so» non ammette alcuna stima. Chiude la difficoltà come `skipped/dont_know` e abilita subito il lavoro.
+
+  Una prova A04 ancora aperta e senza asse accetta il vecchio comando. Se contiene la stima non si chiede la difficoltà. Le probabilità A04 restano leggibili ma non entrano nella media dei punteggi previsti. Le prove storiche senza numero non dichiarano un motivo retroattivo. Se era presente una stima e la difficoltà era ancora in attesa, la migrazione chiude la difficoltà come `skipped/superseded` e libera lo stesso lavoro. `reportedAt` indica quando lo ha fatto il sistema, non un gesto della persona. Se entrambi i giudizi erano già chiusi, restano quelli originali.
 - **Possesso.**
   Ogni acquisizione (`acquireEvaluationLease`) rinnova `work_items.lease_token`.
   `commitEvaluation` blocca progetto → lavoro → somministrazione → ciclo e ricontrolla account attivo, lavoro `running`, token, ciclo attivo e `version` della somministrazione: altrimenti scarta il risultato.
@@ -60,7 +65,7 @@ Il registro del Tutor espone `exercise` come azione finale con il solo target: i
 Il turno conferma il proprio messaggio e richiama la stessa somministrazione nella transazione già serializzata sul progetto: un arresto non lascia un'azione confermata senza item, e non si inventa un esercizio fuori dal pool.
 
 Il pannello sostituisce il composer e conserva la chat.
-La chiusura esplicita della difficoltà precede l'esito; il server rifiuta aiuti del Tutor finché la prova è aperta.
+Una sola domanda facoltativa precede l’esito. Il server rifiuta aiuti del Tutor finché la prova è aperta.
 La cancellazione mirata rimuove istantanee e copie col supporto cancellato, ricalcola la memoria dalle osservazioni superstiti e conserva le concessioni con il supporto annotato.
 
 ## Test

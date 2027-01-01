@@ -133,6 +133,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
 
     const view = await client.getExercise(projectId, exerciseId);
     expect(view.phase).toBe('awaiting_answer');
+    expect(view).not.toHaveProperty('selfAssessment');
     const visible = JSON.stringify(view);
     expect(visible).toContain(poolItem.prompt);
     // The three options are shown, but nothing tells which one is correct, and no outcome exists yet.
@@ -170,11 +171,14 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     })).rejects.toThrow();
 
     // Nothing is corrected before the learner says how hard it felt.
-    expect((await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
+    const pending = await client.getExercise(projectId, exerciseId);
+    expect(pending.phase).toBe('difficulty_pending');
+    expect(pending).not.toHaveProperty('confidence');
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
 
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     expect(evaluated).toMatchObject({ phase: 'evaluated', evidence: { outcome: 'pass' } });
+    expect(evaluated).not.toHaveProperty('confidence');
     expect(evaluated).toMatchObject({
       evidence: { recallOutcome: 'success', fsrsRating: 3, recallRuleVersion: 'recall-rating-v1', schedulerPolicyVersion: 'fsrs-v1' },
       memory: { targetId: 't1', targetRevision: '1', status: 'scheduled', schedulerPolicyVersion: 'fsrs-v1' },

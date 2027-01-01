@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
+import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice, SubmitExerciseAnswerRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { criterionQuote, type ExerciseItem } from '@mentat/engine';
 import { exerciseFocus, offCriterionQuotes } from '../src/lib/exercise-focus';
@@ -92,7 +92,7 @@ function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Re
 /** Same content whatever the order of the keys: the server keeps one answer per administration and compares them this way. */
 const stable = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) =>
   entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry);
-const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha già confermato una risposta diversa, che resta quella valida.';
+const draftDiscarded = 'La tua bozza è stata scartata. Resta valida la prima consegna, compresa l’eventuale stima.';
 
 /**
  * `showQuestion`: the item's prompt is repeated above a verdict or the difficulty question (the resumed outcome, opened on its own).
@@ -120,8 +120,9 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const heading = useRef<HTMLHeadingElement>(null);
   const difficultyGroup = useRef<HTMLDivElement>(null);
   const headingId = useId();
-  const [confidence, setConfidence] = useState('');
-  const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer; confidence?: number } | null>(null);
+  const confidenceHint = useId();
+  const [confidence, setConfidence] = useState<NonNullable<SubmitExerciseAnswerRequest['confidence']>>('skip');
+  const answerCommand = useRef<SubmitExerciseAnswerRequest | null>(null);
   const submittedHere = useRef(false);
   const contestCommand = useRef<ContestEvaluationRequest | null>(null);
   const [contesting, setContesting] = useState(false);
@@ -151,11 +152,14 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     : item.type === 'completion' ? { type: item.type, answers: Object.entries(values).filter(([, value]) => value.trim()).map(([spaceId, value]) => ({ spaceId, value })) }
     : item.type === 'matching' ? { type: item.type, pairs: Object.entries(values).filter(([, value]) => value).map(([leftId, rightId]) => ({ leftId, rightId })) }
     : { type: item.type, text };
+  const asksConfidence = exercise.phase === 'awaiting_answer' && exercise.selfAssessment === 'confidence';
   async function submit(answer: ExerciseAnswer) {
     if (busy) return;
     setBusy(true); setWorking(answer.kind); setMessage('');
-    const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer,
-      ...(answer.kind === 'answer' && confidence !== '' ? { confidence: Number(confidence) } : {}) };
+    const estimate = answer.kind === 'answer' && asksConfidence ? confidence : undefined;
+    const prior = answerCommand.current;
+    const command = prior && prior.exerciseId === exercise.exerciseId && prior.confidence === estimate && stable(prior.answer) === stable(answer)
+      ? prior : { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer, ...(estimate === undefined ? {} : { confidence: estimate }) };
     answerCommand.current = command;
     submittedHere.current = true;
     try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; onAnswered?.(answer); }
@@ -191,10 +195,12 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   async function difficulty(choice: PerceivedDifficultyChoice) {
     if (busy) return;
     setBusy(true); setWorking(choice); setMessage('');
-    const command = difficultyCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice };
+    const prior = difficultyCommand.current;
+    const command = prior && prior.exerciseId === exercise.exerciseId && prior.choice === choice
+      ? prior : { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice };
     difficultyCommand.current = command;
     try { await client.closeExerciseDifficulty(exercise.projectId, command); difficultyCommand.current = null; }
-    catch { setMessage('Difficoltà non salvata. Riprova la stessa scelta.'); }
+    catch (error) { setMessage(error instanceof MentatApiError && error.status === 409 ? 'Resta valida la prima scelta confermata.' : 'Difficoltà non salvata. Riprova.'); }
     finally { setBusy(false); }
   }
   async function askClarification() {
@@ -210,7 +216,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     try {
       await client.askExerciseClarification(exercise.projectId, command);
       clarificationCommand.current = null;
-      setAsking(false); setQuestion('');
+      setAsking(false); setQuestion(''); setConfidence('skip');
     } catch (error) {
       if (error instanceof MentatApiError && error.status < 500) clarificationCommand.current = null;
       setMessage('Richiesta di chiarimento non inviata. Riprova.');
@@ -222,16 +228,16 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     if (event.key === 'Escape') { if (prepared) { event.preventDefault(); setPrepared(false); } return; }
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey) return;
     const command = event.ctrlKey || event.metaKey;
-    // A plain Enter on a button keeps its native meaning (click); only Ctrl/⌘+Enter is a shortcut from anywhere in the form.
-    if (!command && event.target instanceof HTMLButtonElement) return;
+    if (!command && (event.target instanceof HTMLButtonElement || event.target instanceof HTMLSelectElement)) return;
     event.preventDefault();
     if (!hasAnswer) return;
     if (command || prepared) void submit({ kind: 'answer', response });
     else setPrepared(true);
   }
-  // Another tab confirmed a different answer while this one still held a draft: the draft cannot replace it and is dropped, with a notice.
   const discarded = exercise.phase !== 'awaiting_answer' && !submittedHere.current && hasAnswer
-    && stable(exercise.answer) !== stable({ kind: 'answer', response });
+    && (stable(exercise.answer) !== stable({ kind: 'answer', response })
+      || (exercise.selfAssessment === 'confidence'
+        && (exercise.confidence === 'not_asked' ? confidence !== 'skip' : exercise.confidence !== confidence)));
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const reply = exercise.phase === 'evaluated' ? exercise.contestation?.reply : undefined;
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
@@ -268,7 +274,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         </li>)}
       </ol>}
       <form className="exercise-form" onKeyDown={keyDown} onSubmit={(event) => { event.preventDefault(); if (hasAnswer) void submit({ kind: 'answer', response }); }}>
-        <fieldset className="exercise-answer" data-type={item.type} disabled={busy || clarifying} onClick={() => setPrepared(false)}>
+        <fieldset className="exercise-answer" data-type={item.type} disabled={busy || clarifying} onChangeCapture={() => setConfidence('skip')} onClick={() => setPrepared(false)}>
           <legend>La tua risposta</legend>
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id} className="exercise-option">
             <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> <span><InlineMarkdown text={option.text} /></span>
@@ -278,12 +284,19 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id} className="exercise-pair">Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
           {item.type === 'open_short' && <label className="exercise-open">Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
-        <label className="study-confidence">Quanto è probabile che sia corretta?
-          <select data-testid="exercise-confidence" value={confidence} disabled={busy || clarifying} onChange={(event) => setConfidence(event.target.value)}>
-            <option value="">Facoltativo</option>
+        {asksConfidence && hasAnswer && <div className="study-confidence">
+          <label htmlFor={`${headingId}-confidence`}>Che punteggio prevedi? (facoltativo)</label>
+          <select id={`${headingId}-confidence`} data-testid="exercise-confidence" aria-describedby={confidenceHint}
+            value={confidence} disabled={busy || clarifying} onChange={(event) => {
+              const value = event.target.value;
+              setConfidence(value === 'skip' || value === 'cannot_say' ? value : Number(value));
+            }}>
+            <option value="skip">Salta la stima</option>
+            <option value="cannot_say">Non so stimarlo</option>
             {[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map((value) => <option key={value} value={value}>{value}%</option>)}
           </select>
-        </label>
+          <small id={confidenceHint}>Errata 0%, in parte 50%, corretta 100%. La stima non cambia il voto. Se modifichi la risposta, la stima torna su «Salta».</small>
+        </div>}
         <div className="exercise-submit-bar">
           <button className="large" data-testid="exercise-submit" type="submit" disabled={busy || clarifying || !hasAnswer} aria-busy={busy && working === 'answer'}>Invia</button>
           <button className="large" data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} aria-busy={busy && working === 'dont_know'} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
@@ -300,7 +313,7 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         </div>
       </form>}
     </>}
-    {exercise.phase === 'difficulty_pending' && <div ref={difficultyGroup} tabIndex={-1} className="exercise-difficulty" role="group" aria-labelledby={headingId} data-testid="exercise-difficulty">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} data-choice={choice} disabled={busy} aria-busy={busy && working === choice} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
+    {exercise.phase === 'difficulty_pending' && <div ref={difficultyGroup} tabIndex={-1} className="exercise-difficulty" role="group" aria-labelledby={headingId} data-testid="exercise-difficulty">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo'], ['skip', 'Salta']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} data-choice={choice} disabled={busy} aria-busy={busy && working === choice} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
     {exercise.phase === 'evaluating' && <p className="exercise-evaluating" data-testid="exercise-evaluating"><Spinner />Valutazione in corso… <span aria-hidden="true">{elapsed} s</span></p>}
     {exercise.phase === 'evaluating' && providerBusy && <p role="status" data-testid="exercise-provider-busy">{providerBusy}</p>}
     {exercise.phase === 'evaluated' && <div className="exercise-result" data-testid="exercise-result">
@@ -312,6 +325,9 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
         {outcome === 'none' && <path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 2v2" />}
       </svg>
       <div className="exercise-result-body">
+        {typeof exercise.confidence === 'number' && <p data-testid="exercise-estimate">{exercise.selfAssessment === 'confidence'
+          ? `La tua stima prima della correzione era ${exercise.confidence}%.`
+          : `Avevi indicato una probabilità del ${exercise.confidence}% di rispondere correttamente.`}</p>}
         {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
         {requiredLevel && !exercise.contestation && (exercise.evidence.afterClarification
           ? <p>Per verificare questo obiettivo, prova un altro esercizio senza aiuti.</p>

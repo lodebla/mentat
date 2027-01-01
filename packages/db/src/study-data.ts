@@ -29,7 +29,9 @@ export async function studyTrials(db: Pool | PoolClient, projectId: string, road
             translate(normalize(prompt),chr(160)||chr(8199)||chr(8239),'   '),'[[:space:]]+',' ','g')))
             ORDER BY seq NULLS FIRST, shown_at, id) AS exposure
         FROM shown
-      ) SELECT evidence.id, p.item->>'type' AS format, p.confidence,
+      ) SELECT evidence.id, p.item->>'type' AS format,
+          -- A probability given before the question was assigned is not a predicted score.
+          CASE WHEN p.selection_decision->>'selfAssessment'='confidence' THEN p.confidence END AS confidence,
           COALESCE(first_seen.seen=1 AND first_seen.exposure=1 AND p.item->>'level'='3' AND (
             p.item->'evaluation'->'criteria' @> '[{"measurement":"application"}]'::jsonb
             OR p.item->'spaces' @> '[{"measurement":"application"}]'::jsonb),false) AS transfer,

@@ -1,0 +1,31 @@
+[
+  {
+    "model": "Risposta",
+    "broken": [
+      {
+        "name": "stato pending all’inizio della chiamata",
+        "replace": "          /\\ cur = proc[p].att /\\ st = \"pending\" \\* claim\n",
+        "with": "",
+        "violates": "Invariant PaidOnce is violated"
+      },
+      {
+        "name": "risposta trattenuta con l’account sospeso",
+        "replace": "          /\\ st' = IF active THEN \"answered\" ELSE \"held\"\n",
+        "with": "          /\\ st' = \"answered\"\n",
+        "violates": "Invariant NothingWhileSuspended is violated"
+      },
+      {
+        "name": "replyId in retry_contestation_reply",
+        "replace": "    /\\ shown[t] = cur \\* replyId\n",
+        "with": "",
+        "violates": "Invariant RetriedOnce is violated"
+      },
+      {
+        "name": "attesa del blocco alla ripresa",
+        "replace": "          /\\ proc[p].src = \"command\" \\* wait\n",
+        "with": "",
+        "violates": "Invariant NoStrandedReply is violated"
+      }
+    ]
+  }
+]

@@ -13,6 +13,7 @@ interface ExistingCommand {
   command_type: string;
   payload: {
     topic?: string;
+    scorePredictions?: true;
     goal?: {
       expectedKnowledge?: string;
       expectedCapabilities?: string;
@@ -114,7 +115,7 @@ export async function POST(request: Request): Promise<Response> {
       `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
        VALUES ($1, $2, 'create_project', $3::jsonb, $4, $5, 1, $6::jsonb, $7)
        ON CONFLICT (account_id, command_id) DO NOTHING RETURNING command_id`,
-      [session.accountId, input.commandId, JSON.stringify({ topic: input.topic, goal: input.goal }), projectId, workId, JSON.stringify(receipt), now],
+      [session.accountId, input.commandId, JSON.stringify({ topic: input.topic, goal: input.goal, scorePredictions: input.scorePredictions }), projectId, workId, JSON.stringify(receipt), now],
     );
 
     if (inserted.rowCount === 0) {
@@ -139,6 +140,7 @@ export async function POST(request: Request): Promise<Response> {
       if (
         previous.command_type !== 'create_project'
         || previous.payload.topic !== input.topic
+        || previous.payload.scorePredictions !== input.scorePredictions
         || previousGoal?.expectedKnowledge !== input.goal.expectedKnowledge
         || previousGoal?.expectedCapabilities !== input.goal.expectedCapabilities
       ) {
@@ -148,8 +150,8 @@ export async function POST(request: Request): Promise<Response> {
       effectiveWorkId = previous.work_id;
     } else {
       await client.query(
-        'INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6)',
-        [projectId, session.accountId, input.topic, JSON.stringify(input.goal), 'creating', now],
+        'INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at, score_predictions) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6, $7)',
+        [projectId, session.accountId, input.topic, JSON.stringify(input.goal), 'creating', now, input.scorePredictions === true],
       );
       await client.query(
         `INSERT INTO project_events

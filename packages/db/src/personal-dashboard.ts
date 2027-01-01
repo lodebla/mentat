@@ -30,8 +30,7 @@ export interface PersonalDashboard {
   };
   /** Signals to improve the path, never a penalty: nothing here enters an evidence, a measure or a selection. */
   readonly experience: {
-    /** Self-assessments recorded, and those the learner chose not to give («Non lo so» answers are never asked for one). */
-    readonly perceivedDifficulty: { readonly easy: number; readonly effortful: number; readonly very_hard: number; readonly skipped: number; readonly sampleSize: number };
+    readonly perceivedDifficulty: { readonly easy: number; readonly effortful: number; readonly very_hard: number; readonly skipped: number; readonly uncertain: number; readonly sampleSize: number };
     /** Tutor answers stopped by the learner. */
     readonly interruptions: number;
     /** Requests to go on to the next node. */
@@ -162,12 +161,13 @@ async function readRoadmaps(client: PoolClient, ids: readonly string[]): Promise
 }
 
 async function readExperience(client: PoolClient, ids: readonly string[]): Promise<PersonalDashboard['experience']> {
-  // A «Non lo so» answer is never asked for a self-assessment: it is neither recorded nor skipped by choice.
-  const difficulty = await client.query<{ choice: string | null; status: string; n: string }>(
-    `SELECT perceived_difficulty AS choice, difficulty_status AS status, count(*) AS n FROM exercise_administrations
-     WHERE project_id = ANY($1::uuid[]) AND difficulty_status <> 'pending' AND difficulty_skip_reason IS DISTINCT FROM 'dont_know' GROUP BY 1, 2`, [ids]);
-  const chosen = (choice: string) => difficulty.rows.filter((row) => row.status === 'recorded' && row.choice === choice).reduce((sum, row) => sum + count(row.n), 0);
-  const recorded = difficulty.rows.filter((row) => row.status === 'recorded').reduce((sum, row) => sum + count(row.n), 0);
+  const difficulty = (await client.query<Omit<PersonalDashboard['experience']['perceivedDifficulty'], 'sampleSize'>>(
+    `SELECT count(*) FILTER (WHERE perceived_difficulty = 'easy')::int AS easy,
+            count(*) FILTER (WHERE perceived_difficulty = 'effortful')::int AS effortful,
+            count(*) FILTER (WHERE perceived_difficulty = 'very_hard')::int AS very_hard,
+            count(*) FILTER (WHERE difficulty_skip_reason = 'skip')::int AS skipped,
+            count(*) FILTER (WHERE difficulty_skip_reason = 'cannot_say')::int AS uncertain
+       FROM exercise_administrations WHERE project_id = ANY($1::uuid[])`, [ids])).rows[0]!;
   const signals = await client.query<{ interruptions: string; continue_requests: string; rephrase: string; reports: string }>(
     `SELECT (SELECT count(*) FROM tutor_turns WHERE project_id = ANY($1::uuid[]) AND stopped_by_learner) AS interruptions,
             (SELECT count(*) FROM project_events WHERE project_id = ANY($1::uuid[]) AND event_type = 'next_node_requested') AS continue_requests,
@@ -176,8 +176,7 @@ async function readExperience(client: PoolClient, ids: readonly string[]): Promi
   const row = signals.rows[0];
   return {
     perceivedDifficulty: {
-      easy: chosen('easy'), effortful: chosen('effortful'), very_hard: chosen('very_hard'),
-      skipped: difficulty.rows.filter((entry) => entry.status === 'skipped').reduce((sum, entry) => sum + count(entry.n), 0), sampleSize: recorded,
+      ...difficulty, sampleSize: difficulty.easy + difficulty.effortful + difficulty.very_hard,
     },
     interruptions: count(row?.interruptions), continueRequests: count(row?.continue_requests),
     feedback: { rephrase: count(row?.rephrase), reports: count(row?.reports) },

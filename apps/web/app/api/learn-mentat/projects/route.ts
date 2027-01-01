@@ -81,7 +81,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const now = runtimeState.clock.now();
   // The identity of the command is the request as received; the build values it resolved to live in the import it created.
-  const payload = { learnMentat: true, url: input.url ?? null, ref: input.ref ?? null };
+  const payload = { learnMentat: true, url: input.url ?? null, ref: input.ref ?? null, ...(input.scorePredictions && { scorePredictions: true }) };
   const projectId = randomUUID();
   const client = await runtimeState.database.pool.connect();
   let receipt: AcceptedReceipt;
@@ -128,8 +128,8 @@ export async function POST(request: Request): Promise<Response> {
       }
       const { href, reference, buildVersion } = source;
       await client.query(
-        `INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, 'ready', $5, $5)`,
-        [projectId, session.accountId, topic, JSON.stringify(goal), now],
+        `INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at, score_predictions) VALUES ($1, $2, $3, $4::jsonb, 'ready', $5, $5, $6)`,
+        [projectId, session.accountId, topic, JSON.stringify(goal), now, input.scorePredictions === true],
       );
       await client.query(
         'INSERT INTO learn_mentat_projects (project_id, account_id, created_at) VALUES ($1, $2, $3)',

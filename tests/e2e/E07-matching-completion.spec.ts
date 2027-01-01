@@ -67,7 +67,7 @@ test.beforeAll(async ({ baseURL }) => {
   const { credentialId } = await credential.json() as { credentialId: string };
   for (const role of ['roadmap_generator', 'exercise_generator', 'solver', 'tutor'] as const) await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} });
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-  ({ projectId } = await client.createProject({ commandId: newCommandId(), topic: 'SQL E07', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
+  ({ projectId } = await client.createProject({ commandId: newCommandId(), scorePredictions: true, topic: 'SQL E07', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -119,8 +119,10 @@ async function passLevelOne(): Promise<void> {
     ? { type: 'matching', pairs: matching.leftItems.map(({ id, correctOptionId }) => ({ leftId: id, rightId: correctOptionId })) }
     : { type: 'completion', answers: [{ spaceId: 's1', value: 'o1' }, { spaceId: 's2', value: 'o4' }] };
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response } });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
-  await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+  if (view.phase === 'awaiting_answer' && view.selfAssessment === 'difficulty') {
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+  }
   await expect.poll(async () => { const evaluated = await client.getExercise(projectId, exerciseId); return evaluated.phase === 'evaluated' ? evaluated.evidence?.outcome : evaluated.phase; }).toBe('pass');
 }
 
@@ -150,8 +152,8 @@ test('completion options keep the shown order across reload and accept an omitte
   await expect(panel.getByTestId('exercise-space-s1').locator('option')).toHaveText(order);
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();
   await panel.getByLabel('Spazio s1').selectOption('o1');
+  await panel.getByTestId('exercise-confidence').selectOption('50');
   await panel.getByTestId('exercise-submit').click();
-  await panel.getByTestId('exercise-difficulty-easy').click();
   await expect(panel.getByText('In parte', { exact: true })).toBeVisible();
   await expect(panel.getByTestId('exercise-result-s1')).toContainText('LEFT JOIN');
   await expect(panel.getByTestId('exercise-result-s2')).toContainText('Non risposta');
@@ -159,7 +161,7 @@ test('completion options keep the shown order across reload and accept an omitte
   await expect(panel.getByTestId('exercise-result-s2').getByRole('rowheader')).toContainText('Da rivedere');
   await expect(panel.getByText('Da rivedere', { exact: true })).toHaveCount(1);
   await expect(page.getByRole('paragraph').filter({ hasText: 'spazio indicato' })).toBeVisible();
-  expect((await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
+  expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'evaluated', confidence: 50, difficulty: { reason: 'not_asked' } });
 });
 
 test('option-free recall preserves the original answer and shows solutions for omitted spaces', async ({ page }) => {

@@ -58,7 +58,7 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
     setBusy(true);
     onMessage('Creazione di «Impara Mentat»…');
     try {
-      const receipt = await client.createLearnMentatProject({ commandId: command.commandId, ...(withoutCommit ? { url: command.url, ref: command.ref } : {}) });
+      const receipt = await client.createLearnMentatProject({ commandId: command.commandId, scorePredictions: true, ...(withoutCommit ? { url: command.url, ref: command.ref } : {}) });
       pending.current = null;
       onMessage('Progetto creato. Importazione del repository in corso.');
       onAccepted(receipt);

@@ -385,6 +385,7 @@ export const CreateProjectRequestSchema = Type.Object(
     commandId: UuidV7Schema,
     topic: Type.String({ minLength: 1, maxLength: 100, pattern: '\\S' }),
     goal: ProjectGoalSchema,
+    scorePredictions: Type.Optional(Type.Literal(true)),
   },
   { additionalProperties: false },
 );
@@ -534,6 +535,7 @@ export const LearnMentatStatusSchema = Type.Object(
 export const CreateLearnMentatProjectRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
+    scorePredictions: Type.Optional(Type.Literal(true)),
     /** Only for a build without commit: the repository to study. */
     url: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
     /** Only for a build without commit: the branch, tag or commit to study. */
@@ -1304,7 +1306,7 @@ export const PersonalDashboardViewSchema = Type.Object({
   }, { additionalProperties: false }),
   experience: Type.Object({
     perceivedDifficulty: Type.Object({
-      easy: DashboardCount, effortful: DashboardCount, very_hard: DashboardCount, skipped: DashboardCount, sampleSize: DashboardCount,
+      easy: DashboardCount, effortful: DashboardCount, very_hard: DashboardCount, skipped: DashboardCount, uncertain: DashboardCount, sampleSize: DashboardCount,
     }, { additionalProperties: false }),
     interruptions: DashboardCount,
     continueRequests: DashboardCount,

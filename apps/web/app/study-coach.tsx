@@ -109,8 +109,8 @@ function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
   return <>
     {guidance && <details><summary>Risultati e sicurezza</summary>
       {fresh && <>
-        <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} {guidance.calibration.count === 1 ? 'previsione' : 'previsioni'}. Una risposta parziale vale metà.</>
-          : 'Indica la sicurezza prima di consegnare un esercizio per confrontarla con i risultati.'}</p>
+        <p>{guidance.calibration.count ? <>Stima media prima della correzione {percent(guidance.calibration.expected)}. Risultato medio {percent(guidance.calibration.observed)}. Stime confrontate: {guidance.calibration.count}. Una risposta parziale vale il 50% in questo confronto.</>
+          : 'Quando una prova ti chiede di stimare il punteggio, puoi farlo prima di inviare la risposta. Qui vedrai il confronto con i risultati. Le vecchie stime di probabilità restano nella cronologia.'}</p>
         {guidance.outcomes.length > 0 && <><p>Risultati dopo una strategia suggerita al Tutor. Non dimostrano che sia stata la causa del risultato.</p>
           <dl className="study-outcomes">{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>
             <dd>{row.successes}/{row.count} in tutto · {row.delayedCount ? `${row.delayedSuccesses}/${row.delayedCount} a distanza` : 'nessun richiamo a distanza'}</dd></div>)}</dl></>}

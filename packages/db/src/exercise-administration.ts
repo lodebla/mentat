@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { EXERCISE_REQUEST_MESSAGE, type PracticeAnchor } from '@mentat/contract';
 import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { sampleQuestion } from './self-assessment';
 import { abandonedTrial } from './abandoned-trial';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readPretestVerifiedTargets, readProjectEvidence, readTargetMemory } from './learning-progress';
@@ -323,6 +324,16 @@ async function preparationHeldForAnotherIntent(client: CommandScope['client'], w
   return dead ? 'take_over' : 'refused';
 }
 
+async function nextQuestion(client: PoolClient, projectId: string) {
+  const { rows } = await client.query<{ prior: number | null }>(
+    `SELECT CASE WHEN p.score_predictions THEN (
+       SELECT count(*)::int FROM exercise_administrations a
+       WHERE a.project_id = p.id AND a.selection_decision ? 'selfAssessment' AND (a.assessment_run_id IS NULL OR a.test_out)
+     ) END AS prior FROM projects p WHERE p.id = $1`, [projectId]);
+  const { prior } = rows[0]!;
+  return prior === null ? 'difficulty' : sampleQuestion(prior);
+}
+
 /**
  * Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt.
  * `tutorTurnId`: the Tutor turn whose `exercise` action started this administration; its outcome or failure starts the next Tutor turn.
@@ -377,12 +388,13 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     }
     const item = shuffleItem(decision.candidate);
     const exerciseId = randomUUID();
+    const selfAssessment = probe ? 'difficulty' : await nextQuestion(scope.client, input.projectId);
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
       `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out)
        VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify({ ...recordSelection(decision), claimOrigin, pretestFollowUp: input.pretestFollowUp }), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify({ ...recordSelection(decision), selfAssessment, claimOrigin, pretestFollowUp: input.pretestFollowUp }), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');

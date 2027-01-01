@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { EndSessionRequest, NextNodeRequest } from '@mentat/contract';
+import { atSubmission } from './self-assessment';
 import {
   appendProjectEvent,
   buildExerciseView,
@@ -88,7 +89,7 @@ export async function answerDontKnowForSwitch(
   // take the facts of the other along (the cause is how an erasure finds the facts of a command). It is shaped like a command id
   // (version 7) because the event envelope accepts only those as `causedBy`: a facts history with another shape is refused (V03).
   const answerCause = createHash('sha256').update(`dont-know:${input.commandId}`).digest('hex').replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-7$3-8$4-$5');
-  return { workId: (await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: answerCause, answer: { kind: 'dont_know' }, now: input.now })).workId };
+  return { workId: (await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: answerCause, answer: { kind: 'dont_know' }, report: atSubmission(true, undefined, exercise.selection_decision?.selfAssessment)!, now: input.now })).workId };
 }
 
 /** One request per suspended chat. A second pause supersedes an in-flight request, even at the same clock time. */

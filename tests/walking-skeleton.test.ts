@@ -240,6 +240,9 @@ describe('walking skeleton public API and CLI', () => {
       code: 'command_id_reused',
       details: { error: 'command_id_reused', message: 'This commandId was already used with a different payload.' },
     } satisfies Partial<MentatApiError>);
+    await expect(restartedClient.createProject({ ...command, scorePredictions: true })).rejects.toMatchObject({
+      status: 409, code: 'command_id_reused',
+    });
     await expectAccountLockable('first@example.test');
   }, 90_000);
 
