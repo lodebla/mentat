@@ -1,0 +1,25 @@
+[
+  {
+    "model": "Pretest",
+    "broken": [
+      {
+        "name": "tentativo mostrato in stop_pretest",
+        "replace": "    /\\ view[t].run.id = run.id \\* stop\n",
+        "with": "",
+        "violates": "Invariant ActsOnSeen is violated"
+      },
+      {
+        "name": "ultima domanda in choose_pretest next",
+        "replace": "    /\\ view[t].run.asked = run.asked\n",
+        "with": "",
+        "violates": "Invariant ActsOnSeen is violated"
+      },
+      {
+        "name": "restartAfter in choose_pretest start",
+        "replace": "    /\\ Before(view[t].choice, view[t].run) = Before(choice, run)\n",
+        "with": "",
+        "violates": "Invariant ActsOnSeen is violated"
+      }
+    ]
+  }
+]
