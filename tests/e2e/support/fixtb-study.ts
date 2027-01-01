@@ -114,7 +114,10 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   expect((await activation).status()).toBe(200);
   // R13: «Studia questo nodo» opens the study view itself once the confirmed focus reaches the node; its conversation is the Tutor's.
   await expect(page.getByRole('button', { name: 'Roadmap', exact: true })).toBeVisible();
-  return page.getByRole('region', { name: 'Conversazione di studio' });
+  const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+  // The text shows while the Tutor is still working: commands on its message wait for the saved one.
+  await expect(chat.locator('.tutor-entry[data-author="tutor"]').first()).toBeVisible();
+  return chat;
 }
 
 /** Counts the facts of each type that this page's event stream has delivered to its listeners: `window.__facts[type]`. */
