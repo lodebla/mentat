@@ -112,6 +112,10 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
     const askExercise = page.getByRole('button', { name: 'Chiedi un esercizio', exact: true });
     await askExercise.focus();
     await page.keyboard.press('Enter');
+    // The opening explanation ends with a question. Even here the learner can choose to answer first.
+    await expect(page.getByTestId('tutor-exercise-answer-first')).toBeFocused();
+    await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toHaveCount(0);
+    await page.getByTestId('tutor-exercise-confirm-send').click();
     await expect(chat.getByText('Vorrei fare un esercizio.', { exact: true })).toBeVisible();
     await expect.poll(() => tutorBodies.length).toBe(2);
     expect(tutorBodies[1]).toContain('Vorrei fare un esercizio.');
