@@ -254,8 +254,9 @@ pnpm test:e2e
 ```
 
 - `pnpm test` usa Vitest, con due progetti (`vitest.config.ts`): `unit` (funzioni pure e test dei pacchetti, in `packages/**` e `apps/**`, senza build del web) e `integration` (`tests/*.test.ts`: percorso API/CLI attraverso HTTP reale, Postgres reale e worker pg-boss reale). `pnpm test --project unit` o `--project integration` ne esegue uno solo; `--shard=<i>/<n>` ne esegue una parte.
-  CI (`.github/workflows/ci.yml`) esegue a ogni push tre gruppi di job in parallelo: `checks` (typecheck, lint, `pnpm sql:check` sul Postgres del job, progetto `unit`), `integration` in quattro shard ed `e2e` in due (`pnpm test:e2e --shard=<i>/<n>`). Alcuni test di integrazione guidano Chromium: va installato anche per `pnpm test`.
-  Per riprodurre uno shard: `MENTAT_WEIGHTED_SHARDS=1 pnpm test --project integration --shard=1/4`.
+  CI (`.github/workflows/ci.yml`) verifica i push sui rami di lavoro. Per `node/*` interni non duplica i test sulla PR. `main` richiede `mentat/full-ci` sullo stesso commit prima del push. Per un controllo mirato prima del commit usare Instabox con i soli file interessati.
+  `checks` esegue typecheck, lint, unitari e `pnpm sql:check`, poi compila il web una volta. Solo se passa, tre shard di integrazione e due E2E usano la stessa build della run e la cache pnpm, con processi e database isolati. Anche alcuni test di integrazione usano Chromium.
+  Per riprodurre uno shard: `MENTAT_WEIGHTED_SHARDS=1 pnpm test --project integration --shard=1/3`.
   Il sequencer sostituisce la ripartizione standard di Vitest: assegna i file scoperti, dal più lungo, al gruppo meno carico (due worker per gruppo).
   I pesi in millisecondi di `scripts/integration-ms.json` provengono dai [log del 23 dicembre](https://github.com/lodebla/mentat/actions/runs/51437868558); i nuovi file usano la mediana, quelli rimossi non vengono eseguiti.
   Ogni shard verifica i file eseguiti e conserva nomi, tempi ed esiti per 7 giorni come `integration-<shard>-attempt-<n>`, anche se i test falliscono.
