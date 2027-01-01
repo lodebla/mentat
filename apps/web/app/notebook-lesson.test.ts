@@ -60,7 +60,7 @@ it('se si riapre il Notebook durante la prova, anche con Esc, il resto è confro
     const pause = lesson(startLesson(1), { index: 0, type: 'try' });
     const written = lesson(pause, { index: 0, type: 'write', phase: 'recall', text: draft });
     const shown = lesson(written, { index: 0, type: 'leave' });
-    expect(shown.current).toMatchObject({ phase: 'compare', first: draft.trim() ? draft : null, draft });
+    expect(shown.current).toMatchObject({ phase: 'compare', first: draft.trim() ? draft : null, draft: draft.trim() ? draft : '' });
     expect(lesson(shown, { index: 0, type: 'try' })).toBe(shown);
   }
 });
