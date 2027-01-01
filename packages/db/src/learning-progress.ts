@@ -223,7 +223,8 @@ async function readEvidenceRows(client: Queryable, projectId: string, linked = t
     // Linked evidence has its own identity and validity, but never a second recall observation.
     return [primary, ...criteria.map((criterion) => ({
       ...primary, rating: null, recallOutcome: null, review: false,
-      evidence: { ...primary.evidence, id: criterion.id, targetId: criterion.target_id, targetRevision: criterion.target_revision,
+      evidence: { ...primary.evidence, id: criterion.id, administrationType: 'linked_criterion' as const,
+        targetId: criterion.target_id, targetRevision: criterion.target_revision,
         level: criterion.assessed_level, perceivedDifficulty: null, verdict: criterion.met ? 'pass' as const : 'fail' as const },
     }))];
   });

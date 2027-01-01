@@ -24,7 +24,14 @@
 .study-confidence { margin-block: .75rem; font-size: .84rem; color: var(--muted); }
 .study-confidence select { width: auto; }
 .study-coach small, .waiting-practice small { display: block; font-size: .79rem; color: var(--muted); }
-.study-coach summary { font-weight: 550; padding: .55rem 0; cursor: pointer; }
+.study-coach summary { font-weight: 550; padding: .55rem 0; min-height: 2.75rem; cursor: pointer; }
+.study-coach header button { min-width: 2.75rem; min-height: 2.75rem; }
+.study-links { margin-block: 1.25rem .75rem; }
+.study-links section { padding-block: .8rem; border-top: 1px solid var(--border); }
+.study-links h4 { margin: .2rem 0 .65rem; font-size: inherit; color: var(--fg-strong); }
+.study-links ul { padding-inline-start: 1.15rem; margin: 0; }
+.study-links li + li { margin-top: .65rem; }
+.study-links time { font-variant-numeric: tabular-nums; }
 .study-coach > details { border-top: 1px solid var(--border); padding-block: .25rem; }
 .study-coach dl > div { display: flex; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--border); padding-block: .35rem; font-size: .8rem; }
 .study-coach dd { text-align: end; margin: 0; font-variant-numeric: tabular-nums; }

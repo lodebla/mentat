@@ -61,8 +61,10 @@ it('non cumula il rinvio, non modifica la stabilità, non prolunga un obiettivo 
     expect(hours).toBeGreaterThan(0);
     expect(adjusted).toMatchObject({ dueAt: new Date(Date.parse(baseline.dueAt) + hours * 3_600_000).toISOString(),
       stability: baseline.stability, supportEvidenceIds: baseline.supportEvidenceIds, lastMemoryReviewAt: baseline.lastMemoryReviewAt });
-    const report = await studyMemoryReport(db, projectId);
+    const report = await studyMemoryReport(db, projectId, targets);
     expect(report.links.map((link) => link.extensionHours)).toEqual([0, hours]);
+    const revised = targets.map((target) => target.id === 'a1' ? { ...target, revision: '2', statement: 'Nuovo obiettivo' } : target);
+    expect((await studyMemoryReport(db, projectId, revised)).links).toEqual([]);
     expect(report.memory).toMatchObject([{ mode: 'completion', status: 'insufficient' }]);
     // A real, saved deferral must move back too. Removing the first edge leaves the second one available, not two delays.
     await db.query(`INSERT INTO target_memory_states(project_id,target_id,target_revision,last_event_seq,memory,policy)

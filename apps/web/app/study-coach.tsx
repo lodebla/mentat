@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { OpenTutorRequest, StudyActivity, StudyChange, StudyCoachView } from '@mentat/contract';
 import { MentatApiError, type MentatClient, newCommandId } from '@mentat/sdk';
@@ -16,38 +16,72 @@ const certainty = { low: 'pochi indizi', medium: 'diversi indizi', high: 'indizi
 const label = (data: StudyCoachView, id: string) => data.strategies.find((one) => one.id === id)?.label;
 const percent = (value: number | null) => value === null ? '—' : `${Math.round(value)}%`;
 
-function Signals({ data }: { data: StudyCoachView }) {
+const answerDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' });
+const resultLabel = { pass: 'Corretta', partial: 'Parziale', fail: 'Non corretta' };
+
+function LinkedResults({ links }: Pick<StudyCoachView, 'links'>) {
+  if (!links.length) return <p>Nessun collegamento attivo per gli obiettivi attuali.</p>;
+  const answers = new Map<string, typeof links>();
+  for (const link of links) {
+    const group = answers.get(link.exerciseId);
+    if (group) group.push(link); else answers.set(link.exerciseId, [link]);
+  }
+  const hasCriteria = links.some((link) => link.criterion !== null);
+  return <section className="study-links">
+    <h3>Obiettivi collegati</h3>
+    {hasCriteria && <p>Un solo voto per risposta. I criteri indicano quali passaggi hai dimostrato in quella prova.</p>}
+    {[...answers].map(([id, group]) => {
+      const source = group[0]!;
+      return <section key={id}>
+        <small><time dateTime={source.answeredAt}>{answerDate.format(new Date(source.answeredAt))}</time></small>
+        <h4>{source.sourceStatement} · {resultLabel[source.sourceOutcome]}</h4>
+        <ul>{group.map((link) => <li key={link.targetId}>
+          {link.criterion === null
+            ? <><strong>Uso indiretto, senza voto</strong> · {link.extensionHours ? `ripasso rinviato di ${link.extensionHours} ore` : 'nessun rinvio attivo'}</>
+            : <><strong>{link.outcome === 'pass' ? 'Dimostrato' : 'Da riprovare'}</strong> · {link.level === 2 ? 'Richiamo' : 'Applicazione'}</>}
+          <div>{link.targetStatement}</div>
+        </li>)}</ul>
+      </section>;
+    })}
+    {hasCriteria && <p>Se cambiassero i dati, quale passaggio sapresti rifare senza aiuti?</p>}
+  </section>;
+}
+
+function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
   const guidance = data.active?.guidance;
   const { experiment } = data;
   return <>
     {guidance && <details><summary>Risultati e sicurezza</summary>
-      <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} previsioni. Una risposta parziale vale metà.</>
-        : 'Indica la sicurezza prima di consegnare un esercizio per confrontarla con i risultati.'}</p>
-      <p>{guidance.transfer.count ? <>Applicazioni riuscite al primo incontro: {guidance.transfer.successes} su {guidance.transfer.count}.</> : 'Nessuna prova di applicazione nuova su questo argomento.'}</p>
-      {guidance.outcomes.length > 0 && <><p>Risultati dopo una strategia suggerita al Tutor. Non dimostrano che sia stata la causa del risultato.</p>
-        <dl>{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>
-          <dd>{row.successes}/{row.count} in tutto · {row.delayedCount ? `${row.delayedSuccesses}/${row.delayedCount} a distanza` : 'nessun richiamo a distanza'}</dd></div>)}</dl></>}
+      {fresh && <>
+        <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} previsioni. Una risposta parziale vale metà.</>
+          : 'Indica la sicurezza prima di consegnare un esercizio per confrontarla con i risultati.'}</p>
+        <p>{guidance.transfer.count ? <>Applicazioni riuscite al primo incontro: {guidance.transfer.successes} su {guidance.transfer.count}.</> : 'Nessuna prova di applicazione nuova su questo argomento.'}</p>
+        {guidance.outcomes.length > 0 && <><p>Risultati dopo una strategia suggerita al Tutor. Non dimostrano che sia stata la causa del risultato.</p>
+          <dl>{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>
+            <dd>{row.successes}/{row.count} in tutto · {row.delayedCount ? `${row.delayedSuccesses}/${row.delayedCount} a distanza` : 'nessun richiamo a distanza'}</dd></div>)}</dl></>}
+      </>}
     </details>}
     <details><summary>Memoria e collegamenti</summary>
-      <p>I ripassi usano il calendario standard finché il tuo modello non prevede meglio i risultati su risposte escluse dalla stima.</p>
-      {!data.memory.length && <p>Non hai ancora richiami misurati.</p>}
-      {data.memory.map((fit) => <p key={fit.mode}><strong>{fit.mode === 'open_short' ? 'Risposta aperta' : 'Completamento'}</strong>
-        {' · '}{fit.status === 'improved' ? 'calendario personale' : fit.status === 'baseline' ? 'standard più affidabile' : 'campione insufficiente'}. Stima: {fit.training} casi. Verifica: {fit.validation} casi. Obiettivi: {fit.targets}.
-        {fit.baselineLoss !== null && fit.candidateLoss !== null && <> Errore medio (più basso è meglio): standard {fit.baselineLoss.toFixed(3)}, personale {fit.candidateLoss.toFixed(3)}.</>}</p>)}
-      {data.links.length > 0 && <><p>Ultimi collegamenti confermati. Un uso indiretto può rinviare un solo ripasso, senza creare un voto.</p>
-        <ul>{data.links.map((link) => <li key={`${link.exerciseId}:${link.targetId}`}>{link.sourceTargetId} → {link.targetId}: {link.criterion !== null
-          ? `criterio ${link.criterion} ${link.outcome === 'pass' ? 'soddisfatto' : 'non soddisfatto'}`
-          : link.extensionHours ? `ripasso rinviato di ${link.extensionHours} ore` : 'nessun rinvio attivo'}</li>)}</ul></>}
+      {fresh && <>
+        <p>I ripassi usano il calendario standard finché il tuo modello non prevede meglio i risultati su risposte escluse dalla stima.</p>
+        {!data.memory.length && <p>Non hai ancora richiami misurati.</p>}
+        {data.memory.map((fit) => <p key={fit.mode}><strong>{fit.mode === 'open_short' ? 'Risposta aperta' : 'Completamento'}</strong>
+          {' · '}{fit.status === 'improved' ? 'calendario personale' : fit.status === 'baseline' ? 'standard più affidabile' : 'campione insufficiente'}. Stima: {fit.training} casi. Verifica: {fit.validation} casi. Obiettivi: {fit.targets}.
+          {fit.baselineLoss !== null && fit.candidateLoss !== null && <> Errore medio (più basso è meglio): standard {fit.baselineLoss.toFixed(3)}, personale {fit.candidateLoss.toFixed(3)}.</>}</p>)}
+        <LinkedResults links={data.links} />
+      </>}
     </details>
     {experiment.status !== 'off' && <details><summary>Confronto personale</summary>
-      <p>{experiment.status === 'collecting' ? `Prima del confronto servono ${experiment.minimum} risposte misurate. Ne hai ${experiment.sample}.`
-        : experiment.status === 'paused' ? 'Confronto sospeso: hai scelto una strategia fissa.' : 'Confronto in corso: spiegare con parole proprie oppure richiamare a memoria.'}</p>
-      {experiment.windows.map((win) => <section key={win.days}><strong>A {win.days} giorni</strong>
-        <dl>{win.arms.map((arm) => <div key={arm.technique}><dt>{label(data, arm.technique)}</dt>
-          <dd>{arm.assigned} obiettivi · {arm.successes}/{arm.count} richiami riusciti</dd></div>)}</dl>
-        <p>{win.matched} coppie confrontabili. {win.difference === null ? 'Servono almeno 5 coppie per stimare la differenza.'
-          : `Spiegazione rispetto a richiamo: ${win.difference > 0 ? '+' : ''}${win.difference} punti percentuali. Stima indicativa.`}</p>
-      </section>)}
+      {fresh && <>
+        <p>{experiment.status === 'collecting' ? `Prima del confronto servono ${experiment.minimum} risposte misurate. Ne hai ${experiment.sample}.`
+          : experiment.status === 'paused' ? 'Confronto sospeso: hai scelto una strategia fissa.' : 'Confronto in corso: spiegare con parole proprie oppure richiamare a memoria.'}</p>
+        {experiment.windows.map((win) => <section key={win.days}><strong>A {win.days} giorni</strong>
+          <dl>{win.arms.map((arm) => <div key={arm.technique}><dt>{label(data, arm.technique)}</dt>
+            <dd>{arm.assigned} obiettivi · {arm.successes}/{arm.count} richiami riusciti</dd></div>)}</dl>
+          <p>{win.matched} coppie confrontabili. {win.difference === null ? 'Servono almeno 5 coppie per stimare la differenza.'
+            : `Spiegazione rispetto a richiamo: ${win.difference > 0 ? '+' : ''}${win.difference} punti percentuali. Stima indicativa.`}</p>
+        </section>)}
+      </>}
     </details>}
     <details><summary>Quando usare ciascuna strategia</summary>
       {data.strategies.map((strategy) => <p key={strategy.id}><strong>{strategy.label}.</strong> {strategy.condition} <small>{strategy.strength === 'conditional' ? 'Dipende dal contesto' : 'Evidenze solide'} · {strategy.source}</small></p>)}
@@ -87,8 +121,8 @@ function useStudyDraft<T>(saved: T, version: number | undefined) {
   return [draft && draft.version === version ? draft.value : saved, (value: T) => setDraft({ value, version })] as const;
 }
 
-function StudyForm({ data, save, busy, start, changed }: {
-  data: StudyCoachView; save(change: StudyChange): void; busy: boolean;
+function StudyForm({ data, save, busy, start, changed, fresh }: {
+  data: StudyCoachView; save(change: StudyChange): void; busy: boolean; fresh: boolean;
   start?: (technique: StudyActivity['technique']) => void; changed: boolean;
 }) {
   const active = data.active;
@@ -97,7 +131,7 @@ function StudyForm({ data, save, busy, start, changed }: {
   const chosen = data.strategies.find((one) => one.id === prefs.technique);
   return <>
     {active && checkIn && <>
-      <section className="study-advice"><h3>Proposta del Tutor · {label(data, active.guidance.recommendation.technique)}</h3>
+      <section hidden={!fresh} className="study-advice"><h3>Proposta del Tutor · {label(data, active.guidance.recommendation.technique)}</h3>
         <p>{active.guidance.recommendation.reason}</p>
         <details><summary>Come nasce il consiglio{active.guidance.certainty !== 'none' && ` · ${certainty[active.guidance.certainty]}`}</summary>
           <ul>{active.guidance.reasons.map((reason) => reason !== active.guidance.recommendation.reason && <li key={reason}>{reason}</li>)}</ul>
@@ -105,7 +139,7 @@ function StudyForm({ data, save, busy, start, changed }: {
           <p><strong>{active.guidance.techniqueSource === 'experiment' ? 'Assegnazione del confronto' : 'Metodo in uso'} · {label(data, active.guidance.technique)}.</strong> {active.guidance.learnerSuggestion}</p>
         </details>
       </section>
-      {start && <ActivityChoice data={data} active={active} start={start} disabled={busy} />}
+      {start && fresh && <ActivityChoice data={data} active={active} start={start} disabled={busy} />}
       {changed && !busy && <p role="status">La chat è cambiata. Riapri il metodo di studio per scegliere una tecnica.</p>}
       <fieldset disabled={busy}><legend>Su questo argomento</legend>
         <label>Difficoltà prevista<select data-testid="study-difficulty" value={checkIn.predictedDifficulty ?? 0} onChange={(e) => setCheckIn({ ...checkIn, predictedDifficulty: Number(e.target.value) as 1 | 2 | 3 || null })}>
@@ -131,7 +165,7 @@ function StudyForm({ data, save, busy, start, changed }: {
       <button data-testid="study-save" type="button" className={start ? 'secondary small' : 'primary small'} disabled={JSON.stringify(prefs) === JSON.stringify(data.preferences)}
         onClick={() => save({ type: 'preferences', preferences: prefs, expectedVersion: data.version })}>Salva preferenze</button>
     </fieldset>
-    <Signals data={data} />
+    <Signals data={data} fresh={fresh} />
   </>;
 }
 
@@ -144,22 +178,39 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
   const [message, setMessage] = useState('');
-  const [reload, setReload] = useState(0);
+  const [reading, setReading] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const latest = useRef(0);
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const read = useCallback(async () => {
+    const ticket = ++latest.current;
+    setReading('loading');
+    try {
+      const view = await client.getStudyCoach(projectId);
+      if (ticket !== latest.current) return;
+      setData(view);
+      setReading('ready');
+    } catch {
+      if (ticket === latest.current) setReading('failed');
+    }
+  }, [client, projectId]);
   useEffect(() => {
-    let mounted = true;
-    client.getStudyCoach(projectId).then((view) => {
-      if (mounted) setData(view);
-    }, () => { if (mounted) setProblem('Non riesco a leggere il metodo di studio.'); });
-    return () => { mounted = false; };
-  }, [client, projectId, reload, settled]);
+    function refresh(event: Event) {
+      if ((event as CustomEvent<string>).detail === projectId) void read();
+    }
+    window.addEventListener('mentat:study-results', refresh);
+    void read();
+    return () => {
+      latest.current++;
+      window.removeEventListener('mentat:study-results', refresh);
+    };
+  }, [projectId, read, settled]);
   useEffect(() => {
-    if (problem) ref.current?.scrollTo({ top: 0 });
-  }, [problem]);
+    if (problem || reading === 'failed') ref.current?.scrollTo({ top: 0 });
+  }, [problem, reading]);
   const active = data?.active;
   const afterTurnId = origin?.turnId;
   const current = origin && afterTurnId && chat?.turnId === afterTurnId && active && active.sessionId === origin.sessionId
@@ -185,7 +236,7 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
     setBusy('Salvataggio…'); setProblem(''); setMessage('');
     try {
       await client.setStudyCoach(projectId, { commandId: newCommandId(), change });
-      setData(await client.getStudyCoach(projectId));
+      await read();
       setMessage(change.type === 'preferences' ? 'Preferenze salvate.' : 'Proposta aggiornata.');
     } catch (error) {
       setProblem(error instanceof MentatApiError && error.status === 409 ? 'Il progetto è cambiato in un’altra scheda. Ricarica prima di modificare.' : 'Non posso confermare il salvataggio. Ricarica per verificare.');
@@ -194,12 +245,13 @@ function StudyDialog({ projectId, client, chat, close }: Props & { close(): void
   return <dialog ref={ref} className="study-coach" aria-label="Metodo di studio" onCancel={close}
     onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <header><h2>Metodo di studio</h2><button data-testid="study-close" className="ghost small" type="button" onClick={close}>Chiudi</button>
-      <div role="status">{busy || (!data && !problem ? 'Caricamento…' : message)}</div>
+      <div role="status">{busy || (reading === 'loading' ? 'Caricamento…' : message)}</div>
     </header>
+    {reading === 'failed' && !problem && <p role="alert">Non riesco ad aggiornare i risultati. <button data-testid="study-reload" type="button" onClick={() => void read()}>Riprova</button></p>}
     {problem && <p role="alert">{problem} {unconfirmed
       ? <button data-testid="study-activity-retry" type="button" onClick={() => void submitActivity(unconfirmed)}>Riprova l’avvio</button>
-      : <button data-testid="study-reload" type="button" onClick={() => { setData(undefined); setReload(reload + 1); setProblem(''); setMessage(''); }}>Ricarica</button>}</p>}
-    {data && <StudyForm data={data} key={`${data.active?.sessionId}:${data.active?.conceptId}:${data.active?.activationVersion}`} busy={!!busy || !!problem}
+      : <button data-testid="study-reload" type="button" onClick={() => { setProblem(''); setMessage(''); void read(); }}>Ricarica</button>}</p>}
+    {data && <StudyForm data={data} fresh={reading === 'ready'} key={`${data.active?.sessionId}:${data.active?.conceptId}:${data.active?.activationVersion}`} busy={!!busy || !!problem}
       start={start} changed={!!afterTurnId && !current} save={save} />}
   </dialog>;
 }

@@ -751,6 +751,22 @@ describe('studyExerciseLevel', () => {
 });
 
 describe('passed items', () => {
+  it('uses a linked pass for the next level, never as the history of a question on the linked target', () => {
+    const linked = evidence({ targetId: 'side', administrationType: 'linked_criterion', verdict: 'pass' });
+    const ask = input({ targetId: 'side', items: [item('fresh', 'intermediate', { knowledgeTarget: 'side' })], evidence: [linked] });
+    expect(studyExerciseLevel({ ...ask, requiredLevel: 2, pretestVerified: false })).toBe(2);
+    expect(selectProductiveExercise(ask)).toMatchObject({ status: 'selected', candidate: { itemId: 'fresh' }, recentEvidenceIds: [] });
+  });
+
+  it('keeps a partial item available even when a linked pass would sort last', () => {
+    const source = evidence({ id: 'a', level: 3 });
+    const linked = evidence({ id: 'z', targetId: 'side', administrationType: 'linked_criterion', verdict: 'pass' });
+    const task = item('old-item', 'intermediate');
+    const result = selectProductiveExercise(input({ level: 3, items: [{ ...task, item: { ...task.item, level: 3 } }],
+      evidence: [linked, source], source: 'code_selected' }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'old-item' }, recentEvidenceIds: ['a'] });
+  });
+
   it('never come back: the latest valid evidence of an item being a pass excludes it, whatever administered it', () => {
     const result = selectProductiveExercise(input({
       source: 'code_selected',

@@ -9,7 +9,10 @@ import { readProjectMemoryPolicy } from './memory-policies';
 type Queryable = Pool | PoolClient;
 type Observations = Awaited<ReturnType<typeof readMemoryObservations>>;
 type Link = { id: string; exercise_id: string; evidence_id: string; target_id: string; target_revision: string; source_target: string;
-  criterion: string | null; met: boolean | null; answered_at: Date; contested: boolean };
+  answered_at: Date; contested: boolean } & (
+    | { criterion: string; assessed_level: 2 | 3; met: boolean }
+    | { criterion: null; assessed_level: null; met: null }
+  );
 const key = (id: string, revision: string) => `${id}\0${revision}`;
 const HOUR = 3_600_000;
 
@@ -66,9 +69,9 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     for (const mode of new Set(samples.map((sample) => sample.mode))) fits.set(mode, await fitPersonalMemory(homogeneous, mode, baseline));
   }
   const links = (await db.query<Link>(`SELECT c.id,c.evidence_id,e.exercise_id,c.target_id,l.target_revision,e.target_id AS source_target,
-      l.criterion_id AS criterion,c.met,e.answered_at,EXISTS(SELECT 1 FROM evidence_contestations ct WHERE ct.evidence_id=e.id) AS contested
+      l.criterion_id AS criterion,l.assessed_level,c.met,e.answered_at,EXISTS(SELECT 1 FROM evidence_contestations ct WHERE ct.evidence_id=e.id) AS contested
     FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id JOIN exercise_evidences e ON e.id=c.evidence_id
-    WHERE l.project_id=$1 ORDER BY e.answered_at,c.id`, [projectId])).rows;
+    WHERE l.project_id=$1 ORDER BY e.answered_at,l.target_id,c.id`, [projectId])).rows;
   const indirect = new Map<string, Link[]>();
   for (const link of links) {
     if (link.met === true) continue;
@@ -144,16 +147,40 @@ export async function scheduleAnswer(db: PoolClient, input: { projectId: string;
   return schedule.forTarget(targetId, revision);
 }
 
-export async function studyMemoryReport(db: Queryable, projectId: string): Promise<Pick<StudyCoachView, 'memory' | 'links'>> {
+export async function studyMemoryReport(db: Queryable, projectId: string,
+  targets: readonly { id: string; revision: string; statement: string }[]): Promise<Pick<StudyCoachView, 'memory' | 'links'>> {
   const observations = await readMemoryObservations(db, projectId);
   if (!observations.length) return { memory: [], links: [] };
   const plan = await projectSchedule(db, projectId, observations, await readProjectMemoryPolicy(db, projectId), true);
   for (const group of plan.indirect.values()) await plan.forTarget(group[0]!.target_id, group[0]!.target_revision);
   const memory = Array.from(plan.fits.values(), ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }) =>
     ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }));
-  const links = plan.links.filter((link) => !link.contested).slice(-20).reverse().map((row) => ({
-    sourceTargetId: row.source_target, targetId: row.target_id, exerciseId: row.exercise_id, criterion: row.criterion,
-    outcome: row.met === null ? null : row.met ? 'pass' as const : 'fail' as const, extensionHours: plan.hours.get(row.id) ?? 0,
-  }));
+  const links: StudyCoachView['links'] = [];
+  if (!plan.links.length) return { memory, links };
+  const statements = new Map(targets.map((target) => [key(target.id, target.revision), target.statement]));
+  const byAnswer = new Map<string, Link[]>();
+  for (const link of plan.links) {
+    if (link.contested || !statements.has(key(link.target_id, link.target_revision))) continue;
+    const group = byAnswer.get(link.evidence_id);
+    if (group) group.push(link); else byAnswer.set(link.evidence_id, [link]);
+  }
+  // Use answer order, including the event sequence for ties. Never cut a response between two criteria.
+  let answers = 0;
+  for (let i = observations.length - 1; i >= 0 && answers < 20; i--) {
+    const source = observations[i]!;
+    const group = byAnswer.get(source.id);
+    if (!group || source.validity !== 'active') continue;
+    const sourceStatement = statements.get(key(source.targetId, source.targetRevision));
+    const sourceOutcome = source.verdict;
+    if (!sourceStatement || (sourceOutcome !== 'pass' && sourceOutcome !== 'partial' && sourceOutcome !== 'fail')) continue;
+    answers++;
+    for (const row of group) {
+      const common = { exerciseId: row.exercise_id, answeredAt: source.answeredAt, sourceTargetId: source.targetId, sourceStatement, sourceOutcome,
+        targetId: row.target_id, targetStatement: statements.get(key(row.target_id, row.target_revision))! } as const;
+      links.push(row.criterion === null
+        ? { ...common, criterion: null, level: null, outcome: null, extensionHours: plan.hours.get(row.id) ?? 0 }
+        : { ...common, criterion: row.criterion, level: row.assessed_level, outcome: row.met ? 'pass' : 'fail', extensionHours: 0 });
+    }
+  }
   return { memory, links };
 }

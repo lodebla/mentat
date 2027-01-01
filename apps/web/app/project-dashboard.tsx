@@ -416,6 +416,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return;
     }
     if (event.seq < (minimumSnapshotSeq.current.get(event.projectId) ?? 0)) return;
+    if (event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_contested' ||
+        event.type === 'roadmap_patch_applied' || (event.type === 'study_coach_changed' && !event.causedBy)) {
+      window.dispatchEvent(new CustomEvent('mentat:study-results', { detail: event.projectId }));
+    }
     if (
       event.type === 'project_creation_accepted'
       || event.type === 'project_created'
@@ -718,6 +722,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onProvisional: applyProvisional,
       onResync: (projectId, event) => {
         qaResync(projectId, event.reason);
+        window.dispatchEvent(new CustomEvent('mentat:study-results', { detail: projectId }));
         void client.getProject(projectId, { includeArchived: true }).then((snapshot) => {
           if (!active.current || archivedProjects.current.has(projectId)) return;
           if (snapshot.archivedAt) { forgetArchivedProject(projectId); return; }

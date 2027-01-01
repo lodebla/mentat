@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { SetStudyCoachRequest, StudyCoachView } from '@mentat/contract';
-import { STUDY_STRATEGIES, studyCoach, type RoadmapStructure, type StudyCoachInput, type StudyTechnique } from '@mentat/engine';
+import { STUDY_STRATEGIES, studyCoach, type RoadmapProposalTarget, type RoadmapStructure, type StudyCoachInput, type StudyTechnique } from '@mentat/engine';
 import { appendProjectEvent, canonicalJson, completedReceipt, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { withdrawAccountDataExports } from './data-exports';
 import { isProjectArchived } from './object-lifecycle';
@@ -11,7 +11,10 @@ import { studyMemoryReport } from './study-memory';
 
 type Queryable = Pool | PoolClient;
 type Active = NonNullable<StudyCoachView['active']>;
-type Proposal = Omit<RoadmapStructure, 'concepts'> & { concepts: readonly { id: string; title: string; prerequisiteIds: readonly string[] }[] };
+type Proposal = Omit<RoadmapStructure, 'concepts' | 'targets'> & {
+  concepts: readonly { id: string; title: string; prerequisiteIds: readonly string[] }[];
+  targets: readonly RoadmapProposalTarget[];
+};
 type Scope = { projectId: string; sessionId: string; conceptId: string };
 export type StudySuggestion = { technique: StudyTechnique; hintLevel: StudyCoachInput['hintLevel']; experimentId: string | null; version: number; at: string };
 const strategies = (Object.keys(STUDY_STRATEGIES) as StudyTechnique[]).map((id) => {
@@ -140,7 +143,7 @@ export async function readStudyCoach(db: Queryable, input: { accountId: string; 
   const ctx = await context(db, input.projectId, input.accountId);
   if (!ctx || await isProjectArchived(db, input.projectId)) return;
   const { active, experiment } = await advise(db, input.projectId, ctx, input.now, false, false);
-  const { memory, links } = await studyMemoryReport(db, input.projectId);
+  const { memory, links } = await studyMemoryReport(db, input.projectId, ctx.roadmap?.targets ?? []);
   return { preferences: ctx.preferences, version: ctx.version, strategies, experiment, active, memory, links };
 }
 
