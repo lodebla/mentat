@@ -164,7 +164,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   if (exercise && exerciseBlocking && workedOn !== exercise.exerciseId) setWorkedOn(exercise.exerciseId);
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   // The question waiting for the learner: the one the Tutor's last turn asks, else the latest one the conversation went past («domanda aperta»).
-  const waitingQuestion = latest?.author === 'tutor' && latest.action === 'ask' && !latest.interrupted ? latest : everyEntry.findLast((entry) => entry.open);
+  const waitingQuestion = latest?.author === 'tutor' && (latest.action === 'ask' || latest.hasQuestion) && !latest.interrupted ? latest : everyEntry.findLast((entry) => entry.open);
   if (confirmingExercise && (!waitingQuestion || exerciseBlocking)) setConfirmingExercise(false);
   useEffect(() => { if (confirmingExercise) confirmFirst.current?.focus(); }, [confirmingExercise]);
   useEffect(() => {

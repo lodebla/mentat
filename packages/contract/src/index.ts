@@ -1787,6 +1787,8 @@ export const ConversationEntrySchema = Type.Object({
   /** A learner message held behind an exercise the Tutor started. */
   deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
+  /** A question within a message, even when its action is not `ask`. */
+  hasQuestion: Type.Optional(Type.Literal(true)),
   /** A Tutor question with no confirmed answer which the conversation went past. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */

@@ -102,14 +102,40 @@ const CURRENT_TURN_ID = `SELECT t.id FROM tutor_turns t LEFT JOIN tutor_entries 
     (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
     max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`;
 
+/**
+ * The last message delivered to the turn that opened an exercise, including a failed attempt retried without another message.
+ * Order by delivery, not by the announcement's position in the chat: a message typed while the Tutor was answering can precede
+ * that announcement but belong to the return turn. A completed turn, an explicit stop or a section change ends the request.
+ */
+const REQUESTED_EXERCISES = `
+  SELECT x.id, x.session_id, x.evaluation_status, request.seq
+  FROM exercise_administrations x
+  JOIN tutor_turns serving ON serving.id = x.tutor_turn_id
+  JOIN tutor_entries announcement ON announcement.turn_id = serving.id AND announcement.action = 'exercise'
+  JOIN LATERAL (
+    SELECT e.seq, e.text, taking.ordinal FROM tutor_entries e JOIN tutor_turns taking ON taking.id = e.turn_id
+    WHERE e.session_id = x.session_id AND e.author = 'learner' AND e.delivery_status = 'delivered'
+      AND taking.ordinal <= serving.ordinal
+    ORDER BY taking.ordinal DESC, e.seq DESC LIMIT 1
+  ) request ON request.text = $2
+  WHERE NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.session_id = x.session_id
+    AND t.ordinal >= request.ordinal AND t.ordinal < serving.ordinal AND (t.status <> 'failed' OR t.stopped_by_learner))
+    AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = x.session_id
+      AND c.seq > request.seq AND c.seq < announcement.seq)`;
+
+export async function wasExerciseRequested(client: Queryable, exerciseId: string): Promise<boolean> {
+  const found = await client.query(`SELECT 1 FROM (${REQUESTED_EXERCISES}) requested WHERE requested.id = $1`, [exerciseId, EXERCISE_REQUEST_MESSAGE]);
+  return found.rowCount !== 0;
+}
+
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string, window: ConversationWindow = {}): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
   const pageSize = window === 'all' ? null : window.limit ?? CONVERSATION_PAGE_ENTRIES;
   const before = window === 'all' ? null : window.before ?? null;
-  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
+  const page = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; has_question: boolean; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; node_id: string | null }>(
     `SELECT * FROM (
-       SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
+       SELECT id, session_id, seq, author, text, action, question IS NOT NULL AS has_question, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice, node_id
        FROM tutor_entries WHERE session_id = $1 AND ($2::int IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3
      ) latest ORDER BY seq`, [sessionId, before, pageSize === null ? null : pageSize + 1],
   ) : { rows: [] };
@@ -121,10 +147,10 @@ export async function readConversation(client: Queryable, projectId: string, req
     `SELECT a.id, a.seq, COALESCE(a.question, a.text) AS text, a.options, paused.exercise_id
      FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
      LEFT JOIN LATERAL (
-       SELECT x.id AS exercise_id FROM tutor_entries request
-       JOIN exercise_administrations x ON x.tutor_turn_id = request.turn_id AND x.session_id = request.session_id
-       WHERE request.session_id = a.session_id AND request.author = 'learner' AND request.text = $2 AND request.seq > a.seq
-         AND x.evaluation_status = 'evaluated'
+       SELECT request.id AS exercise_id FROM (${REQUESTED_EXERCISES}) request
+       WHERE request.session_id = a.session_id AND request.seq > a.seq AND request.evaluation_status = 'evaluated'
+         AND EXISTS (SELECT 1 FROM tutor_turns feedback WHERE feedback.exercise_id = request.id
+           AND feedback.trigger_key LIKE 'outcome:%' AND feedback.status = 'completed')
          AND NOT EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor'
            AND NOT t.interrupted AND t.seq > a.seq AND t.seq < request.seq)
          AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id = a.session_id AND c.seq > a.seq)
@@ -268,6 +294,7 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
+      ...(window !== 'all' && entry.has_question ? { hasQuestion: true as const } : {}),
       ...(entry.action ? { action: entry.action } : {}), ...(openQuestions.has(entry.id) ? { open: true } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),

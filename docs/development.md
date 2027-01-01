@@ -574,6 +574,8 @@ Prima del rilascio verificare di nuovo il ruolo `tutor` con `mentat models verif
 
 **Cambio di nodo (`tutor-prompt-v50`, T03).** Durante una digressione il Tutor risponde sul nodo corrente anche se è appreso. Per aprirne un altro deve citare l’ultima richiesta diretta per intero e indicare proprio quel nodo. Una risposta scelta fra le opzioni non chiede uno spostamento. Prima dell’integrazione verificare di nuovo il ruolo `tutor` con `mentat models verify tutor` e controllare `mentat models gate`.
 
+**Commento alla prova richiesta (`tutor-prompt-v51`, `tutor-rules-v10`, T05).** Se hai chiesto l’esercizio dal pulsante, il Tutor ne commenta l’esito prima di un’altra attività. Prova anche «Riprova» prima della prova e sul commento. Prima dell’integrazione esegui `mentat models verify tutor` e controlla `mentat models gate` con i modelli configurati.
+
 **Nota d'aggiornamento (`exercise-generator-prompt-v9`, LEARNQA).** La richiesta di bozza per il primo posto del livello 2 di ogni obiettivo porta `memoryMeasurement: recall`, e il prompt dice al generatore di usare la misura della richiesta quando c'è.
 Prima il generatore sceglieva da solo fra `recall` e `none`, e un obiettivo superato su un item `none` non riceveva una data di ripasso.
 Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat models verify` e controllare il rapporto di `mentat models gate`.

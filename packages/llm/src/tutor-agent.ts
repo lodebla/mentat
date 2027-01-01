@@ -60,7 +60,7 @@ export async function runTutorAgent(input: {
    * review and may neither administer an exercise nor close it with `next`. `preparation`: the project has no approved roadmap yet; the
    * turn may only explain, with `conceptId` {@link PREPARATION_CONCEPT_ID}, and reads nothing. Defaults to ordinary study.
    */
-  readonly mode?: 'study' | 'explain_again' | 'review' | 'preparation';
+  readonly mode?: Exclude<TutorTurnState['mode'], 'clarification'>;
   /** The turn answers a «Riformula» choice: it may only explain, and the explanation is not an ordinary one. */
   readonly rephrase?: boolean;
   readonly readNode: (conceptId: string) => Promise<unknown>;
@@ -86,8 +86,17 @@ export async function runTutorAgent(input: {
 }): Promise<TutorAgentAction> {
   const preparation = input.mode === 'preparation';
   const registry = preparation ? preparationRegistry : input.registry ?? createTutorToolRegistry();
-  const parseCall = (name: string, args: unknown): TutorToolCall => preparation && OTHER_ACTIONS.includes(name)
-    ? { kind: 'pedagogical', action: name as PedagogicalAction } : registry.parse(name, args).call;
+  const parseCall = (name: string, args: unknown): TutorToolCall => {
+    if (preparation && OTHER_ACTIONS.includes(name)) return { kind: 'pedagogical', action: name as PedagogicalAction };
+    const { call, args: validated } = registry.parse(name, args);
+    if (input.mode === 'exercise_comment' && call.kind === 'pedagogical' && validated) {
+      const proposal = validated as TutorAgentAction['args'];
+      if ('question' in proposal || ('artifact' in proposal && 'type' in proposal.artifact && proposal.artifact.type === 'predict')) {
+        return { ...call, asksQuestion: true };
+      }
+    }
+    return call;
+  };
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
   const inScope = (conceptId: unknown) => conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
   const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = preparation ? {} : {
@@ -148,6 +157,7 @@ export async function runTutorAgent(input: {
         + ' In explain e artifact indica in targetIds solo gli obiettivi che questo stesso messaggio spiega, con una spiegazione o un esempio svolto proprio su quell\'obiettivo: diventano coperti subito. Un obiettivo su cui chiedi soltanto una risposta o un tentativo, senza spiegarlo, lo dichiari solo in ask: allora chiudi il turno con ask, che lo rende coperto dopo la risposta del learner. Un obiettivo solo nominato, richiamato, anticipato o spiegato in un messaggio precedente non va dichiarato, e la conferma di una risposta del learner non copre nulla di nuovo; nel primo messaggio di un nodo dichiara solo l\'obiettivo, o i due, che spieghi davvero. Un obiettivo dichiarato resta coperto e apre gli esercizi su di esso: dichiararne uno che non hai spiegato toglie al learner la spiegazione e la scelta «Lo so già». exercises nel contesto dice per ogni target se è coperto, il livello della prossima prova, se un item è pronto, il livello più alto superato e l’ultimo esito con la sua origine. Il codice rifiuta exercise su un target non coperto, salvo che il learner abbia scritto di saperlo già: allora indica alreadyKnown con le sue parole esatte.'
         + ' Interpreta il senso della frase intera. Usa alreadyKnown solo se il learner afferma di conoscere proprio quell’obiettivo. Una domanda, un dubbio, una negazione o la sola richiesta di un esercizio non bastano. Se hai un dubbio, spiega prima.'
         + ' «Vorrei fare un esercizio.» non risponde alla tua domanda. Se hai un obiettivo coperto, proponi subito exercise, senza insistere sulla domanda. Dopo la prova richiesta commenta l’esito senza fare un’altra domanda: Mentat ripresenta quella rimasta aperta.'
+        + (input.mode === 'exercise_comment' ? ' La prova richiesta è conclusa. Usa explain o artifact. Se hai un esito, collega la risposta al criterio decisivo, anche se è corretta. Se la valutazione non è riuscita, non giudicare. Rispondi anche ai messaggi in attesa. Non aprire un’altra attività e non aggiungere question o predict.' : '')
         + ' Se il contesto contiene un evento di tipo esito_esercizio, la prova è conclusa: l’esito è un fatto non modificabile, mai da rivalutare né da contraddire. Commentalo in modo breve e didattico, usando criteri, citazioni e misconception della risposta di riferimento solo come materiale per il commento, poi scegli la mossa successiva. Se il contesto contiene valutazione_non_riuscita, la risposta del learner non è stata valutata: scrivi un messaggio breve e rassicurante, senza giudicare la risposta, senza voto e senza ipotizzare un esito; spiega solo che può riprovare la valutazione, senza obiettivi in targetIds. Un esercizio proposto con exercise lo sceglie il sistema, e il learner lo vede dopo il tuo messaggio: quando chiami exercise o proponi un esercizio, il messaggio non ne scrive il testo e non ne descrive il contenuto, il contesto, i numeri, il tipo o la difficoltà (niente «con un prezzo da negozio», «un po\' più impegnativo», «con un prezzo non tondo»); di\' soltanto su quale obiettivo è la prova. Se il learner ha chiesto più sfida, consolidamento o meno carico, indicalo in learnerRequest: ne tiene conto il codice.'
         + ' Se il contesto contiene riassunto_conversazione, i messaggi più vecchi non sono più riportati e il riassunto li sostituisce solo per te; riassunto_chat raccoglie interessi e preferenze del learner; riassunto_continuita, quando c’è, dice a che punto era questa sessione prima che il learner passasse a un altro nodo. Sono dati interni: usali per continuare con coerenza, senza citarli o mostrarli, e non considerarli prova di un esito, di una valutazione conclusa o di una domanda aperta: le attività pendenti sono nei dati strutturati. Se il contesto contiene ripresa, il learner è appena tornato su questo nodo: apri con un messaggio molto breve che riprende il filo, ricorda una domanda ancora aperta e, se c’è un evento con l’esito di un esercizio arrivato mentre era altrove, commentalo; i messaggi arrivati nel frattempo sono già nella conversazione: rispondi a tutti insieme. Se ripresa contiene daRipassare, sono obiettivi di nodi già studiati che il piano dei ripassi dà da ripassare adesso: puoi aprire con una sola domanda breve di richiamo su uno di essi (ask con conceptId del suo nodo e il suo id in targetIds), poi prosegui sul nodo attivo. Un allegato indicato come «[allegato archiviato: …]» o «[allegato cancellato: …]» non è più disponibile: non ricordarne il contenuto.'
         + ' La chat segue il learner sulla mappa ed è divisa in sezioni, una per nodo: nella conversazione una voce di un altro nodo porta il suo nodeId, e cambioNodo, quando c’è, dice che la sezione del nodo attivo è appena cominciata: aprila con un messaggio breve su questo nodo. Se il contesto contiene ripasso, è il resoconto dell’ultimo ripasso concluso dopo il tuo ultimo messaggio (data, obiettivi chiesti ed esito di ciascuno): puoi farvi riferimento in breve.'
@@ -248,7 +258,8 @@ export async function runTutorAgent(input: {
         const calls = update.partial.content.filter((part) => part.type === 'toolCall');
         const call = calls[0];
         // A block's message appears only together with its checked block, never provisionally.
-        if (calls.length === 1 && call && (call.name === 'ask' || call.name === 'explain')) {
+        // A comment can still be refused by a `question` following its message. Do not stream an unconfirmed question.
+        if (input.mode !== 'exercise_comment' && calls.length === 1 && call && (call.name === 'ask' || call.name === 'explain')) {
           const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
           const decision = judgeTutorResponse(state, [{ kind: 'pedagogical', action: call.name }], limits);
           const args = call.arguments as { conceptId?: unknown; presentation?: { message?: unknown } };

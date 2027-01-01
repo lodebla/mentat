@@ -11,9 +11,10 @@ export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'n
  * `study`: ordinary activity on a node. `clarification`: a «La domanda non è chiara» round on
  * an open administration. `review`: conversation between the trials of a review plan.
  * `explain_again`: the answer to «Spiegami di nuovo questo» of a pretest or test-out, explanatory only.
+ * `exercise_comment`: the outcome of an exercise requested in chat, before handing the floor back to the learner.
  * `preparation`: a message written while the project is being prepared (competenze, roadmap): no node, explanatory only.
  */
-export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'preparation';
+export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again' | 'exercise_comment' | 'preparation';
 
 export const INTERNAL_READ_LIMIT = 5;
 export const INTERNAL_READ_LIMIT_WITH_REPOSITORY = 15;
@@ -51,6 +52,8 @@ export type TutorToolCall =
       readonly kind: 'pedagogical';
       readonly action: PedagogicalAction;
       readonly argumentError?: string;
+      /** An explicit question attached to an explanation or a block. */
+      readonly asksQuestion?: true;
       /** Only for `next`. */
       readonly reason?: 'objective_met' | 'stuck' | 'learner_request';
     }
@@ -64,6 +67,7 @@ export type TutorRejectionReason =
   | 'blocked_in_clarification'
   | 'blocked_in_review'
   | 'blocked_in_explain_again'
+  | 'blocked_in_exercise_comment'
   | 'blocked_in_preparation'
   | 'blocked_in_rephrase'
   | 'read_limit'
@@ -100,6 +104,9 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
     return call.action === 'explain' || call.action === 'artifact'
       ? undefined
       : { reason: 'blocked_in_explain_again', feedback: 'Il learner ha chiesto di rispiegare un obiettivo dopo due prove non riuscite: rispondi soltanto con `explain` o `artifact`, senza `ask`, `exercise` o `next`.' };
+  }
+  if (state.mode === 'exercise_comment' && (call.asksQuestion || (call.action !== 'explain' && call.action !== 'artifact'))) {
+    return { reason: 'blocked_in_exercise_comment', feedback: 'La prova richiesta è già conclusa. Commenta il suo esito con `explain` o `artifact`, senza `question` o `predict`. Non aprire un’altra attività.' };
   }
   if (state.mode === 'preparation') {
     // No node is in study yet: the Tutor answers and points to the step of the preparation; the steps themselves are the learner's commands.

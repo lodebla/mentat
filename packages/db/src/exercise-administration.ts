@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { EXERCISE_REQUEST_MESSAGE } from '@mentat/contract';
 import { calculateEloPrediction, learnerClaimVerified, recordSelection, recordSelectionBlock, selectProductiveExercise, studyExerciseLevel, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { abandonedTrial } from './abandoned-trial';
@@ -127,9 +128,9 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
-/** Only what the learner wrote after the last exercise can carry a request or a claim the Tutor quotes; the engine checks the quote against these. */
+/** The exercise button asks to practise. Its words cannot attest prior knowledge or a difficulty preference. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
-  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
+  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 AND text <> $3 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0, EXERCISE_REQUEST_MESSAGE]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 

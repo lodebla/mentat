@@ -245,6 +245,31 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect(view.coveredTargets).toEqual(['t1']);
   }, 240_000);
 
+  it('T05: the comment can illustrate the answer, not ask for a prediction through an existing or a new block', async () => {
+    const prediction = { type: 'predict', question: 'Quanti clienti senza ordini rimangono?', options: ['Tutti', 'Nessuno'], reveal: { text: 'Tutti quelli della tabella di sinistra.' } };
+    const opening = { name: 'artifact', args: { ...explainAction('La LEFT JOIN conserva i clienti a sinistra.', ['t1']).args, artifact: prediction } };
+    const { id, sessionId, activationVersion } = await study('Illustrare il commento', opening);
+    const previous = (await client.getProject(id)).conversation?.entries[0]?.artifacts?.[0];
+    expect(previous?.type).toBe('predict');
+    tutorScript.push(exerciseAction('t1'));
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: EXERCISE_REQUEST_MESSAGE });
+    const view = await eventually(() => client.getProject(id), (state) => !!state.exercises?.length, 'Missing exercise.');
+    const before = tutorRequests.length;
+    const comment = 'Le due parti della LEFT JOIN nel tuo esempio.';
+    tutorScript.push(
+      { name: 'artifact', args: { ...opening.args, artifact: { artifactId: previous!.artifactId, version: previous!.artifactVersion } } },
+      opening,
+      { name: 'artifact', args: { ...explainAction(comment).args, artifact: { type: 'steps', steps: [
+        { text: 'Parti da tutti i clienti.' }, { text: 'Se mancano ordini, i campi di destra restano NULL.' },
+      ] } } },
+    );
+    await answer(id, view.exercises![0]!.exerciseId, { type: 'multiple_choice', selectedOptionIds: ['o1'] });
+    const entries = (await client.getProject(id)).conversation!.entries;
+    expect(entries.at(-1)).toMatchObject({ text: comment, artifacts: [{ type: 'steps' }] });
+    expect(tutorRequests.length - before).toBe(3);
+    expect(entries.filter((entry) => entry.artifacts?.[0]?.type === 'predict')).toHaveLength(1);
+  }, 240_000);
+
   it('T05: the exercise announcement names the approved objective of the item, not the model’s guess', async () => {
     const { id, sessionId, activationVersion } = await study('Titolo della prova', explainAction('La LEFT JOIN conserva le righe a sinistra.', ['t1']));
     tutorScript.push(exerciseAction('t1', { presentation: { message: 'Completa una query sui prezzi con una INNER JOIN.' } }));

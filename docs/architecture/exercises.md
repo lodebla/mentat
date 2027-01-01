@@ -41,10 +41,13 @@ Nella chat di studio si conclude una prova prima di aprirne un’altra, anche da
 Se una prova è già in preparazione per quella sezione, un altro obiettivo aspetta; la preparazione in anticipo del pool non occupa la chat.
 Lo snapshot pubblica `coveredTargets`: il pannello non offre l'azione principale su un target non coperto, dice che prima viene la spiegazione e offre «Lo so già»; rilegge lo snapshot dopo una spiegazione o un blocco del Tutor e dopo ogni messaggio del learner della sessione di studio (la domanda a cui risponde può essere fuori dalla pagina dell'evento), senza ricaricare la pagina.
 Nel composer, accanto all'allegato, il pulsante «Chiedi un esercizio» invia il normale messaggio «Vorrei fare un esercizio.»
-(`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta a una domanda.
-Se il Tutor aspetta una risposta (l'ultimo turno è una domanda, o c'è una «domanda aperta»), il pulsante chiede prima conferma nel composer: «Chiedi l’esercizio» invia la richiesta, «Rispondi prima» la lascia e porta al composer, con la domanda aperta citata come risposta.
+(`EXERCISE_REQUEST_MESSAGE`), che non vale come risposta, dichiarazione di sapere o preferenza di difficoltà.
+Quando risponde al solo pulsante, Mentat annuncia l’obiettivo approvato della prova. Non anticipa il formato o il contenuto ipotizzato dal Tutor.
+Se il turno risponde anche a parole di chi studia o a un esito, conserva invece il messaggio del Tutor.
+Se il Tutor aspetta una risposta (anche una domanda dichiarata alla fine di una spiegazione, o una «domanda aperta»), il pulsante chiede prima conferma nel composer: «Chiedi l’esercizio» invia la richiesta, «Rispondi prima» la lascia e porta al composer, con la domanda aperta citata come risposta.
 Durante un esercizio a risposta aperta il campo con «Invia» e «Non lo so» resta in fondo allo schermo mentre si scorre il testo dell'esercizio.
-Dopo l'esito e il commento, la chat ripresenta la domanda lasciata in sospeso.
+Dopo l’esito di una prova richiesta dal pulsante, il Tutor commenta la risposta anche se corretta. Può illustrare il criterio, anche per passaggi, ma non apre un’altra attività al suo posto, nemmeno una previsione già preparata. Una richiesta successiva resta possibile.
+La chat ripresenta la domanda lasciata in sospeso dopo il commento, non durante un errore. «Riprova» conserva il collegamento anche se si era interrotta la richiesta iniziale.
 «Rispondi» e le opzioni si riferiscono alla domanda originale.
 Il voto dell'esercizio non la chiude.
 Se si ferma la preparazione richiesta in chat, Mentat lo segnala nel turno che l'ha chiesta e indica dove preparare un altro esercizio.

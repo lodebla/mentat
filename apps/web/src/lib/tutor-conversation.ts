@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn, wasExerciseRequested } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
@@ -390,7 +390,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const movable = turn.kind === 'study' && !explainAgain;
     const registry = createTutorToolRegistry().with([...hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS, ...movable ? [OPEN_NODE_TUTOR_TOOL] : []]);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
-    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
+    const latest = taken.at(-1);
+    // A request delivered with the outcome is a new intent. The original request never starts a second exercise on its own.
+    const comment = turn.exercise_id && latest?.text !== EXERCISE_REQUEST_MESSAGE && await wasExerciseRequested(pool, turn.exercise_id);
+    const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : comment ? 'exercise_comment' : 'study';
+    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, excludePredictions: mode === 'exercise_comment' };
     const historyTools = {
       list_artifacts: (args: unknown) => {
         const { conceptId } = args as { conceptId: string };
@@ -414,7 +418,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     } : historyTools;
     const idleSection = movable && await chatSectionIdle(pool, turn.session_id);
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    const latest = taken.at(-1);
     const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({
       conceptId, activeNodeId: turn.node_id, roadmap, idleSection, activeLearned, latest, quote: learnerRequest?.quote,
       locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId),
@@ -450,8 +453,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       return undefined;
     };
-    // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
-    const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;
@@ -641,6 +642,18 @@ async function causeOfTurn(db: Pool | PoolClient, projectId: string, turnId: str
   return { causedBy: learner ?? started, learnerCause: learner !== null };
 }
 
+/** Only the standalone exercise button needs an announcement. A reply to a message or to an outcome also carries feedback. */
+async function exerciseAnnouncement(client: PoolClient, turn: TutorTurn, turnId: string, targetId: string): Promise<string | null> {
+  if (turn.exercise_id) return null;
+  const messages = await readTakenMessages(client, turn.session_id, turnId);
+  if (!messages.length || messages.some((message) => message.text !== EXERCISE_REQUEST_MESSAGE)) return null;
+  const result = await client.query<{ statement: string }>(
+    `SELECT target->>'statement' AS statement FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target
+     WHERE r.project_id=$1 AND r.status='approved' AND target->>'id'=$2 AND target->>'conceptId'=$3`, [turn.project_id, targetId, turn.node_id]);
+  if (!result.rows[0]) throw new Error('The approved exercise target is no longer available.');
+  return `Obiettivo dell’esercizio: ${result.rows[0].statement}`;
+}
+
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
@@ -693,8 +706,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
         const entrySeq = seq.rows[0]!.seq;
         const options = action.action === 'ask' && action.args.response.kind === 'choice' ? action.args.response.options : null;
+        const announcement = action.action === 'exercise' ? await exerciseAnnouncement(client, turn, turnId, action.args.knowledgeTarget) : null;
+        const presentation: typeof action.args.presentation = announcement === null ? action.args.presentation : { message: announcement };
         // Step references are shown inside their step; the message cites only its own references.
-        const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
+        const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' || announcement !== null ? presentation : action.args);
         if (resolved.error) throw new Error(resolved.error);
         // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
         const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
@@ -712,9 +727,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         }
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
-        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
+        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of, covered_target_ids, question, question_node_id) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null, covered, question, question === null ? null : action.args.conceptId]);
         const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
-        await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
+        await requestStaticArtifacts(client, { ...artifactEntry, requests: presentation.artifacts ?? [] });
         if (action.action === 'artifact') {
           const { artifact } = action.args;
           if ('artifactId' in artifact) {
