@@ -67,10 +67,13 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   const [plan, setPlan] = useState<CodingPlan>();
   const [client] = useState(() => new MentatClient());
   const panel = useRef<HTMLDialogElement>(null);
+  const closing = useRef(false);
   const dialogTitle = useId();
   const controller = useRef<AbortController | null>(null);
   const prepare = useContext(PrepareCodeQuestion);
   const readOnly = useContext(ArtifactsReadOnly) || !prepare;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const [workspace, setWorkspace] = useState<CodeWorkspace>();
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -191,6 +194,7 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   }
   function close() {
     // Close before React detaches the element, so the browser can restore focus to «Apri editor».
+    closing.current = true;
     panel.current?.close();
     dismiss();
   }
@@ -210,7 +214,7 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   async function transfer() {
     if (!prepare || !draft?.trim() || readOnly || !canPrepare) return;
     if (dirty && !await save()) return;
-    if (controller.current?.signal.aborted) return;
+    if (controller.current?.signal.aborted || readOnlyRef.current) return;
     const warning = prepare(draft.trim());
     if (warning) { setProblem(warning); return; }
     close();
@@ -223,9 +227,9 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
 
   return <dialog ref={panel} className="code-dialog" aria-labelledby={dialogTitle} onCancel={(event) => { event.preventDefault(); leave(); }}
     onClose={(event) => {
-      // An uncancelable platform close must not leave the editor mounted and inaccessible.
+      // Only recover a platform close. Our own close event can arrive before React unmounts.
       const panel = event.currentTarget;
-      if (panel.isConnected && !panel.open) panel.showModal();
+      if (!closing.current && panel.isConnected && !panel.open) panel.showModal();
     }}
     onKeyDown={(event) => {
       event.stopPropagation();
@@ -266,11 +270,12 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
     {draft !== undefined && <div className="code-preview">
       <label>Bozza per il Tutor<textarea rows={10} value={draft} maxLength={10000} autoFocus readOnly={saving} onChange={(event) => setDraft(event.target.value)} /></label>
       <p>Controlla che non contenga dati riservati. Il Tutor riceve il testo solo quando premi Invia nella chat.</p>
+      {readOnly && <p role="status">La chat è in sola lettura. Puoi copiare la bozza, ma non aggiungerla alla chat.</p>}
       <div className="actions"><button type="button" className="secondary" disabled={saving} onClick={() => setDraft(undefined)}>Torna al codice</button>
         <button type="button" className="primary" disabled={!draft.trim() || saving || readOnly || loading || !canPrepare} onClick={() => void transfer()} data-testid="code-transfer">{dirty ? 'Salva e prepara in chat' : 'Prepara in chat'}</button></div>
     </div>}
     {plan && workspace && <div className="code-area" hidden={draft !== undefined || !!comparison} inert={saving || loading || !!confirm}>
-      <CodeEditor key={replacement} plan={plan} workspace={workspace} readOnly={readOnly} onChange={update}
+      <CodeEditor key={replacement} plan={plan} workspace={workspace} dirty={dirty} readOnly={readOnly} onChange={update}
         onRun={(input) => runInBrowser(input, controller.current!.signal)} onFeedback={(message) => setDraft(message.toWellFormed())}
         onImport={async (path) => {
           setCopying(true);
