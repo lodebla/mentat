@@ -65,6 +65,7 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
 
 /** Why an exercise did not start, in the learner's words. */
 export function practiceRefusal(error: unknown): string {
+  if (error instanceof MentatApiError && error.code === 'stale') return 'La sessione è cambiata. Ricarica e scegli di nuovo l’obiettivo.';
   const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details.conflictType : null;
   if (conflict === 'waiting_practice_exhausted') return 'Non ci sono altre domande brevi su questo obiettivo. Cambia obiettivo o riprova più tardi.';
   if (conflict === 'waiting_practice_open') return 'Hai già una domanda di allenamento. Finiscila o saltala nella chat.';
@@ -168,7 +169,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled,
   const locked = disabled || practice.locked;
   return <div className="study-side-card study-checks" data-testid="study-practice">
     <h3><Icon name="target" />Mettiti alla prova</h3>
-    <p className="study-checks-lede">La prova è valutata. Per allenarti senza voto, scrivi /practice nella chat.</p>
+    <p className="study-checks-lede">La prova è valutata e riguarda un solo obiettivo, non l’intero nodo. Per allenarti senza voto, scrivi /practice nella chat.</p>
     <PracticeNotice practice={practice} />
     <ul className="study-practice-list">{targets.map((target) => <li key={target.targetId} className="study-check" data-state={target.state}>
       <p className="study-check-target">{target.statement}</p>
@@ -186,7 +187,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled,
           ? <>
             <span className="study-check-wait">Prima la spiegazione: chiedila al Tutor.</span>
             <button type="button" className="small ghost" data-testid={`practice-known-${target.targetId}`} disabled={locked}
-              aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => practice.start(target, 'known')}>Lo so già</button>
+              aria-label={`Lo so già, mettimi alla prova: ${target.statement}`} onClick={() => practice.start(target, 'known')}>Lo so già, mettimi alla prova</button>
           </>
           : target.state === 'preparing'
           ? <span className="study-check-wait" role="status">In preparazione…</span>

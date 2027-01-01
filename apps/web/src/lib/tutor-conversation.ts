@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
 import { blocksStudyHelp, teachingGuidance, saveStudyGuidance, type StudySuggestion } from '@mentat/db';
-import { type NotebookHit, administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, saveNotebookReads, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { type NotebookHit, administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasNotebook, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, ownWords, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTakenMessages, readTargetExerciseStates, saveNotebookReads, searchHistory, searchNotebook, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, learnerClaimVerified, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal, StudyTechnique } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, NOTEBOOK_TUTOR_TOOL, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type SearchNotebookArgs, type TutorAgentAction } from '@mentat/llm';
@@ -43,31 +43,6 @@ type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySug
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; activity_technique: StudyTechnique | null; teach_back_entry_id: string | null; example_entry_id: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
-
-/**
- * A learner message a turn takes (`readTakenMessages`). `reply_to_entry_id`: the entry it replies to (the «Rispondi» of the chat, or the
- * latest question it followed); `rephrase_of`: the Tutor entry a «Riformula» choice redoes; `explain_again`: a «Spiegami di nuovo questo».
- */
-type TakenMessage = { id: string; seq: number; text: string; reply_to_entry_id: string | null; rephrase_of: string | null; explain_again: boolean; from_notebook: boolean };
-
-/**
- * TUTOR12: the learner messages a turn takes, by delivery, not by their place in the chat: those delivered to it (`turn_id`; a message
- * queued behind a running turn is delivered to the next one, whatever its seq), and, for a retry or the next message after a failure,
- * those of a failed turn that no completed turn of the chat and no change of node followed. Turns are in the order they took their
- * messages (`ordinal`); a change of node follows the failed turn when it comes after the turn's last event, its failure. A message an
- * earlier turn took belongs to that turn, answered or not (a request of the learner already served, or the deterministic «Cambiamo nodo»).
- */
-async function readTakenMessages(db: Pool | PoolClient, sessionId: string, turnId: string): Promise<TakenMessage[]> {
-  const taken = await db.query<TakenMessage>(
-    `SELECT e.id, e.seq, e.text, e.reply_to_entry_id, e.rephrase_of, e.explain_again IS NOT NULL AS explain_again, e.from_notebook FROM tutor_study_entries e JOIN tutor_turns t ON t.id = e.turn_id
-     WHERE e.session_id = $1 AND e.author = 'learner' AND e.delivery_status = 'delivered' AND e.teach_back IS NULL
-       AND (t.id = $2 OR (t.status = 'failed'
-         AND NOT EXISTS (SELECT 1 FROM tutor_study_turns c WHERE c.session_id = $1 AND c.status = 'completed' AND c.ordinal > t.ordinal)
-         AND NOT EXISTS (SELECT 1 FROM tutor_node_changes n WHERE n.session_id = $1
-           AND n.seq > (SELECT max(ev.seq) FROM project_events ev WHERE ev.project_id = t.project_id AND ev.refs->>'turnId' = t.id::text))))
-     ORDER BY e.seq`, [sessionId, turnId]);
-  return taken.rows.map((row) => ({ ...row, seq: Number(row.seq) }));
-}
 
 /**
  * The Tutor's questions a turn reads; `open.id` is the entry a verdict of this turn goes on, when `open.answered`, and `open.replyId` the
@@ -412,10 +387,9 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     // TUTOR12: while the active node is not learned, the Tutor moves the chat only on the learner's request, quoted from a message this
     // turn takes (`readTakenMessages`): a request an earlier turn took, served or followed by the learner's choice to stay, is no request.
     const activeLearned = learning?.projections.concepts.find((concept) => concept.conceptId === turn.node_id)?.progress === 'learned';
-    const takenMessages = taken.filter((message) => !message.from_notebook && message.rephrase_of === null).map((message) => ({ role: 'learner' as const, content: message.text, sequence: message.seq }));
     const openNode = movable ? async ({ conceptId, learnerRequest }: OpenNodeArgs) => openNodeRefusal({ conceptId, activeNodeId: turn.node_id, known: roadmap?.concepts.some((concept) => concept.id === conceptId) ?? false,
       locked: learning?.projections.availability.find((node) => node.conceptId === conceptId)?.availability === 'locked' && !learning.concessions.accessGranted.some((grant) => grant.conceptId === conceptId), idleSection,
-      activeLearned, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, takenMessages, null) }) : undefined;
+      activeLearned, learnerAsked: learnerRequest !== undefined && learnerClaimVerified(learnerRequest.quote, ownWords(taken), 'open_node') }) : undefined;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' | 'open_node' }>['args']) => {
       // The words of the preparation mode are the Tutor's only: no diagram or chart is drawn before the roadmap is approved.
       if (turn.kind === 'preparation' && args.presentation.artifacts?.length) return PREPARATION_ARTIFACT_REFUSAL;

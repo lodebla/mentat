@@ -278,6 +278,65 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     expect((await database.pool.query("SELECT selection_decision->>'claimOrigin' AS origin FROM exercise_administrations WHERE id = $1", [exerciseId])).rows[0]).toEqual({ origin: 'panel' });
   }, 240_000);
 
+  it('refuses real words from a denial, a quotation or a previous turn, then admits the current claim', async () => {
+    const { id, sessionId, activationVersion } = await study('Di chi è la richiesta?');
+    const quote = 'So già quali righe conserva una LEFT JOIN';
+    const propose = () => exerciseAction('t1', { alreadyKnown: { quote } });
+    const say = (text: string) => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text });
+    tutorScript.push(explainAction('Ne riparliamo.'));
+    await say(quote);
+    await tutorTurnDone(client, id);
+    const messages = [
+      `Non è vero che ${quote.toLowerCase()}.`,
+      `Il collega dice «${quote}». A me serve un esempio.`,
+      'Voglio prima la spiegazione.',
+    ];
+    for (const [index, text] of messages.entries()) {
+      const answer = `Vediamo insieme il caso ${index + 1}.`;
+      tutorScript.push(propose(), explainAction(answer));
+      await say(text);
+      await tutorTurnDone(client, id);
+      const view = await client.getProject(id);
+      expect(view.conversation?.entries.at(-1)?.text).toBe(answer);
+      expect(view.exercises ?? []).toEqual([]);
+      expect(view.coveredTargets).toEqual([]);
+    }
+    tutorScript.push(propose());
+    await say(`${quote}. Mettimi alla prova.`);
+    await tutorTurnDone(client, id);
+    expect((await client.getProject(id)).exercises).toMatchObject([{ targetId: 't1', phase: 'awaiting_answer' }]);
+  }, 240_000);
+
+  it('keeps a claim on retry of the failed turn, including at the commit of the exercise', async () => {
+    const { id, sessionId, activationVersion } = await study('La mia richiesta interrotta');
+    const quote = 'La LEFT JOIN la so già';
+    failTutorRequests = () => true;
+    try {
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: `${quote}: fammi provare.` });
+      await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'failed', 'The turn did not fail.');
+    } finally { failTutorRequests = null; }
+    tutorScript.push(exerciseAction('t1', { alreadyKnown: { quote } }));
+    await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    await tutorTurnDone(client, id);
+    expect((await client.getProject(id)).exercises).toMatchObject([{ targetId: 't1', phase: 'awaiting_answer' }]);
+  }, 240_000);
+
+  it('refuses a delayed panel command even after a return to the same node', async () => {
+    const { id } = await study('Clic tra due schede');
+    const focus = async () => (await client.getProject(id)).focus;
+    const view = await client.getProject(id);
+    const at = { sessionId: view.focus.activeSessionId!, turnId: view.conversation!.turnId!, expectedActivationVersion: view.focus.activationVersion, targetRevision: '1' };
+    const click = (study = at, targetId = 't1') => client.administerExercise(id, { commandId: newCommandId(), targetId, alreadyKnown: true, study });
+    const move = async (nodeId: string) => client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: (await focus()).activationVersion, nodeId });
+    await expect(click(at, 's1')).rejects.toMatchObject(refusal('target_unavailable'));
+    await move('subquery');
+    await expect(click()).rejects.toMatchObject({ status: 409, code: 'stale' });
+    await move('joins');
+    expect((await focus()).activationVersion).toBeGreaterThan(at.expectedActivationVersion);
+    await expect(click()).rejects.toMatchObject({ status: 409, code: 'stale' });
+    expect((await client.getProject(id)).exercises ?? []).toEqual([]);
+  }, 240_000);
+
   /** The trial a command admitted past the gate: an administration of the project, or a preparation that will administer it (its request). */
   async function admittedTrial(id: string, outcome: CommandOutcome): Promise<Record<string, unknown>> {
     expect(['completed', 'accepted']).toContain(outcome.kind);

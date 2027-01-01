@@ -107,6 +107,8 @@ test('«Lo so già» starts an exercise on a target not explained yet; the Tutor
     // A target nothing covered: no main action, the explanation comes first, «Lo so già» is the secondary way.
     const practice = page.getByTestId('study-practice');
     const goalT1 = practice.getByRole('listitem').filter({ hasText: 'Riconoscere le join' });
+    await expect(practice.getByText(/un solo obiettivo, non l’intero nodo/)).toBeVisible();
+    await expect(goalT1.getByTestId('practice-known-t1')).toHaveText('Lo so già, mettimi alla prova');
     await expect(goalT1.getByText('Livello 1 di 2 · Riconoscimento')).toBeVisible();
     await expect(goalT1.getByText('Prima la spiegazione: chiedila al Tutor.')).toBeVisible();
     await expect(practice.getByTestId('practice-start-t1')).toHaveCount(0);

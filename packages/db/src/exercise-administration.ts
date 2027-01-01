@@ -10,7 +10,7 @@ import { blockedPreparations, lastPreparationStopped, requestExercisePreparation
 import { readCoveredTargetIds } from './target-coverage';
 import { checkPracticeAnchor } from './practice-anchor';
 import { practiceConflict } from './practice-visibility';
-import { chatTrialsBooked, exerciseLeftBehind } from './tutor-conversation';
+import { chatTrialsBooked, exerciseLeftBehind, ownWords, readTakenMessages } from './tutor-conversation';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -44,8 +44,7 @@ interface AdministrationInput {
   review?: { maxDurationSeconds: number; targetRevision: string };
   /**
    * TAUGHT: the learner says they already know the target, so a study exercise starts on it even if nothing covered it. `true`: the
-   * learner's own command (the side panel's «Lo so già»); a quote: the words the Tutor's `exercise` action passed, checked like a learner
-   * request against the learner's messages since the last exercise.
+   * learner's own command (the side panel's «Lo so già»); a quote: an assertion in the last learner message this turn takes.
    */
   alreadyKnown?: true | { quote: string };
   /** Accepted claim carried through preparation without persisting a second copy of the message. */
@@ -119,7 +118,7 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
  * `preparationCompleted`: the continuation of a preparation, which delivers what was admitted when it was asked for (the gate is not asked
  * again). `afterOutcome`: the decision an evaluated outcome takes for the next exercise (D28), which a failed or held preparation does not block.
  */
-interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; afterOutcome?: boolean }
+interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null; tutorTurnId?: string; preparationCompleted?: boolean; afterOutcome?: boolean }
 
 /**
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
@@ -158,16 +157,19 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
+/** Only what the learner wrote after the last exercise can carry a request to change difficulty. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
   const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND NOT from_notebook AND delivery_status = 'delivered' AND rephrase_of IS NULL AND teach_back IS NULL AND seq > $2 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 
 /** TAUGHT: the learner says they already know the target: their own command, or their words as the Tutor quoted them. */
-async function learnerClaimHolds(client: Pool | PoolClient, input: Pick<AdministrationInput, 'projectId' | 'alreadyKnown'>, lastExercise: { sequence: number } | null): Promise<boolean> {
+async function learnerClaimHolds(client: Pool | PoolClient, input: Pick<DecisionInput, 'sessionId' | 'tutorTurnId' | 'alreadyKnown'>, lastExercise: { sequence: number } | null): Promise<boolean> {
   if (input.alreadyKnown === undefined) return false;
   if (input.alreadyKnown === true) return true;
-  return learnerClaimVerified(input.alreadyKnown.quote, await learnerMessagesSince(client, input.projectId, lastExercise), lastExercise);
+  if (!input.sessionId || !input.tutorTurnId) return false;
+  const messages = ownWords(await readTakenMessages(client, input.sessionId, input.tutorTurnId));
+  return learnerClaimVerified(input.alreadyKnown.quote, messages, 'exercise', lastExercise);
 }
 
 /** Reads only: target, session, level and the engine's selection for this request. */

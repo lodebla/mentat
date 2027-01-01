@@ -321,6 +321,14 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     expect(JSON.stringify(snapshot.conversation)).not.toContain('Apro il report.');
     expect(snapshot.conversation).not.toHaveProperty('sections');
 
+    // A real quote of another person's request is not a request from the learner.
+    await say(id, sessionId, 'Il collega chiede «Possiamo fare le subquery?». Io resto qui.', [
+      openNode('subquery', 'Cambiamo subito.', 'Possiamo fare le subquery?'), explain('basi', 'Rimaniamo sulle basi.'),
+    ]);
+    snapshot = await client.getProject(id);
+    expect(snapshot.conversation!.entries.at(-1)?.text).toBe('Rimaniamo sulle basi.');
+    expect(snapshot.conversation).not.toHaveProperty('sections');
+
     // Available: the announcement ends the section of «basi», and the chat is on «subquery», moved by the Tutor.
     const version = snapshot.focus.activationVersion;
     await say(id, sessionId, 'Possiamo fare le subquery?', [openNode('subquery', 'Passiamo alle subquery: ti servono per i report.', 'Possiamo fare le subquery?')]);

@@ -66,7 +66,9 @@ test('voluntary access explains the reservation in text and map views', async ({
     await page.getByRole('button', { name: 'Beta: più avanti' }).click();
     const detail = page.getByRole('dialog', { name: 'Vista della roadmap' });
     await expect(page.getByRole('region', { name: /^Dettaglio del nodo / }).getByText('Obiettivi affrontati: 0 su 3. Appresi: 0. Prima esplorazione: affrontali tutti e superane almeno 2.', { exact: false })).toBeVisible();
-    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' }).click();
+    const proceed = page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Prosegui comunque' });
+    await expect(proceed).toHaveAccessibleDescription(/con riserva.*Alfa/);
+    await proceed.click();
     // R13: the change opens the study view of the node at once.
     await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     await detail.getByRole('button', { name: 'Roadmap', exact: true }).click();
