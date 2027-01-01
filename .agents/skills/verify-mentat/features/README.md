@@ -15,6 +15,7 @@ Ogni file descrive una funzione dal punto di vista di chi studia, come si raggiu
 - [Rispondere a un esercizio](./esercizio.md): prova, voto, ritorno al Tutor.
 - [Scegliere da dove partire](./percorso.md): mappa, pretest, ingresso nei nodi.
 - [Studiare i propri materiali](./notebook.md): brani, note, Appunti.
+- [Riusare un materiale](./libreria.md): salvataggio, collegamento, ritiro.
 - [Provare il codice](./codice.md): laboratorio, tappe, domanda al Tutor.
 
 ## Come riferire l’esito

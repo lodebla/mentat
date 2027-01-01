@@ -33,6 +33,7 @@ pnpm verify:models verify-turni-tutor
 | `Retry` | `sendTutorMessage` con `retry` e `failedTurnId`: l’ultimo turno, fallito e non fermato. Con un turno aperto nato dallo stesso errore restituisce la stessa ricevuta, senza effetto. |
 | `Stop` | `stopTutor`: `turnId` mostrato, effetto solo se il turno è aperto. |
 | `Close` | `deliverQueuedTutorMessages`, nella transazione di `stopTutor` e in quella che pubblica la risposta (`apps/web/src/lib/tutor-conversation.ts`). |
+| `Fail` | `failTutorTurn` e `markTutorTurnFailed`. Anche una consegna rifiutata perché è cambiata la libreria (`library_changed`) chiude il turno come fallito, nella stessa transazione. |
 | `taken` | `takeQueuedMessages`: il tratto iniziale fino a una scelta «Riformula», mai una lista vuota in un turno nuovo senza errore. Il commento di un esercizio (`exercise`) si ferma anche prima di «Spiegami di nuovo questo»: il seguito resta in coda dietro al turno aperto. |
 | Un comando per volta | `runCommand`, con il blocco del progetto. |
 

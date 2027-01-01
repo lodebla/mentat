@@ -1,0 +1,31 @@
+[
+  {
+    "model": "Permessi",
+    "broken": [
+      {
+        "name": "controllo dei permessi alla consegna",
+        "replace": "    /\\ IF \\A g \\in proof : g \\in Live\n",
+        "with": "    /\\ IF TRUE\n",
+        "violates": "Invariant OnlyLive is violated"
+      },
+      {
+        "name": "permesso distinto per un collegamento rifatto",
+        "replace": "\\A g \\in proof : g \\in Live\n",
+        "with": "\\A g \\in proof : live[g[1]] # 0\n",
+        "violates": "Invariant OnlyLive is violated"
+      },
+      {
+        "name": "permessi letti con list_artifacts nella prova",
+        "replace": "proof' = seen\n",
+        "with": "proof' = prompt\n",
+        "violates": "Invariant OnlyLive is violated"
+      },
+      {
+        "name": "ritentativo limitato alla prima scelta",
+        "replace": "    /\\ sel' = sel \\cap Live\n",
+        "with": "    /\\ sel' = Live\n",
+        "violates": "Invariant NoRenewal is violated"
+      }
+    ]
+  }
+]

@@ -1,6 +1,6 @@
-0  packages/db/src/notebook.ts
-0  packages/db/src/assessment.ts
-0  packages/db/migrations/0140_NOTEBOOK_personal_sources.sql
-0  packages/contract/src/notebook.ts
-0  packages/db/migrations/0171_N01_notebook_images.sql
-0  packages/db/migrations/0172_N06_notebook_reads.sql
+be3f888484255eaf427095d095709d47f27fcffdedba86f9df1d47092bb091a9  packages/db/src/notebook.ts
+3d1d0c1739edc7f9dfaab768b01907d35dad13a4b205fa05fcea6bc48c7f4fa8  packages/db/src/assessment.ts
+ce9c761fc02ffcd0a978426ee9f2e93fc31156b6a0f43126128a021b593cb237  packages/db/migrations/0140_NOTEBOOK_personal_sources.sql
+9f438893083091855fa39093100548d65b2f1e2232542fff0500a41a2b8d930c  packages/contract/src/notebook.ts
+4c40767ceb984f1e264dd3887c1d7936b79934ef36b30783652f832dc659d79c  packages/db/migrations/0171_N01_notebook_images.sql
+4366fb2388f5be3177c4c7cd5bcd9d4d14b158d130e34bfebe83be07c56ec778  packages/db/migrations/0172_N06_notebook_reads.sql
