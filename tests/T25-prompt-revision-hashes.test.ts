@@ -68,16 +68,17 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // exercise-generator-prompt-v9 (LEARNQA): the draft prompt says to use the memoryMeasurement of the request when it carries one; the first
 // place of a level 2 pool is asked as a recall item of the intermediate band.
 // tutor-prompt-v50 (T03): open_node checks the last direct request and its destination, also when the node is learned.
+// T05: comment on a requested exercise without starting another activity, including a question inside another action.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
-    'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v50': '34a6b0f6570ced89' },
+    'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v50': '34a6b0f6570ced89', 'tutor-prompt-v51': 'fd25d95261f32b0e' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea', 'solver-prompt-v2': '681675eb5155fffe' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff', 'exercise-generator-prompt-v4': '6241e97731c7cd12', 'exercise-generator-prompt-v5': 'f8f852d506053948', 'exercise-generator-prompt-v6': 'f548c2d2f06a6bd9', 'exercise-generator-prompt-v7': '5ba49b902df53ae2', 'exercise-generator-prompt-v8': '7b1650d5a57e5a1c', 'exercise-generator-prompt-v9': '53bfb39f0f34c757', 'exercise-generator-prompt-v10': 'c34b722d2f06e525' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584', 'roadmap-generator-prompt-v3': 'd0a8afb095f3061c', 'roadmap-generator-prompt-v4': '8735df91883cfa58' },
   artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1', 'artifact-generator-prompt-v2': 'be16c2979d55d8f5', 'artifact-generator-prompt-v3': '291271a4170e4a0f', 'artifact-generator-prompt-v4': 'a6021e1b9a7facb2' },
   continuity_summary: { 'continuity-summary-prompt-v1': 'f1fc3439ecf87e1f' },
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
-  tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6' },
+  tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6', 'tutor-rules-v10': '76de91ab52f10ab4' },
 };
 
 const CURRENT: Readonly<Record<keyof typeof PROMPT_SOURCES, { readonly revision: string; readonly where: string }>> = {
