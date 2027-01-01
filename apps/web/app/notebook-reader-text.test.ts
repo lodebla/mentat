@@ -60,7 +60,7 @@ describe('the reader’s text model', () => {
 describe('a passage saved in «Appunti»', () => {
   const text = 'La formula $a<b$ e $$\\frac{1}{2}$$ restano.\n\nVedi <script>alert(1)</script>, [sito](https://x.y), `<b>` e ![x](http://t/p.png)\n\uFFFC\uFFFC';
   const document = {
-    title: 'Titolo <i>', text,
+    title: 'Titolo <i>', format: 'markdown', text,
     images: [
       { offset: text.indexOf('\uFFFC'), alt: 'Grafico [1]', dataUrl: 'data:image/png;base64,AAAA' },
       { offset: text.indexOf('\uFFFC') + 1, alt: 'Logo', dataUrl: 'data:image/svg+xml;base64,AAAA' },
@@ -68,6 +68,15 @@ describe('a passage saved in «Appunti»', () => {
     ],
   };
   const images = readerImages(document);
+
+  it('rileggere e ritagliare ancora una figura non accumula barre nelle unità o nel percorso', () => {
+    const label = String.raw`Pressione \[kPa\] \\ A`;
+    const src = document.images[0]!.dataUrl;
+    const page = { format: 'appunti', text: '\uFFFC', images: [{ offset: 0, alt: label, dataUrl: src }] };
+    const read = readerImages(page);
+    expect(read.get(0)?.alt).toBe('Pressione [kPa] \\ A');
+    expect(quoteMarkdown(page, read, { start: 0, end: 1 })).toBe(`> ![${label}](${src})\n\n— Tutor`);
+  });
 
   it('keeps Markdown and TeX as written and escapes only HTML, links and remote images; images travel as their own data URL', () => {
     expect(quoteMarkdown(document, images, { start: 0, end: text.length })).toBe([

@@ -1,6 +1,6 @@
 import type { NotebookPassage } from '@mentat/contract';
 
-export type NotebookHit = NotebookPassage & { title: string; text: string; markId?: string; note?: string };
+export type NotebookHit = NotebookPassage & { title: string; format?: string; text: string; markId?: string; note?: string; selectedEntryId?: string };
 
 const STOPWORDS = new Set(`
 a ad al allo ai agli all alla alle anche c che chi ci col come con cos cosa cui d da dal dallo dai dagli dall dalla dalle de dei del dello degli dell della delle di dove e ed gli ha hanno ho i il in l la le lo loro ma mi ne nel nello nei negli nell nella nelle no non o per perche piu po qual quale quali quando quanto questa queste questi questo quella quelle quelli quello se si sia sono su sul sullo sui sugli sull sulla sulle ti tra fra tu un una uno vi
@@ -38,17 +38,33 @@ export function searchTerms(query: string): string[] {
   return [...new Set((content.length ? content : all).map((word) => stem(word.replace(/[+#]+$/, ''))))].slice(0, MAX_QUERY_TERMS);
 }
 
-export function matchingParagraphs(hit: NotebookHit, terms: readonly string[]): NotebookHit {
-  if (!hit.text.includes('\n\n')) return hit;
-  let first = -1;
-  let last = 0;
-  for (const paragraph of hit.text.matchAll(/[^\n]+(?:\n(?!\n)[^\n]+)*/g)) {
-    if (!indexTerms(paragraph[0]).some((word) => terms.includes(word))) continue;
-    if (first < 0) first = paragraph.index;
-    last = paragraph.index + paragraph[0].length;
+/** A match in a title can improve the ranking, but cannot select unrelated body text. */
+export function matchingParagraphs(hit: NotebookHit, terms: readonly string[]): NotebookHit[] {
+  const results: NotebookHit[] = [];
+  for (const paragraph of hit.text.matchAll(/^(?![ \t]*$).+(?:\r?\n(?![ \t]*$).+)*/gm)) {
+    const text = paragraph[0];
+    if (!indexTerms(text).some((word) => terms.includes(word))) continue;
+    const start = hit.start + paragraph.index;
+    results.push(text === hit.text ? hit : { ...hit, text, start, end: start + text.length });
   }
-  if (first < 0 || (first === 0 && last === hit.text.length)) return hit;
-  return { ...hit, start: hit.start + first, end: hit.start + last, text: hit.text.slice(first, last) };
+  return results;
+}
+
+const READ_NOTE_CHARS = 650;
+const NOTE_LEADING_CONTEXT = 200;
+
+function noteExcerpt(note: string, query: string) {
+  const wanted = searchTerms(query);
+  let start = 0;
+  for (const match of note.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+    if (!indexTerms(match[0]).some((word) => wanted.includes(word))) continue;
+    start = Math.max(0, match.index - NOTE_LEADING_CONTEXT);
+    break;
+  }
+  let end = start + READ_NOTE_CHARS;
+  if (/[\uDC00-\uDFFF]/.test(note[start]!)) start++;
+  if (end < note.length && /[\uDC00-\uDFFF]/.test(note[end]!)) end--;
+  return note.slice(start, end);
 }
 
 function positions(sequence: readonly string[]): Map<string, number[]> {
@@ -123,13 +139,16 @@ export function rankNotebook(hits: readonly NotebookHit[], query: string, limit:
   });
 
   scored.sort((a, b) => b.whole - a.whole || b.score - a.score || a.index - b.index);
+  const passage = (hit: NotebookHit) => `${hit.sourceId}:${hit.version}:${hit.start}:${hit.end}`;
+  // Each note already carries its own source passage. Two different notes can disagree on the same words.
   const taken = new Set<string>();
+  for (const { hit } of scored) if (hit.markId) taken.add(passage(hit));
   const ranked: NotebookHit[] = [];
   for (const { hit } of scored) {
-    const key = `${hit.sourceId}\u0000${hit.version}\u0000${hit.start}\u0000${hit.end}`;
+    const key = hit.markId ?? passage(hit);
     if (taken.has(key)) continue;
     taken.add(key);
-    ranked.push(hit);
+    ranked.push(hit.note && hit.note.length > READ_NOTE_CHARS ? { ...hit, note: noteExcerpt(hit.note, query) } : hit);
     if (ranked.length === count) break;
   }
   return ranked;

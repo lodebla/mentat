@@ -2,6 +2,7 @@
 title: Storico ricercabile e domande aperte (T17)
 lastUpdated: 2026-12-26
 lastUpdated: 2027-01-01
+lastUpdated: 2026-12-29
 knowledge:
   - observed
 ---
@@ -41,9 +42,12 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 ## Notebook personale e chat
 
 Ogni progetto ha un Notebook distinto dagli allegati della chat.
-Da **Notebook** si apre la mappa dei collegamenti per fonte o per conversazione; i due pulsanti su ogni riga aprono il brano e il messaggio.
-Il lettore occupa la pagina, oppure condivide lo spazio con la chat attiva: **Scambia** inverte le viste, il separatore si sposta con il puntatore o con le frecce.
-Su telefono le due viste stanno una sopra l’altra.
+Nella mappa per fonte o per conversazione, **Leggi il brano** apre il testo. **Apri il messaggio** affianca il messaggio al brano, anche se la stessa frase compare più volte.
+Nel testo, il segno della chat mostra i messaggi collegati con il loro numero. Nella chat, il rimando sottolineato indica il passaggio selezionato. Se il messaggio contiene più ritagli, puoi passare dall’uno all’altro.
+**Scambia** inverte le viste. Il separatore si sposta con il puntatore o con le frecce. Su telefono le viste stanno una sopra l’altra. Dopo una ricarica ritrovi il riferimento scelto.
+
+**Solo lettura** nasconde la conversazione. **Tutor** la riapre senza passare a una sessione diversa. Se la lettura dello storico si interrompe, **Riprova** cerca lo stesso messaggio. **Torna alla chat attiva** lascia aperto il brano.
+
 Una selezione apre **Evidenzia**, **Sottolinea**, **Annota**, **Chiedi al Tutor**, **Salva in Appunti** e **A parole tue**.
 Alt+↓ e Alt+↑ selezionano una frase, Maiusc estende la selezione, Invio porta alle azioni ed Esc le chiude.
 **A parole tue** nasconde la fonte finché non scegli di confrontare la tua spiegazione o di rileggere il brano.
@@ -55,11 +59,13 @@ Se hai scritto prima di riaprire il brano, in una chat di studio disponibile puo
 Il Tutor commenta quello che invii. Non riceve il brano come allegato e non certifica che la spiegazione sia fedele alla fonte.
 Il collegamento si apre dal messaggio o dalla Mappa, che distingue le spiegazioni dalle domande. Il Critico parte da una scelta separata, non dal brano.
 Non ricevi un voto. Una domanda in sospeso resta aperta. Se la fonte cambia prima dell’invio, copia il testo e riapri la fonte.
+**A parole tue** nasconde la fonte e la chat mentre provi a spiegare il testo selezionato. Se non ti viene in mente nulla, scegli **Rileggi il brano** senza scrivere. Nel confronto puoi correggere la spiegazione e riaprire **Primo tentativo**, oppure scegliere **Il brano non basta** e scrivere un dubbio.
+La prova è facoltativa. Anche se ripeti il brano, non ricevi voti e non cambiano i ripassi. Solo se salvi, il Tutor può cercare la nota con il testo scelto: la spiegazione attuale o il dubbio, non entrambi. Se la fonte cambia nel frattempo, copia il testo prima di chiudere. Se manca la conferma, **Riprova** ripete lo stesso salvataggio senza duplicare la nota.
 
 Il Notebook conserva il testo estratto e le immagini incorporate, non il file originale.
 I link HTTPS pubblici passano per il controllo di uscita anche dopo un reindirizzamento; le immagini remote non si caricano nel lettore.
 Il limite è di 20 MiB per documento, due milioni di caratteri di testo e 20 MiB di indirizzi immagine incorporati; il lettore segnala quando l’importazione si ferma prima della fine.
-I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine; non c’è riconoscimento ottico.
+I PDF conservano il testo selezionabile e una copia visiva delle pagine con immagini o senza testo, fino a 2.000 pagine. Il lettore distingue il testo riconosciuto automaticamente dalla figura, così lo studente può confrontarli prima di scegliere che cosa annotare.
 **Appunti.md** nasce solo con **Crea Appunti** o con il primo ritaglio da una fonte o dal Tutor.
 I ritagli dal Tutor collegano il punto in Appunti al messaggio originale, anche per formule e grafici; la mappa li distingue dalle ricerche del Tutor.
 Lo studente ordina il Markdown a mano; i riferimenti brevi alle immagini nell’editor diventano immagini incorporate nel file scaricato.
@@ -71,16 +77,20 @@ Un riferimento contiene l’identità della fonte, la versione e le due posizion
 Un’immagine vale una posizione.
 Il server verifica la citazione nella copia del progetto prima di registrare il messaggio.
 Il testo citato non vale come risposta a una domanda, richiesta di cambio nodo o dichiarazione di padronanza.
-Se lo studente riorganizza gli Appunti, il collegamento segue il testo invariato o riconoscibile senza ambiguità; altrimenti resta visibile la citazione precedente.
-L’indirizzo della citazione rimane lo stesso quando il brano si sposta, anche se due immagini con la stessa didascalia vengono scambiate.
+Quando lo studente modifica **Appunti.md**, il segno o il collegamento segue il passaggio se è identico e compare una sola volta sia prima sia dopo. Contano anche le immagini, non soltanto le didascalie. Salvare senza modifiche o aggiungere un ritaglio in fondo conserva i riferimenti attuali, anche se il testo si ripete.
+Se il passaggio è scomparso o ambiguo, la citazione rimane nella **Versione precedente**. La nota resta leggibile ma non compare tra i risultati delle nuove ricerche del Tutor. In **Note** o **Evidenziazioni**, **Ricollega** apre gli Appunti: seleziona il nuovo testo o la figura e scegli **Collega qui**. **Annulla** lascia il segno dov’era. Se nel frattempo il file è cambiato, seleziona di nuovo il passaggio.
+Aprendo gli Appunti, il conteggio sotto il titolo porta alle note e ai segni delle versioni precedenti.
+L’indirizzo di una nota o di un segno porta al passaggio attuale anche dopo un ritaglio. Un messaggio conserva invece la propria citazione: ricollegare una nota non sposta le citazioni delle conversazioni precedenti e non vale come ripasso.
 Una bozza resta scaricabile anche se nel frattempo il documento viene eliminato da un’altra scheda o non si può ricaricare.
 L’evento `notebook_changed` contiene solo l’identificativo della fonte.
 
 In studio e in ripasso il Tutor può usare `search_notebook` nel solo progetto corrente.
-La ricerca testuale locale restituisce fino a sei passaggi, comprese note e Appunti, al provider configurato.
-Il collegamento mostra che il Tutor ha consultato il brano, non certifica la correttezza né attribuisce singole parole della risposta a una fonte.
-Il collegamento si vede solo col messaggio consegnato e copre solo il testo inviato al provider; le letture di un tentativo scartato non vengono attribuite alla risposta successiva.
-Le altre letture sono raccolte senza ripetizioni in un solo riepilogo espandibile nella chat.
+La ricerca locale restituisce al provider configurato fino a sei risultati per richiesta. Un titolo da solo non seleziona un testo. Se due paragrafi corrispondono, il paragrafo intermedio senza corrispondenze non viene incluso.
+La chat distingue il brano inviato dallo studente, l’immagine indicata, i risultati della ricerca e i ritagli salvati dopo la risposta. Nella mappa il conteggio per chat li separa.
+La nota personale compare accanto al brano a cui si riferisce. Due note sullo stesso brano restano distinte. Entrambi gli estratti mostrano solo il testo inviato al provider.
+Il rinvio permette di controllare l’origine. Non certifica la correttezza della risposta né prova che il Tutor abbia usato quel brano per una particolare affermazione.
+Il rinvio è visibile col messaggio consegnato, se al momento di registrarlo il passaggio è ancora verificabile nel progetto. Una ricerca scartata non passa al tentativo successivo.
+Se una nota viene modificata o eliminata in seguito, il rinvio mantiene il brano e segnala che l’estratto della nota non è più disponibile. Non mostra la nuova nota come se fosse quella consultata. I collegamenti precedenti privi di questa informazione non ricostruiscono l’estratto.
 La rimozione di una fonte elimina indice, segni, note e collegamenti, non i messaggi o i ritagli già salvati altrove.
 La rimozione di una fonte, di un segno o di una nota fa scadere la precedente esportazione dell’account che potrebbe ancora contenerli.
 La cancellazione di una sessione toglie i suoi collegamenti ma non i documenti del progetto.

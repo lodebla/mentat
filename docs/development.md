@@ -115,6 +115,10 @@ Requisiti: Node.js 24+, pnpm 10, Docker Compose. Avviare l’intero stack (Postg
 docker compose up --build
 ```
 
+Per leggere le immagini del Notebook fuori da Docker servono Tesseract 5 e i dati per italiano e inglese (`tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng fonts-dejavu-core` su Debian/Ubuntu). Verificare con `tesseract --list-langs`. Se il riconoscimento non è disponibile, l’immagine rimane nel lettore con l’esito dell’operazione.
+
+In **Amministrazione → Modelli → Tutor → Immagini del Notebook**, «Da catalogo» usa le capacità dichiarate dal modello. Per un endpoint compatibile fuori catalogo scegliere «Invia immagini» solo se supporta input visivi. «Solo testo» esclude le immagini anche per un modello visivo. L’impostazione riguarda le richieste del Tutor, non l’OCR locale.
+
 Aprire `http://localhost:3000/bootstrap`. In modalità self-hosted (default), il primo account richiede un codice monouso creato dall’operatore:
 
 ```sh

@@ -1,11 +1,11 @@
 type Review = { draft: string; first: string | null; question: string };
 
-export type Recall =
+type Recall =
   | { phase: 'recall'; draft: string }
   | ({ phase: 'compare' } & Review)
   | ({ phase: 'gap' } & Review);
 
-export type RecallEvent =
+type RecallEvent =
   | { type: 'write'; text: string }
   | { type: 'compare' | 'read' | 'gap' | 'back' }
   | { type: 'ask'; text: string };
@@ -25,7 +25,7 @@ export function recall(state: Recall, event: RecallEvent): Recall {
       if (event.type !== 'compare' && event.type !== 'read') return state;
       const hasAttempt = !!state.draft.trim();
       if (event.type !== (hasAttempt ? 'compare' : 'read')) return state;
-      return { phase: 'compare', draft: state.draft, first: hasAttempt ? state.draft : null, question: '' };
+      return { phase: 'compare', draft: hasAttempt ? state.draft : '', first: hasAttempt ? state.draft : null, question: '' };
     }
     case 'gap':
       if (event.type === 'ask' && event.text !== state.question) return { ...state, question: event.text };
@@ -46,4 +46,10 @@ export function noteText(state: Recall): string | null {
 
 export function teachText(state: Recall): string | null {
   return state.phase === 'compare' && state.first !== null && state.draft.trim() ? state.draft : null;
+}
+
+// A cue to try an example, not a judgment about how the text was produced.
+export function sameWords(first: string, quote: string): boolean {
+  const words = (value: string) => value.normalize().trim().replace(/\s+/gu, ' ');
+  return words(first) === words(quote);
 }

@@ -2,7 +2,7 @@ import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
 
 /** What each role receives, as the provider information says it: on «Account» and where an answer waits for that information. */
 export const ROLE_DATA_CATEGORIES: Readonly<Record<ProviderRole, string>> = {
-  tutor: 'messaggi e contesto della conversazione; per una contestazione motivata, anche il dubbio, la consegna, la risposta, la valutazione con citazioni e la soluzione',
+  tutor: 'messaggi e contesto della conversazione, inclusi i brani pertinenti del Notebook e, per i modelli visivi, le relative immagini; per una contestazione motivata, anche il dubbio, la consegna, la risposta, la valutazione con citazioni e la soluzione',
   reviewer: 'risposta dell’apprendente, esercizio, risposta di riferimento e criteri di valutazione',
   solver: 'problema, risposta e codice pertinente',
   exercise_generator: 'obiettivi di apprendimento, esercizi e contesto richiesto',

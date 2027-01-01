@@ -1,6 +1,8 @@
 html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-page, .notebook-modal { margin: auto; padding: 0; color: var(--fg); background: var(--surface); }
-.notebook-page[open] { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* A citation scrolls the chat, never the outer dialog with the title and the back button. */
+/* A dialog scale would bake the opening animation into the reader's text coordinates. */
+.notebook-page[open] { inset: 0; width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; display: flex; flex-direction: column; overflow: clip; animation: none; }
 .notebook-page button:not(:where(.nr-marker)) { min-height: 36px; }
 .nb-row, .nb-head, .nb-tools { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .nb-row { justify-content: space-between; }
@@ -12,6 +14,8 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .nb-tools { margin-inline-start: auto; gap: .25rem; }
 .nb-tools .primary { margin-right: .4rem; }
 .nb-status { margin: 0; padding: .5rem 1rem; font-size: .86rem; background: var(--warning-soft); overflow-wrap: anywhere; max-height: 20vh; overflow-y: auto; }
+.nb-paper > .nb-status { flex: none; max-height: min(20dvh, 60%); }
+.nb-status blockquote { margin: .25rem 0 0; white-space: pre-wrap; }
 .nb-panes { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .nb-panes:not([data-layout="reading"]) { grid-template-columns: clamp(312px, var(--nb-share), 100% - 328px) 16px minmax(0, 1fr); }
 .nb-panes[data-layout="with-source"] .nb-paper { order: 2; }
@@ -31,13 +35,26 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .nb-list button span:first-child { font-size: .8rem; font-weight: 570; color: var(--accent-text); }
 .nb-list q { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.55; }
 .nb-note { white-space: pre-wrap; color: var(--muted); }
+.nb-reconnect { color: var(--accent-text); text-decoration: underline; text-underline-offset: .2em; font-weight: 570; }
+.nb-previous { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 .75rem; padding-inline: .5rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: .9rem; }
+.nb-previous a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-text); text-underline-offset: .2em; }
 .nb-editor { display: flex; flex-direction: column; flex: 1; gap: .7rem; max-width: 58rem; }
 .nb-editor textarea { flex: 1; min-height: 9rem; font: .94rem/1.65 var(--mono); resize: none; padding: 1rem; }
+.nb-recovery { display: grid; gap: .55rem; padding: .8rem; background: var(--warning-soft); border-radius: var(--r-control); }
+.nb-recovery [role] { color: var(--fg); font-size: .9rem; line-height: 1.45; }
+.nb-recovery [role="status"] { font-weight: 600; }
+.nb-recovery .nb-row { justify-content: flex-start; }
+.nb-editor .field-error { overflow-wrap: anywhere; }
+@media (width < 700px), (pointer: coarse) {
+  .notebook-page .nb-editor button, .notebook-page .nb-head button, .notebook-page .nb-status button { min-height: 44px; }
+  .nb-editor textarea { font-size: 1rem; }
+}
 .notebook-modal { width: min(32rem, calc(100vw - 2rem)); max-height: 90dvh; overflow-y: auto; border: 1px solid var(--border-strong); border-radius: var(--r-card); padding: 1.25rem; box-shadow: var(--shadow-float); }
 .notebook-modal::backdrop { background: rgb(0 0 0 / .34); }
 .notebook-modal .tabs { margin-block: .8rem 1.25rem; }
 .notebook-modal form, .notebook-modal fieldset { display: grid; gap: 1rem; min-width: 0; padding: 0; margin: 0; border: 0; }
 .notebook-modal .field-error, .notebook-modal input { overflow-wrap: anywhere; max-width: 100%; }
+.nb-ocr { display: flex; gap: .75rem; align-items: center; min-height: 44px; cursor: pointer; }
 .nb-chat[hidden], .notebook-clip[hidden] { display: none; }
 .nb-chat { min-height: 0; min-width: 0; padding-inline: clamp(.55rem, 1.5vw, 1.5rem); overflow: auto; overscroll-behavior: contain; container: nb-chat / inline-size; }
 .nb-chat .tutor-entry[data-notebook-target] { outline: 2px solid var(--accent); outline-offset: -2px; padding: .7rem; border-radius: var(--r-inner); scroll-margin: 1rem; }
@@ -48,8 +65,23 @@ html:has(.notebook-page[open]) { overflow: hidden; }
 .notebook-citations summary { cursor: pointer; color: var(--accent-text); }
 .notebook-citation { display: inline-flex; gap: .3rem; align-items: baseline; max-width: 100%; text-decoration: none; color: var(--accent-text); overflow-wrap: anywhere; padding-block: .25rem; }
 .notebook-citation:hover { text-decoration: underline; }
+.notebook-citation[aria-current] { text-decoration: underline; text-underline-offset: .2em; font-weight: 650; }
 .notebook-citation .icon { width: .9rem; height: .9rem; flex: none; align-self: center; }
 .notebook-citations[open] .notebook-citation { display: flex; width: fit-content; }
+.nb-illustration { display: grid; grid-template-columns: min(28%, 7.5rem) minmax(0, 1fr); align-items: start; gap: .7rem; margin-block: .4rem; overflow-wrap: anywhere; }
+.nb-illustration > a { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--border); border-radius: var(--r-inner); padding: .2rem; }
+.nb-illustration img { width: 100%; max-height: 8rem; object-fit: contain; }
+.nb-illustration > div { display: grid; gap: .14rem; min-width: 0; }
+.notebook-reference + .notebook-reference { margin-block-start: .55rem; }
+.notebook-citations q, .notebook-note { color: var(--fg); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.notebook-citations q, .notebook-note q { white-space: pre-wrap; }
+.notebook-reference > div > q, .nb-illustration > div > q, .notebook-note { display: block; max-height: 10rem; overflow-y: auto; }
+.notebook-note { margin-block-start: .28rem; color: var(--muted); }
+.notebook-note q { color: var(--fg); }
+@media (pointer: coarse) {
+  .notebook-citation { min-height: 44px; align-items: center; }
+  .notebook-citations summary { min-height: 44px; padding-block: .7rem; }
+}
 .notebook-clip { position: fixed; z-index: 15; width: max-content; max-width: 204px; padding: .15rem; background: var(--surface); border-radius: var(--r-inner); border: 1px solid var(--border); box-shadow: var(--shadow-float); font-size: .85rem; overflow-wrap: anywhere; }
 .notebook-clip a { padding: .4rem; display: block; }
 .notebook-clip button { min-height: 40px; }

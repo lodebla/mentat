@@ -47,6 +47,7 @@ jobs:
       # The shims again, for the Node that setup-node put first on PATH.
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: &ocr sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng fonts-dejavu-core
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test --project unit
@@ -84,6 +85,7 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: *ocr
       - &download-web
         uses: actions/download-artifact@v4
         with:
@@ -124,6 +126,7 @@ jobs:
           cache: pnpm
       - run: corepack enable && corepack prepare pnpm@10.34.5 --activate
       - run: pnpm install --frozen-lockfile
+      - run: *ocr
       - *download-web
       - *extract-web
       - run: pnpm exec playwright install --with-deps chromium

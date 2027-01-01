@@ -723,15 +723,15 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       if (practice) return practice;
     }
     const reference = teachBack && 'reference' in teachBack ? teachBack.reference : undefined;
-    const selected = passage ?? reference;
-    let citation: { passage: NotebookPassage; quote: string } | undefined;
-    if (selected) {
-      const quote = await notebookQuote(scope.client, projectId, selected);
+    const chosen = passage ?? reference;
+    let selected: (NotebookPassage & { quote: string }) | undefined;
+    if (chosen) {
+      const quote = await notebookQuote(scope.client, projectId, chosen);
       if (quote === null || (reference && !/[^\s\uFFFC]/u.test(quote))) {
-        return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: selected.sourceId, message: 'Il passaggio non è più disponibile.' };
+        return { kind: 'conflict', conflictType: 'notebook_passage_unavailable', factId: chosen.sourceId, message: 'Il passaggio non è più disponibile.' };
       }
       if (passage && text !== notebookQuestion(quote)) return { kind: 'invalid_request', message: 'Il testo deve corrispondere al passaggio selezionato.' };
-      if (reference) citation = { passage: reference, quote };
+      selected = { ...chosen, quote };
     }
     let accepted: readonly AcceptedAttachment[] = [];
     if (attachments.length) {
@@ -748,7 +748,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (teachBack || isolated || (!retry && text === undefined)) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, passage, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, passage: selected, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -859,13 +859,13 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     // An activity has its own message: what waits in the queue stays there.
     const ownActivity = technique !== undefined || teachBackEntryId !== null || exampleEntryId !== null;
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: ownActivity ? 'delivered' : 'queued', now, explicitlyMoving, passage,
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: ownActivity ? 'delivered' : 'queued', now, explicitlyMoving, passage: passage && selected,
         exampleEntryId,
         ...(teachBack ? { teachBack: { entryId: teachBackEntryId!, defense,
           choice: teachBack.strategy === 'socratic' ? { strategy: 'socratic', point: teachBack.point }
             : teachBack.strategy === 'critico' ? { strategy: teachBack.strategy } : { strategy: teachBack.strategy, topic: teachBack.topic } } } : {}),
         ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}) });
-      if (citation) await linkNotebookPassage(scope.client, entryId, citation.passage, citation.quote);
+      if (reference && selected) await linkNotebookPassage(scope.client, entryId, selected, selected.quote);
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     // Retrying a failed variant must not take its successor in hand, even if the successor is ordinary text.
@@ -908,7 +908,7 @@ export async function exerciseCommentState(client: PoolClient, exerciseId: strin
  * composer's exercise request. A validated choice is confirmed at once. Free text, even with «Rispondi», is only a
  * candidate until the Tutor's turn that takes it gives a verdict on the question.
  */
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: NotebookPassage | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; exampleEntryId?: string | null; teachBack?: { entryId: string; choice: IsolatedTutorChoice; defense?: { focus: CriticFocus; choiceId: string } }; replyToEntryId?: string; selectedOption?: true; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; passage: (NotebookPassage & { quote: string }) | undefined; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; exampleEntryId?: string | null; teachBack?: { entryId: string; choice: IsolatedTutorChoice; defense?: { focus: CriticFocus; choiceId: string } }; replyToEntryId?: string; selectedOption?: true; now: Date }): Promise<string> {
   const entryId = input.teachBack?.entryId ?? input.exampleEntryId ?? randomUUID();
   const command = input.explicitlyMoving || input.teachBack !== undefined || input.rephrase !== undefined || input.explainAgain !== undefined || input.text === EXERCISE_REQUEST_MESSAGE || input.text === HINT_REQUEST_MESSAGE || input.passage !== undefined;
   await client.query(
@@ -920,7 +920,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
       input.teachBack ? JSON.stringify(input.teachBack.choice) : null,
       input.teachBack?.choice.strategy === 'critico' ? input.teachBack.defense?.focus ?? 'choice' : null,
       input.teachBack?.defense?.choiceId ?? null, input.selectedOption ?? false]);
-  if (input.passage) await linkNotebookPassage(client, entryId, input.passage, input.text.slice(notebookQuestion('').length));
+  if (input.passage) await linkNotebookPassage(client, entryId, input.passage, input.passage.quote);
   return entryId;
 }
 

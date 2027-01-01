@@ -82,6 +82,8 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // own request to move, and a local tool's result told apart from the Tutor's reasoning. v36-v59 belong to branches never released.
 // tutor-prompt-v61 and exercise-generator-prompt-v17: the correction nodes D01-D11 meet that line: the check of a wrong belief, the mistake
 // made without an answer key, the error outside the criteria, and earlier wrong answers given to the generator.
+// tutor-prompt-v62: the notebook nodes N01-N06 meet that line: pictures and OCR text of the notebook are untrusted evidence, and a
+// personal note is told apart from the text of its source.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
     'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v16': 'eda56f53d629a2fb', 'tutor-prompt-v17': '631ccf6f51bf1487',

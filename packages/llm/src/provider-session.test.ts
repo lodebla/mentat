@@ -24,6 +24,23 @@ const localConfiguration = createImmutableModelConfiguration({
 });
 
 describe('pi-ai provider requests', () => {
+  it('only enables images for a visual Tutor, honours text-only and requires opt-in outside the catalog', () => {
+    const compatible = (role: 'tutor' | 'reviewer', imageInput?: boolean) => createPiModelSession({
+      configuration: { ...localConfiguration, role, parameters: imageInput === undefined ? {} : { imageInput } },
+      endpoint: 'http://127.0.0.1:8080',
+    }).model.input;
+    expect(compatible('tutor')).not.toContain('image');
+    expect(compatible('tutor', true)).toContain('image');
+    expect(compatible('reviewer', true)).not.toContain('image');
+    const catalog = (parameters: { imageInput?: boolean }) => createPiModelSession({
+      configuration: { role: 'tutor', provider: 'anthropic', api: 'anthropic-messages', accessMode: 'api_key',
+        model: 'claude-opus-5-5', endpointCredentialId: null, apiKeyCredentialId: localConfiguration.endpointCredentialId!, parameters },
+      apiKey: 'controlled',
+    }).model.input;
+    expect(catalog({})).toContain('image');
+    expect(catalog({ imageInput: false })).not.toContain('image');
+  });
+
   it('sends strict required tools, disables parallel calls and makes one streamed HTTP request', async () => {
     const requestObserved = Promise.withResolvers<Record<string, unknown>>();
     let requestCount = 0;

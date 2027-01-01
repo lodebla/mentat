@@ -30,6 +30,7 @@ const ModelConfigurationCommonProperties = {
   role: ProviderRoleSchema,
   model: ProviderModelIdSchema,
   parameters: Type.Object({
+    imageInput: Type.Optional(Type.Boolean()),
     reasoningEffort: Type.Optional(Type.Union([
       Type.Literal('minimal'),
       Type.Literal('low'),
@@ -112,6 +113,7 @@ export const ModelConfigurationSnapshotSchema = Type.Object(
     accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local'), Type.Literal('subscription')]),
     model: Type.String({ minLength: 1, maxLength: 160 }),
     parameters: Type.Object({
+      imageInput: Type.Optional(Type.Boolean()),
       reasoningEffort: Type.Optional(Type.Union([
         Type.Literal('minimal'),
         Type.Literal('low'),

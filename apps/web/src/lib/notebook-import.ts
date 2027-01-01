@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from 'node:zlib';
 import { egressGet, EgressError, testEgressBoundary, type EgressErrorCode, type EgressResponse } from '@mentat/egress';
@@ -15,6 +16,7 @@ import { appendDocx, appendPptx, appendXlsx } from './notebook-import-ooxml';
 import { appendPdf } from './notebook-import-pdf';
 import { appendRtf } from './notebook-import-rtf';
 import { ZipArchive } from './notebook-import-zip';
+import { recognizeImages } from './notebook-ocr';
 
 export { IMAGE_PLACEHOLDER, MAX_IMAGE_DATA_URL_CHARACTERS, MAX_INPUT_BYTES, MAX_TEXT_CHARACTERS, NotebookImportError } from './notebook-import-document';
 
@@ -78,12 +80,14 @@ function refuseBinary(bytes: Uint8Array, ext: string): void {
   }
 }
 
-async function extract(bytes: Uint8Array, hints: Hints): Promise<Extracted> {
+async function extract(bytes: Uint8Array, hints: Hints, ocr: boolean): Promise<Extracted> {
   if (bytes.length === 0) throw new NotebookImportError('Il file è vuoto.');
   if (bytes.length > MAX_INPUT_BYTES) throw new NotebookImportError('Il documento supera il limite di 20 MiB.');
   const builder = new DocumentBuilder();
   const ext = extension(hints.name);
-  const done = (format: string, title?: string): Extracted => ({ format, ...builder.finish(), title });
+  const done = async (format: string, title?: string): Promise<Extracted> => ({
+    format, ...await recognizeImages(builder.finish(), ocr, builder.nativeText), title,
+  });
 
   const header = ascii(bytes, 0, 1024);
   if (header.startsWith('%PDF-') || ((ext === 'pdf' || hints.mediaType === 'application/pdf') && header.includes('%PDF-'))) {
@@ -242,7 +246,14 @@ async function download(url: URL): Promise<{ response: EgressResponse; bytes: Bu
   return { response, bytes: decodeContent(body, coding) };
 }
 
-async function fromUrl(address: string): Promise<ImportedDocument> {
+type Prepared = { digest: string; extract: () => Promise<ImportedDocument> };
+
+/** Hash the copy before conversion or OCR. File names, titles and recognition preferences are not identity. */
+function identity(origin: string, content: string | Uint8Array) {
+  return createHash('sha256').update(origin).update('\0').update(content).digest('hex');
+}
+
+async function fromUrl(address: string, ocr: boolean): Promise<Prepared> {
   let url: URL;
   try {
     url = new URL(address.trim());
@@ -253,6 +264,7 @@ async function fromUrl(address: string): Promise<ImportedDocument> {
   url.hash = '';
   const { response, bytes } = await download(url);
   const finalUrl = new URL(response.finalUrl);
+  finalUrl.hash = '';
   let name = '';
   try {
     name = decodeURIComponent(finalUrl.pathname.split('/').pop() ?? '');
@@ -262,30 +274,38 @@ async function fromUrl(address: string): Promise<ImportedDocument> {
   const contentType = String(response.headers['content-type'] ?? '').toLowerCase();
   const [mediaType = '', ...parameters] = contentType.split(';').map((part) => part.trim());
   const charset = parameters.find((parameter) => parameter.startsWith('charset='))?.slice('charset='.length).replace(/^"|"$/g, '');
-  const extracted = await extract(bytes, { name, mediaType, base: finalUrl, ...(charset ? { charset } : {}) });
   return {
-    title: documentTitle([extracted.title, baseName(name), finalUrl.hostname]),
-    format: extracted.format,
-    url: finalUrl.href,
-    text: extracted.text,
-    images: extracted.images,
+    digest: identity(finalUrl.href, bytes),
+    extract: async () => {
+      const doc = await extract(bytes, { name, mediaType, base: finalUrl, ...(charset ? { charset } : {}) }, ocr);
+      return { ...doc, title: documentTitle([doc.title, baseName(name), finalUrl.hostname]), url: finalUrl.href };
+    },
   };
 }
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
-export async function importNotebookDocument(input: NotebookImport): Promise<ImportedDocument> {
-  if (input.kind === 'text') {
-    const builder = new DocumentBuilder();
-    appendPlainText(builder, input.text);
-    return { title: documentTitle([input.title]), format: 'text', ...builder.finish() };
-  }
-  if (input.kind === 'url') return fromUrl(input.url);
+export async function prepareNotebookImport(input: NotebookImport): Promise<Prepared> {
+  const ocr = input.ocr !== false;
+  if (input.kind === 'text') return {
+    digest: identity('text', input.text),
+    extract: async () => {
+      const builder = new DocumentBuilder();
+      appendPlainText(builder, input.text);
+      return { title: documentTitle([input.title]), format: 'text', ...await recognizeImages(builder.finish(), ocr, builder.nativeText) };
+    },
+  };
+  if (input.kind === 'url') return fromUrl(input.url, ocr);
   const encoded = input.contentBase64.replace(/\s+/g, '');
   if (!BASE64.test(encoded) || encoded.length % 4 === 1) throw new NotebookImportError('Il contenuto del file non è codificato correttamente.');
   if (Math.floor((encoded.length * 3) / 4) > MAX_INPUT_BYTES + 2) throw new NotebookImportError('Il documento supera il limite di 20 MiB.');
   const bytes = Buffer.from(encoded, 'base64');
   const name = cleanText(input.name);
-  const extracted = await extract(bytes, { name });
-  return { title: documentTitle([baseName(name), extracted.title]), format: extracted.format, text: extracted.text, images: extracted.images };
+  return {
+    digest: identity('file', bytes),
+    extract: async () => {
+      const doc = await extract(bytes, { name }, ocr);
+      return { ...doc, title: documentTitle([baseName(name), doc.title]) };
+    },
+  };
 }

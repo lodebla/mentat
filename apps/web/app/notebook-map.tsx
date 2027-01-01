@@ -1,16 +1,14 @@
 'use client';
 
 import { useId, useState } from 'react';
-import type { Notebook, NotebookLink, NotebookMark, NotebookPassage } from '@mentat/contract';
+import type { Notebook, NotebookLink } from '@mentat/contract';
 import { Icon } from './icons';
+import { linkOrigin, NoteExcerpt } from './notebook-origin';
 import { Badge, EmptyState } from './ui';
 
 type Source = Notebook['sources'][number];
 type View = 'sources' | 'sessions';
 
-const MARK_LABEL: Record<NotebookMark['kind'], string> = { highlight: 'Dalla tua evidenziazione', underline: 'Dalla tua sottolineatura', note: 'Dalla tua nota' };
-
-const passageOf = ({ sourceId, version, start, end }: NotebookPassage): NotebookPassage => ({ sourceId, version, start, end });
 const byPosition = (a: NotebookLink, b: NotebookLink) => a.version - b.version || a.start - b.start || a.end - b.end || a.seq - b.seq;
 const bySeq = (a: NotebookLink, b: NotebookLink) => a.seq - b.seq || a.start - b.start;
 
@@ -52,13 +50,13 @@ function Connections({ id, label, children }: { id: string; label: string; child
 
 export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   notebook: Notebook;
-  onRead: (passage: NotebookPassage) => void;
+  onRead: (link: NotebookLink) => void;
   onSource: (sourceId: string) => void;
   onChat: (link: NotebookLink) => void;
 }) {
   const [view, setView] = useState<View>('sources');
   const base = useId();
-  const { sources, links, marks } = notebook;
+  const { sources, links } = notebook;
 
   if (!sources.length) {
     return <section className="notebook-map" aria-label="Mappa del Notebook">
@@ -69,7 +67,6 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   }
 
   const sourceById = new Map(sources.map((source) => [source.sourceId, source]));
-  const markById = new Map(marks.map((mark) => [mark.markId, mark]));
   const repeats = repeatedQuotes(links);
   const bySource = groupBy(links, (link) => link.sourceId);
   const bySession = groupBy([...links].sort(bySeq), (link) => link.sessionId);
@@ -80,11 +77,8 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
   const row = (link: NotebookLink, side: 'source' | 'message') => {
     const source = sourceById.get(link.sourceId)!;
     const id = `${link.entryId}-${link.start}`;
-    const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.sourceId}-${link.end}`;
+    const buttonId = buttonIds.get(id)!.length === 1 ? id : `${id}-${link.linkId}`;
     const repeat = repeats.get(link.linkId);
-    const mark = link.markId ? markById.get(link.markId) : undefined;
-    const label = link.explanation ? 'Tua spiegazione' : link.author === 'learner' ? 'Tua domanda'
-      : !link.clipped ? 'Consultata dal Tutor' : source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor';
     const quoteId = `${base}-${link.linkId}-q`;
     const messageId = `${base}-${link.linkId}-m`;
     return (
@@ -94,16 +88,16 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
             {side === 'message' && <span className="notebook-link-source">{source.title}</span>}
             {source.version !== link.version && <span>Versione precedente</span>}
             {repeat && <Badge tone="info">Stesso testo, {repeat.index} di {repeat.of}</Badge>}
-            {link.markId && <Badge>{mark ? MARK_LABEL[mark.kind] : 'Dai tuoi segni'}</Badge>}
           </p>
           <blockquote id={quoteId} className="notebook-link-quote">{link.quote.replaceAll('\uFFFC', '[immagine]')}</blockquote>
-          <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(passageOf(link))}>
+          <NoteExcerpt link={link} />
+          <button type="button" className="small" data-testid={`notebook-passage-${buttonId}`} aria-describedby={quoteId} onClick={() => onRead(link)}>
             <Icon name="book" />Leggi il brano
           </button>
         </div>
         <div className="notebook-link-message">
           <p className="notebook-link-meta">
-            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{label}</Badge>
+            <Badge tone={link.author === 'learner' ? 'accent' : 'neutral'}>{linkOrigin(link, source.format)}</Badge>
             <span>{sessionNames.get(link.sessionId)} · messaggio {link.seq}</span>
           </p>
           <p id={messageId} className="notebook-link-text">{link.author === 'learner' && !link.explanation ? 'Spiegami questo passaggio' : link.message}</p>
@@ -115,7 +109,7 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
     );
   };
 
-  const sourceGroup = ({ sourceId, title, format }: Source) => {
+  const sourceGroup = ({ sourceId, title, format, figures, recognized, searchable }: Source) => {
     const own = bySource.get(sourceId);
     const appunti = format === 'appunti';
     const headingId = `${base}-s-${sourceId}`;
@@ -126,7 +120,9 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
             <Icon name={appunti ? 'book' : 'archive'} />
             <span>{title}</span>
           </h3>
-          {!appunti && <span className="notebook-group-count">{format.toUpperCase()}</span>}
+          {!appunti && <span className="notebook-group-count">{format === 'image' ? 'Immagine' : format.toUpperCase()} · {!searchable ? 'Testo non cercabile'
+            : !figures ? 'Testo cercabile' : recognized === figures ? 'Testo delle immagini cercabile'
+              : recognized ? `Testo cercabile in ${recognized} immagini su ${figures}` : 'Solo il testo originale è cercabile'}</span>}
           <button type="button" className="small notebook-group-open" data-testid={`notebook-source-${sourceId}`} aria-describedby={headingId} onClick={() => onSource(sourceId)}>
             <Icon name="arrowRight" />Apri la fonte
           </button>
@@ -140,21 +136,29 @@ export function NotebookMap({ notebook, onRead, onSource, onChat }: {
 
   const sessionGroup = (sessionId: string) => {
     const own = bySession.get(sessionId)!;
-    let explanations = 0;
-    let asked = 0;
+    let asked = 0, searched = 0, selected = 0, clipped = 0, previous = 0, explained = 0;
     for (const link of own) {
-      if (link.explanation) explanations++;
+      if (link.explanation) explained++;
       else if (link.author === 'learner') asked++;
+      else if (link.clipped) clipped++;
+      else if (link.via === 'selection') selected++;
+      else if (link.via) searched++;
+      else previous++;
     }
-    const counts = [plural(asked, 'tua domanda', 'tue domande')];
-    if (explanations) counts.push(plural(explanations, 'tua spiegazione', 'tue spiegazioni'));
-    counts.push(plural(own.length - asked - explanations, 'consultazione del Tutor', 'consultazioni del Tutor'));
+    const label = [
+      asked && plural(asked, 'tua domanda', 'tue domande'),
+      explained && plural(explained, 'tua spiegazione', 'tue spiegazioni'),
+      selected && plural(selected, 'immagine indicata', 'immagini indicate'),
+      searched && plural(searched, 'risultato del Tutor', 'risultati del Tutor'),
+      clipped && plural(clipped, 'ritaglio', 'ritagli'),
+      previous && plural(previous, 'collegamento precedente', 'collegamenti precedenti'),
+    ].filter(Boolean).join(' · ');
     return (
       <li key={sessionId} className="notebook-group">
         <div className="notebook-group-head">
           <h3 className="notebook-group-title"><Icon name="chat" /><span>{sessionNames.get(sessionId)}</span></h3>
         </div>
-        <Connections id={sessionId} label={counts.join(' · ')}>
+        <Connections id={sessionId} label={label}>
           {own.map((link) => row(link, 'message'))}
         </Connections>
       </li>

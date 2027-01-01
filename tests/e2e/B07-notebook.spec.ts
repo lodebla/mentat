@@ -125,7 +125,7 @@ test('la spiegazione resta distinta dalla seconda citazione, anche se la conferm
     await c('back').click();
     await c('view-sessions').click();
     await expect(book.getByText('Tua spiegazione', { exact: true })).toBeVisible();
-    await expect(book.getByText(/0 tue domande · 1 tua spiegazione/)).toBeVisible();
+    await expect(book.getByText('1 tua spiegazione', { exact: true })).toBeVisible();
     await expect(book.getByText('Spiegami questo passaggio', { exact: true })).toHaveCount(0);
     await book.getByRole('button', { name: 'Apri il messaggio' }).click();
     await expect(chat.locator('[data-notebook-target]')).toContainText(revised);

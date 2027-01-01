@@ -19,6 +19,8 @@ import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArt
 import { canReuseLibraryArtifact, copyFromLibrary, listLibraryArtifacts } from '@mentat/db';
 import { tutorPluginTools } from '@mentat/llm';
 import { accountNow, chatSectionIdle, exerciseCommentState, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
+import { notebookTurnImages } from '@mentat/db';
+import { notebookRaster } from './notebook-raster';
 import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorPlainText } from '../../app/tutor-markdown';
@@ -495,6 +497,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
           hint: latest?.text === HINT_REQUEST_MESSAGE, now: learnerTime, activity: activity ?? undefined }) : null;
     if (activity && !guidance) throw new Error('The requested study activity is no longer available.');
     return {
+      notebookSelections: taken.filter((message) => message.from_notebook).map((message) => message.id),
       mode, guidance, notebookReads, get webRead() { return webRead; },
       library: mayUseLibrary ? {
         load: async () => { library = await listLibraryArtifacts(pool, artifactScope); },
@@ -527,7 +530,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
       },
     } as const;
   }
-  return { mode: turn.example_entry_id ? 'example' : 'teach_back', guidance: null, notebookReads, webRead, library: null, confirmCheck: null, agent: { teachBack, previousInternalReads: 0 } } as const;
+  return { mode: turn.example_entry_id ? 'example' : 'teach_back', guidance: null, notebookReads, notebookSelections: null, webRead, library: null, confirmCheck: null, agent: { teachBack, previousInternalReads: 0 } } as const;
 }
 
 async function readTutorRequest(pool: Pool, turnId: string, turn: TutorTurn): Promise<
@@ -676,6 +679,25 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const prepared = await prepareTutorInput(runtime, turnId, turn, cancellation, request.teachBack);
     const { guidance, notebookReads, agent, mode } = prepared;
     const context = request.socratic ? { socratic: request.socratic } : guidance ? { studySuggestion: guidance.suggestion } : {};
+    const illustratedSelections: NotebookHit[] = [];
+    const notebookPictures = async () => {
+      illustratedSelections.length = 0;
+      const pictures = await notebookTurnImages(pool, {
+        accountId: turn.account_id, projectId: turn.project_id, turnId, selectedEntries: prepared.notebookSelections ?? [],
+        hits: notebookReads, visual: session.model.input.includes('image'),
+      });
+      const result = [];
+      for (const { pixels, selected, selectedEntryId, ...picture } of pictures) {
+        const raster = pixels && await notebookRaster(pixels, 'provider');
+        const jpeg = raster && raster.bytes.length <= 1_500_000 ? raster.bytes.toString('base64') : undefined;
+        if (selected !== null && (jpeg || selected.replaceAll('\uFFFC', '').trim())) {
+          const { sourceId, version, title, start, end } = picture;
+          illustratedSelections.push({ sourceId, version, title, start, end, text: selected, selectedEntryId: selectedEntryId! });
+        }
+        result.push(jpeg ? { ...picture, jpeg } : picture);
+      }
+      return result;
+    };
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;
@@ -709,7 +731,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let promptPending = true;
     let confirmedCheck: ConfirmedCheck | undefined;
     let simulated: ProviderSimulationOutcome | null = null;
-    const invoke = () => runTutorAgent({ ...agent, signal: cancellation.signal, session, conceptId: turn.node_id,
+    const invoke = () => runTutorAgent({ ...agent, ...(prepared.notebookSelections ? { notebookPictures } : {}), signal: cancellation.signal, session, conceptId: turn.node_id,
       rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length,
       correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
@@ -764,15 +786,16 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       // raw_output stays the last value: a reply quoting a learner request replaces it below.
       const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, JSON.stringify(trace), output === null ? null : JSON.stringify(output)];
       const withQuote = output && ('learnerRequest' in output.args || 'alreadyKnown' in output.args);
-      if (output && (withQuote || notebookReads.length)) {
+      const reads = illustratedSelections.length ? illustratedSelections.concat(notebookReads) : notebookReads;
+      if (output && (withQuote || reads.length)) {
         // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
         const saving = await pool.connect();
         try {
           await saving.query('BEGIN');
           await saving.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
           if (withQuote) attemptValues[attemptValues.length - 1] = JSON.stringify(await storableTutorOutput(saving, turn.project_id, turnId, output as { action: string; args: Record<string, unknown> }));
-          if ((await saving.query(attemptUpdate, attemptValues)).rowCount && notebookReads.length && output.action !== 'next') {
-            await saveNotebookReads(saving, turn.project_id, turnId, notebookReads);
+          if ((await saving.query(attemptUpdate, attemptValues)).rowCount && reads.length && output.action !== 'next') {
+            await saveNotebookReads(saving, turn.project_id, turnId, reads);
           }
           await saving.query('COMMIT');
         } catch (failure) { await saving.query('ROLLBACK').catch(() => undefined); throw failure; } finally { saving.release(); }

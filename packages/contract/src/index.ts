@@ -51,7 +51,7 @@ export const UpdateNotebookRequestSchema = Type.Object({
 export type UpdateNotebookRequest = Static<typeof UpdateNotebookRequestSchema>;
 
 export function notebookQuestion(quote: string): string {
-  return `Spiegami questo passaggio:\n\n${quote}`;
+  return quote === '\uFFFC' ? 'Spiegami questa immagine del Notebook.' : `Spiegami questo passaggio:\n\n${quote.replaceAll('\uFFFC', '[immagine]')}`;
 }
 
 

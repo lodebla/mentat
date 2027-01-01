@@ -17,71 +17,89 @@ export const READ_PASSAGE_CHARS = 1_100;
 const MIN_CHUNK_CHARS = 650;
 const CHUNK_OVERLAP_CHARS = 120;
 
-export function notebookChunks(text: string, title: string) {
+/** No chunk crosses a picture boundary. A match in a caption must not send an unrelated picture to the Tutor. */
+export function notebookChunks({ text, title, images }: Pick<NotebookDocument, 'text' | 'title' | 'images'>) {
   const chunks: { start: number; end: number; body: string; words: string }[] = [];
   const heading = indexTerms(title).join(' ');
-  for (let start = 0; start < text.length;) {
-    let end = Math.min(start + READ_PASSAGE_CHARS, text.length);
-    if (end < text.length) {
-      const paragraph = text.lastIndexOf('\n', end - 1);
-      if (paragraph > start + MIN_CHUNK_CHARS) end = paragraph + 1;
-      if (/[\uDC00-\uDFFF]/.test(text[end]!)) end--;
+  const range = (first: number, last: number, titleTerms = heading) => {
+    for (let start = first; start < last;) {
+      let end = Math.min(start + READ_PASSAGE_CHARS, last);
+      if (end < last) {
+        const paragraph = text.lastIndexOf('\n', end - 1);
+        if (paragraph > start + MIN_CHUNK_CHARS) end = paragraph + 1;
+        if (/[\uDC00-\uDFFF]/.test(text[end]!)) end--;
+      }
+      const body = text.slice(start, end);
+      if (body.trim()) chunks.push({ start, end, body, words: `${titleTerms} ${indexTerms(body).join(' ')}` });
+      if (end === last) break;
+      start = end - CHUNK_OVERLAP_CHARS;
+      if (/[\uDC00-\uDFFF]/.test(text[start]!)) start--;
     }
-    const body = text.slice(start, end);
-    if (body.trim()) chunks.push({ start, end, body, words: `${heading} ${indexTerms(body).join(' ')}` });
-    if (end === text.length) break;
-    start = end - CHUNK_OVERLAP_CHARS;
-    if (/[\uDC00-\uDFFF]/.test(text[start]!)) start--;
+  };
+  let start = 0;
+  for (const image of images) {
+    range(start, image.offset);
+    // A match on the document title alone does not identify a picture to send.
+    if (image.ocrEnd) range(image.offset + 3, image.ocrEnd, '');
+    start = image.ocrEnd ?? image.offset + 1;
   }
+  range(start, text.length);
   return chunks;
 }
 
 type PersonalCopy = Pick<NotebookDocument, 'text' | 'images'>;
 
-function imageAnchor(previous: PersonalCopy, next: PersonalCopy, start: number, quote: string): number | undefined {
-  const first = quote.indexOf('\uFFFC');
-  const image = previous.images.find((item) => item.offset === start + first);
-  if (!image) return;
-  const group = previous.images.filter((item) => item.offset >= start && item.offset < start + quote.length);
-  let match: number | undefined;
-  for (const [index, candidate] of next.images.entries()) {
-    if (candidate.dataUrl !== image.dataUrl) continue;
-    const offset = candidate.offset - first;
-    if (offset < 0 || !next.text.startsWith(quote, offset)) continue;
-    const same = group.every((item, position) => {
-      const current = next.images[index + position];
-      return current?.offset === offset + item.offset - start && current.dataUrl === item.dataUrl;
-    });
-    if (!same) continue;
-    if (offset === start) return start;
-    if (match !== undefined) return;
-    match = offset;
+function uniqueStart(text: string, quote: string, accepts?: (offset: number) => boolean) {
+  let match = -1;
+  // Advancing by one also finds overlapping occurrences, e.g. ABA in ABABA.
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+    if (accepts && !accepts(at)) continue;
+    if (match >= 0) return -1;
+    match = at;
   }
   return match;
 }
 
+function pictures(page: PersonalCopy) {
+  return new Map(page.images.map(({ offset, dataUrl }) => [offset, dataUrl]));
+}
+
 export function relocatedAnchors(previous: PersonalCopy, next: PersonalCopy, anchors: { id: string; start: number; quote: string }[]) {
   if (!anchors.length) return [];
-  const before = previous.text;
-  const after = next.text;
-  const shortest = Math.min(before.length, after.length);
-  let prefix = 0;
-  let suffix = 0;
-  while (prefix < shortest && before[prefix] === after[prefix]) prefix++;
-  while (suffix < shortest - prefix && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++;
+  if (previous.text === next.text && previous.images.length === next.images.length && previous.images.every((image, i) => {
+    const other = next.images[i]!;
+    return image.offset === other.offset && image.dataUrl === other.dataUrl && image.alt === other.alt;
+  })) return anchors.map(({ id, start }) => ({ id, start }));
+
   const moved: { id: string; start: number }[] = [];
+  const plain = new Map<string, number>();
+  let before: Map<number, string> | undefined;
+  let after: Map<number, string> | undefined;
   for (const { id, start, quote } of anchors) {
+    let offset: number;
     if (quote.includes('\uFFFC')) {
-      const offset = imageAnchor(previous, next, start, quote);
-      if (offset !== undefined) moved.push({ id, start: offset });
-    } else if (start + quote.length <= prefix) moved.push({ id, start });
-    else if (start >= before.length - suffix) moved.push({ id, start: start + after.length - before.length });
-    else {
-      const offset = after.indexOf(quote);
-      if (offset >= 0 && after.indexOf(quote, offset + 1) < 0 && before.indexOf(quote) === start && before.indexOf(quote, start + 1) < 0) {
-        moved.push({ id, start: offset });
+      before ??= pictures(previous);
+      after ??= pictures(next);
+      const original = before;
+      const current = after;
+      // A literal object replacement character has no picture at that offset.
+      const matches = (images: Map<number, string>, at: number) => {
+        for (let i = quote.indexOf('\uFFFC'); i >= 0; i = quote.indexOf('\uFFFC', i + 1)) {
+          if (original.get(start + i) !== images.get(at + i)) return false;
+        }
+        return true;
+      };
+      if (uniqueStart(previous.text, quote, (at) => matches(original, at)) !== start) continue;
+      offset = uniqueStart(next.text, quote, (at) => matches(current, at));
+    } else {
+      let destination = plain.get(quote);
+      if (destination === undefined) {
+        destination = uniqueStart(previous.text, quote) === start ? uniqueStart(next.text, quote) : -1;
+        plain.set(quote, destination);
       }
+      offset = destination;
     }
+    if (offset >= 0) moved.push({ id, start: offset });
   }
   return moved;
 }

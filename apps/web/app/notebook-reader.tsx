@@ -4,9 +4,10 @@ import { Fragment, memo, useEffect, useEffectEvent, useId, useLayoutEffect, useM
 import { NOTEBOOK_LIMITS, type NotebookChange, type NotebookDocument, type NotebookLink, type NotebookMark, type NotebookPassage } from '@mentat/contract';
 import { Icon } from './icons';
 import { Field, fieldHintIds } from './ui';
+import { linkOrigin } from './notebook-origin';
 import { firstVisibleOffset, passageRects, rangeFor, segmentElements, selectionSpan, type ReaderRect } from './notebook-reader-dom';
 import {
-  adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, validSpan,
+  adjacentSentence, excerpt, markerOffset, passageItems, passageText, quoteMarkdown, readerBlocks, readerImages, readerPlan, trimPassage, validSpan,
   type ReaderBlock, type ReaderBlockPlan, type ReaderImage, type ReaderMarker, type ReaderSegment, type ReaderSpan,
 } from './notebook-reader-text';
 
@@ -16,6 +17,7 @@ export interface NotebookReaderProps {
   links: readonly NotebookLink[];
   focus: NotebookPassage | null;
   focusRequest: number;
+  reattach?: { mark: NotebookMark; cancel: () => void };
   onChat: (link: NotebookLink) => void;
   onAsk: (passage: NotebookPassage, quote: string) => Promise<string>;
   onExplain: (passage: NotebookPassage, quote: string) => void;
@@ -30,7 +32,7 @@ type Panel =
   | { mode: 'editNote'; span: ReaderSpan; markId: string; expectedNote: string; draft: string }
   | { mode: 'stale'; span: ReaderSpan; draft: string }
   | { mode: 'remove'; span: ReaderSpan; markId: string }
-  | { mode: 'done'; span: ReaderSpan; text: string; offerExplain: boolean };
+  | { mode: 'done'; action: string; span: ReaderSpan; text: string; offerExplain: boolean };
 
 type OverlayKind = 'focus' | 'pending' | 'preview';
 interface Overlay { kind: OverlayKind; rects: readonly ReaderRect[] }
@@ -66,6 +68,24 @@ function markerLabel(marker: ReaderMarker) {
   return `Apri ${parts.filter(Boolean).join(' e ')} su questo passaggio`;
 }
 
+const recognitionLabels = {
+  recognized: 'Testo riconosciuto (OCR) · Confrontalo con l’immagine',
+  native: 'Testo già presente nel PDF',
+  off: 'Riconoscimento disattivato · Testo dell’immagine non cercabile',
+  empty: 'Nessun testo riconosciuto nell’immagine',
+  failed: 'Riconoscimento non riuscito · Testo dell’immagine non cercabile',
+  limit: 'Limite di riconoscimento raggiunto · Testo dell’immagine non cercabile',
+} as const;
+
+function Picture({ src, alt, figure }: { src: string; alt: string; figure: boolean }) {
+  const [unreadable, setUnreadable] = useState(false);
+  if (unreadable) return <span className="nr-image-missing">Immagine non leggibile{alt ? `: ${alt}` : ''}</span>;
+  return <>
+    <img src={src} alt={alt || 'Immagine senza descrizione'} onError={() => setUnreadable(true)} draggable={false} decoding="async" />
+    {figure && alt && <span className="nr-caption" aria-hidden="true">{alt}</span>}
+  </>;
+}
+
 function Segment({ segment, text, image, figure }: { segment: ReaderSegment; text: string; image: ReaderImage | undefined; figure: boolean }) {
   const decorations = {
     'data-o': segment.start, 'data-e': segment.end,
@@ -75,13 +95,14 @@ function Segment({ segment, text, image, figure }: { segment: ReaderSegment; tex
     'data-marked': segment.marked || undefined,
   };
   if (!segment.image) return <span className="nr-seg" {...decorations}>{text.slice(segment.start, segment.end)}</span>;
+  const status = image?.ocr && recognitionLabels[image.ocr];
   return (
     <span className="nr-seg nr-image" data-img="" role="button" tabIndex={0} data-testid={`notebook-reader-image-${segment.start}`}
-      aria-label={`Seleziona immagine: ${image?.alt || 'senza descrizione'}`} {...decorations}>
+      aria-label={`Seleziona immagine: ${image?.alt || 'senza descrizione'}${status ? `. ${status}` : ''}`} {...decorations}>
       {image?.src
-        ? <img src={image.src} alt={image.alt || 'Immagine senza descrizione'} draggable={false} decoding="async" />
+        ? <Picture src={image.src} alt={image.alt} figure={figure} />
         : <span className="nr-image-missing">{image?.alt ? `[Immagine: ${image.alt}]` : '[Immagine]'}</span>}
-      {figure && image?.src && image.alt && <span className="nr-caption" aria-hidden="true">{image.alt}</span>}
+      {status && <span className="nr-caption nr-recognition" aria-hidden="true">{status}</span>}
     </span>
   );
 }
@@ -110,7 +131,7 @@ function BlockView({ block, plan, text, images }: { block: ReaderBlock; plan: Re
 const Block = memo(BlockView, (before, after) => before.block === after.block && before.text === after.text && before.images === after.images
   && before.plan.signature === after.plan.signature);
 
-export function NotebookReader({ document: source, marks, links, focus, focusRequest, onChat, onAsk, onExplain, onChange }: NotebookReaderProps) {
+export function NotebookReader({ document: source, marks, links, focus, focusRequest, reattach, onChat, onAsk, onExplain, onChange }: NotebookReaderProps) {
   const { text } = source;
   const id = useId().replaceAll(':', '');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -125,6 +146,8 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
   const focusPanelRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
   const revealRef = useRef<ReaderSpan | null>(null);
+  const previousVersion = useRef(source.version);
+  const reattachingId = reattach?.mark.markId;
 
   const [panel, setPanel] = useState<Panel>({ mode: 'closed' });
   const [busy, setBusy] = useState<string | null>(null);
@@ -160,6 +183,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
   const quote = (span: ReaderSpan) => excerpt(passageText(text, images, span), 90);
 
   function show(next: Panel) {
+    if (reattach && next.mode === 'selection') setBanner(null);
     setFailure(null);
     setPreview(null);
     setPanel(next);
@@ -249,6 +273,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     const observer = new ResizeObserver(() => onResize(root.clientWidth));
     observer.observe(root);
     observer.observe(content);
+    if (scrollRef.current) observer.observe(scrollRef.current);
     const pointer = window.matchMedia('(pointer: coarse)');
     const coarseChange = () => setCoarse(pointer.matches);
     coarseChange();
@@ -259,15 +284,22 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     };
   }, []);
 
-  useEffect(() => {
+  const resetPassage = useEffectEvent(() => {
+    // Saving a clipping into the page we are reading advances its version. Keep the receipt, not any old selection.
+    if (panel.mode === 'done' && panel.action === 'appunti') return;
+    show('draft' in panel && panel.draft.trim() ? { mode: 'stale', span: panel.span, draft: panel.draft } : { mode: 'closed' });
+  });
+  useLayoutEffect(() => {
     revealRef.current = null;
-    setBanner(null);
-    setFailure(null);
-    setPreview(null);
-    setPanel((current) => 'draft' in current && current.draft.trim()
-      ? { mode: 'stale', span: current.span, draft: current.draft }
-      : { mode: 'closed' });
-  }, [source.sourceId, source.version]);
+    const changed = previousVersion.current !== source.version;
+    previousVersion.current = source.version;
+    setBanner(reattachingId && changed ? 'Gli Appunti sono cambiati. Seleziona di nuovo il passaggio.' : null);
+    if (reattachingId) {
+      window.getSelection()?.removeAllRanges();
+      textRef.current?.focus();
+    }
+    resetPassage();
+  }, [source.sourceId, source.version, reattachingId]);
 
   useLayoutEffect(() => {
     if (!focus) { revealRef.current = null; return; }
@@ -282,7 +314,8 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     setAnnouncement(`Passaggio mostrato nel testo: ${quote(focusSpan)}`);
   }, [focus, focusSpan, focusRequest]);
 
-  const pending = panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'remove' ? panel.span : null;
+  const pending = panel.mode === 'note' || panel.mode === 'editNote' || panel.mode === 'remove'
+    || (panel.mode === 'selection' && reattach) ? panel.span : null;
   useLayoutEffect(() => {
     const content = contentRef.current;
     if (!content) return;
@@ -290,7 +323,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     setOverlays(wanted.flatMap(([kind, span]) => (span ? [{ kind, rects: passageRects(runs(), content, span) }] : [])));
   }, [focusSpan, pending, preview, layout, body]);
 
-  const docked = narrow || coarse || panel.mode === 'done' || panel.mode === 'stale';
+  const docked = narrow || coarse || !!reattach || panel.mode === 'done' || panel.mode === 'stale';
   useLayoutEffect(() => {
     const element = panelRef.current;
     const scroller = scrollRef.current;
@@ -329,10 +362,13 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
     try {
       const message = await work();
       window.getSelection()?.removeAllRanges();
-      show({ mode: 'done', span, text: message ?? success, offerExplain });
+      show({ mode: 'done', action: key, span, text: message ?? success, offerExplain });
       if (keyboard) focusPanelRef.current = true;
     } catch (error) {
-      setFailure({ text: error instanceof Error && error.message.trim() ? error.message : FAILED, retry: () => void run(key, span, work, success, offerExplain) });
+      const text = error instanceof TypeError && key === 'reattach'
+        ? 'Connessione interrotta. Riprova per verificare il collegamento.'
+        : error instanceof Error && error.message.trim() ? error.message : FAILED;
+      setFailure({ text, retry: () => void run(key, span, work, success, offerExplain) });
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -341,7 +377,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
 
   const hasText = (span: ReaderSpan) => /[^\s\uFFFC]/u.test(text.slice(span.start, span.end));
   const mark = (span: ReaderSpan, kind: NotebookMark['kind'], success: string, note?: string) =>
-    run(kind, span, () => onChange({ action: 'mark', passage: passage(span), kind, ...(note === undefined ? {} : { note }) }), success, kind !== 'note');
+    run(kind, span, () => onChange({ action: 'mark', passage: passage(span), kind, ...(note === undefined ? {} : { note }) }), success, kind !== 'note' && hasText(span));
 
   function startExplain(span: ReaderSpan) {
     window.getSelection()?.removeAllRanges();
@@ -390,7 +426,8 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
       return;
     }
     if (event.target !== event.currentTarget) return;
-    if (event.key === 'Enter' && (panel.mode !== 'closed' || readSelection())) {
+    if (event.key === 'Enter') {
+      if ((panel.mode === 'selection' || panel.mode === 'closed') && !readSelection()) return;
       event.preventDefault();
       focusPanelRef.current = true;
       openerRef.current = textRef.current;
@@ -513,8 +550,13 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         })}
         {items.links.map((link) => (
           <li key={link.linkId} className="nr-item" onMouseEnter={() => setPreview({ start: link.start, end: link.end })} onMouseLeave={() => setPreview(null)}>
-            <p className="nr-item-head"><span className="nr-kind" data-kind="message">{link.clipped ? source.format === 'link' ? 'Link salvato' : 'Ritaglio dal Tutor' : link.author === 'tutor' ? 'Tutor' : 'Tu'}</span><span className="nr-message">{excerpt(link.message, 160)}</span></p>
-            <button type="button" className="small" data-testid="notebook-reader-open-message" onClick={() => onChat(link)}>
+            <p className="nr-item-head" id={`${id}-message-${link.linkId}`}>
+              <span className="nr-kind" data-kind="message">{linkOrigin(link, source.format)} · messaggio {link.seq}</span>
+              <span className="nr-message">{excerpt(link.message, 160)}</span>
+              {link.note && <span>Nota personale: {excerpt(link.note, 160)}</span>}
+            </p>
+            <button type="button" className="small" data-testid="notebook-reader-open-message" aria-describedby={`${id}-message-${link.linkId}`}
+              onClick={() => { close(false); onChat(link); }}>
               <Icon name="chat" />Apri nella conversazione
             </button>
           </li>
@@ -544,19 +586,33 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         </div>;
       case 'selection': {
         const span = panel.span;
+        if (reattach) {
+          const { markId, version: expectedVersion } = reattach.mark;
+          const before = text.slice(Math.max(0, span.start - 40), span.start).toWellFormed().split('\n\n').at(-1);
+          const after = text.slice(span.end, span.end + 40).toWellFormed().trimStart().split('\n\n')[0];
+          return <div className="nr-row nr-target">
+            <p id={`${id}-target`}>Nuovo punto: {before?.replaceAll('\uFFFC', '[immagine]')}<strong>«{quote(span)}»</strong> {after?.replaceAll('\uFFFC', '[immagine]')}</p>
+            {!failure && <button type="button" className="primary" aria-describedby={`${id}-target`} disabled={!!busy} {...busyProps('reattach')}
+              onClick={() => void run('reattach', span, () => onChange({ action: 'reattach', markId, expectedVersion, passage: passage(span) }), 'Passaggio ricollegato.')}>
+              Collega qui
+            </button>}
+          </div>;
+        }
         const readable = hasText(span);
+        const image = !readable && span.end === span.start + 1 ? images.get(span.start) : undefined;
+        const question = image?.ocrEnd ? trimPassage(text, span.end, Math.min(image.ocrEnd, span.end + 1100)) ?? span : span;
         return <>
           <div role="toolbar" aria-label="Azioni sul passaggio selezionato" className="nr-actions">
             <button type="button" {...busyProps('highlight')} onClick={() => void mark(span, 'highlight', 'Passaggio evidenziato.')}><Glyph name="highlight" />Evidenzia</button>
             <button type="button" {...busyProps('underline')} onClick={() => void mark(span, 'underline', 'Passaggio sottolineato.')}><Glyph name="underline" />Sottolinea</button>
             <button type="button" data-testid="notebook-reader-annotate" onClick={() => { focusPanelRef.current = true; show({ mode: 'note', span, draft: '' }); }}><Glyph name="note" />Annota</button>
-            {readable && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(span), text.slice(span.start, span.end)), 'Passaggio inviato al Tutor.')}>
+            {(readable || image?.src) && <button type="button" {...busyProps('ask')} onClick={() => void run('ask', span, () => onAsk(passage(question), text.slice(question.start, question.end)), 'Passaggio inviato al Tutor.')}>
               <Icon name="chat" />Chiedi al Tutor
             </button>}
             <button type="button" {...busyProps('appunti')} onClick={() => void run('appunti', span, () => onChange({ action: 'append', markdown: quoteMarkdown(source, images, span) }), 'Passaggio aggiunto agli Appunti.')}>
               <Glyph name="appunti" />Salva in Appunti
             </button>
-            {readable && <button type="button" data-testid="notebook-reader-explain" onClick={() => startExplain(span)}><Glyph name="explain" />A parole tue</button>}
+            {readable && <button type="button" aria-haspopup="dialog" data-testid="notebook-reader-explain" onClick={() => startExplain(span)}><Glyph name="explain" />A parole tue</button>}
           </div>
           {itemsList(span, null)}
         </>;
@@ -597,7 +653,7 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
         const current = panel;
         return <div className="nr-row nr-done">
           <p role="status">{current.text}</p>
-          {current.offerExplain && hasText(current.span) && <button type="button" className="small ghost" data-testid="notebook-reader-explain-after" onClick={() => startExplain(current.span)}>
+          {current.offerExplain && <button type="button" className="small ghost" aria-haspopup="dialog" data-testid="notebook-reader-explain-after" onClick={() => startExplain(current.span)}>
             <Glyph name="explain" />Spiegalo a parole tue
           </button>}
           <button type="button" className="icon-button" aria-label="Chiudi" data-testid="notebook-reader-close" onClick={() => close(true)}><Icon name="x" /></button>
@@ -620,10 +676,18 @@ export function NotebookReader({ document: source, marks, links, focus, focusReq
 
   return (
     <div ref={rootRef} className="notebook-reader" data-narrow={narrow || undefined}>
+      {reattach && <div className="nr-reattach" data-testid="notebook-reattach">
+        <div className="nr-row">
+          <strong id={`${id}-instruction`}>{/\S/.test(text) ? 'Seleziona il nuovo passaggio' : 'Aggiungi un passaggio agli Appunti per ricollegare il segno.'}</strong>
+          <button type="button" className="ghost" disabled={!!busy} data-testid="notebook-cancel-reattach" onClick={reattach.cancel}>Annulla</button>
+        </div>
+        <p>{KIND_LABEL[reattach.mark.kind]} su <q>{reattach.mark.quote.replaceAll('\uFFFC', '[immagine]')}</q>{reattach.mark.note && <> · {reattach.mark.note}</>}</p>
+      </div>}
       <div ref={scrollRef} className="nr-scroll" onWheel={() => { revealRef.current = null; }} onTouchStart={() => { revealRef.current = null; }}
         onKeyDown={(event) => { if (event.key !== 'Enter') revealRef.current = null; }}>
         <div ref={contentRef} className="nr-content">
-          <article ref={textRef} className="nr-text" tabIndex={0} aria-label={`Testo di «${source.title}»`} aria-describedby={`${id}-keys`}
+          <article ref={textRef} className="nr-text" tabIndex={0} aria-label={`Testo di «${source.title}»`}
+            aria-describedby={reattach ? `${id}-instruction ${id}-keys` : `${id}-keys`}
             data-testid="notebook-reader-text" onKeyDown={textKeyDown} onClick={textClick}
             onPointerDown={(event) => { if (event.pointerType !== 'touch') pointerRef.current = true; revealRef.current = null; }}
             onMouseOver={(event) => markerHover(event, true)} onMouseOut={(event) => markerHover(event, false)}

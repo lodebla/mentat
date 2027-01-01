@@ -68,7 +68,7 @@ async function insertNotebookCopy(client: PoolClient, projectId: string, copy: N
   const sourceId = randomUUID();
   await client.query(`INSERT INTO notebook_sources (id, project_id, title, format, url, body, images, created_at)
     VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, $7)`, [sourceId, projectId, copy.title, copy.format, copy.url, copy.text, now]);
-  const chunks = notebookChunks(copy.text, copy.title);
+  const chunks = notebookChunks({ text: copy.text, title: copy.title, images: [] });
   if (chunks.length) await client.query(`INSERT INTO notebook_chunks (source_id, from_offset, to_offset, body, terms)
     SELECT $1, c.start, c."end", c.body, to_tsvector('simple', c.words)
     FROM jsonb_to_recordset($2::jsonb) c(start integer, "end" integer, body text, words text)`, [sourceId, JSON.stringify(chunks)]);

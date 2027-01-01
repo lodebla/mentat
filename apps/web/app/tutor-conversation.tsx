@@ -73,7 +73,7 @@ function docked(log: HTMLElement): boolean {
 }
 
 function showEnd(log: HTMLElement | null, conversation: HTMLElement | null): void {
-  if (!log) return;
+  if (!log || log.hasAttribute('data-notebook-anchor')) return;
   if (docked(log)) log.scrollTop = log.scrollHeight;
   else conversation?.scrollIntoView({ block: 'end' });
 }
