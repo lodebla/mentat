@@ -234,15 +234,30 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** False if a requested credential no longer matches. Neither history nor the active role changes in that case. */
 export async function saveModelConfiguration(
   pool: Pool,
   configuration: ModelConfigurationRecord,
   createdByAccountId: string | null,
   now: Date,
-): Promise<void> {
+): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Match and lock the exact links before publishing the role. An endpoint can be
+    // replaced between rendering the editor (or CLI selection) and this transaction.
+    const { provider, endpointCredentialId, apiKeyCredentialId } = configuration;
+    if (endpointCredentialId || apiKeyCredentialId) {
+      const links = await client.query<{ id: string }>(
+        `SELECT id FROM secret_credentials WHERE owner_kind = 'instance' AND active AND provider = $1
+           AND ((kind = 'provider_endpoint' AND id = $2) OR (kind = 'provider_api_key' AND id = $3)) FOR SHARE`,
+        [provider, endpointCredentialId, apiKeyCredentialId],
+      );
+      if (links.rows.length !== (endpointCredentialId && apiKeyCredentialId ? 2 : 1)) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+    }
     await client.query(
       `INSERT INTO model_configurations
          (model_config_id, role, provider, api, access_mode, model, endpoint_credential_id, api_key_credential_id,
@@ -271,6 +286,7 @@ export async function saveModelConfiguration(
       [configuration.role, configuration.modelConfigId, now],
     );
     await client.query('COMMIT');
+    return true;
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;

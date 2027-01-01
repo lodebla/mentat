@@ -24,12 +24,6 @@ import {
 import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
 import type { WebRuntime } from './runtime';
 
-interface InstanceCredentialMetadata {
-  readonly credentialId: string;
-  readonly kind: 'provider_api_key' | 'provider_endpoint' | string;
-  readonly provider: string;
-}
-
 export class ModelRequestError extends Error {
   constructor(
     readonly code: 'invalid_request' | 'credential_missing' | 'configuration_missing' | 'verification_active' | 'verification_missing' | 'project_missing',
@@ -57,20 +51,6 @@ function assertCompatibleConfiguration(input: ModelConfigurationRequest): void {
     throw new ModelRequestError('invalid_request', 'Local endpoints cannot link an API key credential.', 400);
   }
 }
-
-function validateCredentialLink(
-  credentials: readonly InstanceCredentialMetadata[],
-  credentialId: string | null,
-  kind: 'provider_api_key' | 'provider_endpoint',
-  provider: string,
-): void {
-  if (!credentialId) return;
-  const credential = credentials.find((candidate) => candidate.credentialId === credentialId);
-  if (!credential || credential.kind !== kind || credential.provider !== provider) {
-    throw new ModelRequestError('credential_missing', 'The linked provider credential is unavailable or has a different provider.', 409);
-  }
-}
-
 export async function saveProviderModelConfiguration(
   runtime: WebRuntime,
   input: unknown,
@@ -81,13 +61,12 @@ export async function saveProviderModelConfiguration(
   }
   const request = input as ModelConfigurationRequest;
   assertCompatibleConfiguration(request);
-  const credentials = await runtime.vault.listInstanceCredentials();
-  validateCredentialLink(credentials, request.endpointCredentialId, 'provider_endpoint', request.provider);
-  validateCredentialLink(credentials, request.apiKeyCredentialId, 'provider_api_key', request.provider);
 
   const configuration = createImmutableModelConfiguration(request);
   const createdAt = runtime.clock.now();
-  await saveModelConfiguration(runtime.database.pool, configuration, accountId, createdAt);
+  if (!await saveModelConfiguration(runtime.database.pool, configuration, accountId, createdAt)) {
+    throw new ModelRequestError('credential_missing', 'The linked provider credential is unavailable or has a different provider.', 409);
+  }
   return {
     modelConfigId: configuration.modelConfigId,
     role: configuration.role,

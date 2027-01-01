@@ -34,7 +34,7 @@ export interface WorkerCredentialVault {
   oauthCredentialOwner(accountId: string, provider: string): Promise<string | null>;
   readSecret(
     input:
-      | { readonly ownerKind: 'instance'; readonly credentialId: string }
+      | { readonly ownerKind: 'instance'; readonly credentialId: string; readonly endpointCredentialId?: string | null }
       | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly credentialId: string },
   ): Promise<string | null>;
   store(input: CredentialWrite): Promise<unknown>;
@@ -119,7 +119,9 @@ export async function readProviderSecrets(
     : undefined;
   if (configuration.apiKeyCredentialId && (!keyCredential || keyCredential.kind !== 'provider_api_key' || keyCredential.provider !== configuration.provider)) throw new TypeError('The linked provider API key must be reconnected.');
   const endpoint = endpointCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: endpointCredential.credentialId }) : null;
-  let apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
+  let apiKey = keyCredential ? await vault.readSecret({
+    ownerKind: 'instance', credentialId: keyCredential.credentialId, endpointCredentialId: configuration.endpointCredentialId,
+  }) : null;
   if ((endpointCredential && !endpoint) || (keyCredential && !apiKey)) throw new TypeError('The linked provider credential must be reconnected.');
 
   if (configuration.accessMode === 'subscription') {

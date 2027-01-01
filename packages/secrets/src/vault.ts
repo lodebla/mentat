@@ -53,7 +53,7 @@ export type CredentialWrite =
   | { readonly ownerKind: 'account'; readonly kind: 'git_token'; readonly accountId: string; readonly sourceId: string; readonly origin: string; readonly token: string };
 
 export type CredentialRead =
-  | { readonly ownerKind: 'instance'; readonly credentialId: string }
+  | { readonly ownerKind: 'instance'; readonly credentialId: string; readonly endpointCredentialId?: string | null }
   | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly credentialId: string }
   | {
       readonly ownerKind: 'account';
@@ -360,9 +360,15 @@ export class CredentialVault {
           [oldEndpointId],
         );
         for (const row of configurations.rows) {
+          // A different server must not inherit an API key. Keep the immutable
+          // record for history, but wait for an explicit new pairing for this role.
+          if (row.api_key_credential_id) {
+            await client.query('DELETE FROM model_role_configurations WHERE role = $1', [row.role]);
+            continue;
+          }
           const configuration = createImmutableModelConfiguration({
             role: row.role, provider: row.provider, api: row.api, accessMode: row.access_mode,
-            model: row.model, endpointCredentialId: id, apiKeyCredentialId: row.api_key_credential_id,
+            model: row.model, endpointCredentialId: id, apiKeyCredentialId: null,
             parameters: row.parameters,
           } as ModelConfigurationRequest);
           await client.query(
@@ -405,6 +411,13 @@ export class CredentialVault {
       if (input.ownerKind === 'account' && input.kind === 'git_token') {
         scopeFilter = `AND source_id = $${values.length + 1} AND source_origin = $${values.length + 2}`;
         values.push(input.sourceId, normalizeGitOrigin(input.origin));
+      }
+      if (input.ownerKind === 'instance' && input.endpointCredentialId) {
+        // A pinned request may outlive its endpoint. Never give it a replacement key.
+        scopeFilter = `AND kind = 'provider_api_key' AND active AND EXISTS (
+          SELECT 1 FROM secret_credentials e WHERE e.id = $3 AND e.kind = 'provider_endpoint'
+            AND e.provider = secret_credentials.provider AND e.active FOR SHARE)`;
+        values.push(input.endpointCredentialId);
       }
       const result = await client.query<CredentialRow>(
         `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext

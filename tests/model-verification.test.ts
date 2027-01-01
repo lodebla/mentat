@@ -806,15 +806,41 @@ describe('tracked provider model verification', () => {
     const before = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
     const oldEndpoint = before.find((entry) => entry.kind === 'provider_endpoint');
     if (!oldEndpoint) throw new Error('Missing original endpoint.');
+    const client = apiClient();
+    const provider = 'openai-compatible';
+    const key = await client.saveInstanceCredential({ kind: 'provider_api_key', provider, value: 'first-test-key' });
+    const keyed = {
+      role: 'roadmap_generator', provider, api: 'openai-completions', accessMode: 'api_key',
+      endpointCredentialId: oldEndpoint.credentialId, apiKeyCredentialId: key.credentialId,
+      model: 'local-test-model', parameters: {},
+    } as const;
+    const previous = await client.configureModel(keyed);
     await environment.runCli([
       'credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin',
     ], `${providerAddress}/replacement\n`);
     const after = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
     const newEndpoint = after.find((entry) => entry.kind === 'provider_endpoint');
     expect(newEndpoint?.credentialId).not.toBe(oldEndpoint.credentialId);
-    const active = (await apiClient().listModelConfigurations()).find((entry) => entry.role === 'artifact_generator');
+    if (!newEndpoint) throw new Error('Missing replacement endpoint.');
+    const roles = await client.listModelConfigurations();
+    const active = roles.find((entry) => entry.role === 'artifact_generator');
     expect(active?.modelConfigId).not.toBe(original.modelConfigId);
     expect(active?.verificationStatus).toBe('experimental');
+    expect(roles.some((entry) => entry.role === keyed.role)).toBe(false);
+    await expect(client.configureModel(keyed)).rejects.toMatchObject({ code: 'credential_missing' });
+
+    const newKey = await client.saveInstanceCredential({ kind: 'provider_api_key', provider, value: 'second-test-key' });
+    const calls = providerRequests.length;
+    const stale = await client.verifyModel({ role: keyed.role, approved: true, modelConfigId: previous.modelConfigId });
+    await eventually(() => getSnapshot(stale.verificationId), (value) => value.status === 'configuration_error',
+      'An old verification must not send the replacement key to the previous endpoint.');
+    expect(providerRequests).toHaveLength(calls);
+
+    const linked = await client.configureModel({ ...keyed, endpointCredentialId: newEndpoint.credentialId, apiKeyCredentialId: newKey.credentialId });
+    expect(linked.modelConfigId).not.toBe(previous.modelConfigId);
+    expect((await client.listModelConfigurations()).find((entry) => entry.role === keyed.role)).toMatchObject({
+      modelConfigId: linked.modelConfigId, verificationStatus: 'experimental', reverificationRequired: true,
+    });
   }, 120_000);
 
   it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {

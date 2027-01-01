@@ -44,25 +44,12 @@ function assertConfiguration(input: unknown): asserts input is ModelConfiguratio
   if (configuration.accessMode === 'api_key' && !configuration.apiKeyCredentialId) throw new Error('API-key configurations require a credential ID.');
 }
 
-function assertCredentialLink(
-  credentials: readonly { credentialId: string; kind: string; provider: string }[],
-  credentialId: string | null,
-  kind: 'provider_api_key' | 'provider_endpoint',
-  provider: string,
-): void {
-  if (!credentialId) return;
-  const credential = credentials.find((item) => item.credentialId === credentialId);
-  if (!credential || credential.kind !== kind || credential.provider !== provider) {
-    throw new Error(`Credential ${credentialId} is unavailable or does not match ${provider}.`);
-  }
-}
-
-async function withDatabase<T>(run: (pool: ReturnType<typeof createDatabase>['pool'], vault: CredentialVault) => Promise<T>): Promise<T> {
+async function withDatabase<T>(run: (pool: ReturnType<typeof createDatabase>['pool']) => Promise<T>): Promise<T> {
   const database = createDatabase();
   const vault = new CredentialVault(database.pool);
   try {
     await vault.initialize();
-    return await run(database.pool, vault);
+    return await run(database.pool);
   } finally {
     await database.pool.end();
   }
@@ -89,13 +76,12 @@ async function listModels(): Promise<void> {
 async function configureModel(json: string): Promise<void> {
   const input: unknown = JSON.parse(json);
   assertConfiguration(input);
-  await withDatabase(async (pool, vault) => {
-    const credentials = await vault.listInstanceCredentials();
-    assertCredentialLink(credentials, input.endpointCredentialId, 'provider_endpoint', input.provider);
-    assertCredentialLink(credentials, input.apiKeyCredentialId, 'provider_api_key', input.provider);
+  await withDatabase(async (pool) => {
     const configuration = createImmutableModelConfiguration(input);
     const savedAt = now();
-    await saveModelConfiguration(pool, configuration, null, savedAt);
+    if (!await saveModelConfiguration(pool, configuration, null, savedAt)) {
+      throw new Error('A provider credential is unavailable or has changed. Check the instance credentials and choose again.');
+    }
     console.log(JSON.stringify({ modelConfigId: configuration.modelConfigId, role: configuration.role, status: 'experimental', createdAt: savedAt.toISOString() }));
   });
 }

@@ -20,9 +20,15 @@ export const ProviderApiSchema = Type.Union([
   Type.Literal('anthropic-messages'),
 ]);
 
+// TypeBox checks strings with a JS pattern. Accept surrogate pairs, never half a code point,
+// control characters, invisible separators or direction overrides inside a model id.
+export const ProviderModelIdSchema = Type.String({
+  minLength: 1, maxLength: 160,
+  pattern: '^(?:[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b\\u202a-\\u202e\\u2066-\\u2069\\ud800-\\udfff]|[\\ud800-\\udbff][\\udc00-\\udfff])+$',
+});
 const ModelConfigurationCommonProperties = {
   role: ProviderRoleSchema,
-  model: Type.String({ minLength: 1, maxLength: 160 }),
+  model: ProviderModelIdSchema,
   parameters: Type.Object({
     reasoningEffort: Type.Optional(Type.Union([
       Type.Literal('minimal'),

@@ -47,6 +47,10 @@ describe('provider verification contracts', () => {
 
     expect(Value.Check(ModelConfigurationRequestSchema, configuration)).toBe(true);
     expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, apiKey: 'not-public' })).toBe(false);
+    for (const model of ['a\0b', 'half\ud800', 'ab\u202ecd', 'x\u200by', '  ', 'a'.repeat(161)]) {
+      expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, model })).toBe(false);
+    }
+    expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, model: 'lab/\u{20BB7}-v2:8b' })).toBe(true);
   });
   it('accepts ChatGPT subscription configurations only on OpenAI Responses', () => {
     const configuration = {
