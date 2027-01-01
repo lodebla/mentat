@@ -8,10 +8,12 @@ import { readProjectMemoryPolicy } from './memory-policies';
 
 type Queryable = Pool | PoolClient;
 type Observations = Awaited<ReturnType<typeof readMemoryObservations>>;
-type Link = { evidence_id: string; target_id: string; target_revision: string; deferred_until: string | null; deferred_policy: MemorySchedulerPolicy | null } & (
-    | { criterion: string; assessed_level: 2 | 3; met: boolean }
-    | { criterion: null; assessed_level: null; met: null }
-  );
+interface LinkRow {
+  evidence_id: string; target_id: string; target_revision: string; deferred_until: string | null; deferred_policy: MemorySchedulerPolicy | null;
+  criterion: string | null; assessed_level: 2 | 3 | null; met: boolean | null;
+}
+/** A link names its criterion, level and outcome together, or none of them. */
+type Link = LinkRow & ({ criterion: string; assessed_level: 2 | 3; met: boolean } | { criterion: null; assessed_level: null; met: null });
 const key = (id: string, revision: string) => `${id}\0${revision}`;
 const HOUR = 3_600_000;
 
@@ -76,12 +78,12 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     const formats = new Set(samples.map((sample) => sample.mode));
     for (const mode of formats) fits.set(mode, await fitPersonalMemory(samples, mode, baseline));
   }
-  const links = (await db.query<Link>(`SELECT c.evidence_id,c.target_id,l.target_revision,l.criterion_id AS criterion,l.assessed_level,c.met,
+  const links = (await db.query<LinkRow>(`SELECT c.evidence_id,c.target_id,l.target_revision,l.criterion_id AS criterion,l.assessed_level,c.met,
       m.memory->>'dueAt' AS deferred_until,m.policy AS deferred_policy
     FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id
     LEFT JOIN target_memory_states m ON $2 AND m.project_id=l.project_id AND m.target_id=l.target_id AND m.target_revision=l.target_revision
       AND m.memory->>'deferralEvidenceId'=c.evidence_id::text
-    WHERE l.project_id=$1 ORDER BY l.target_id`, [projectId, report])).rows;
+    WHERE l.project_id=$1 ORDER BY l.target_id`, [projectId, report])).rows as Link[];
   const byAnswer = new Map<string, Link[]>();
   for (const link of links) {
     const group = byAnswer.get(link.evidence_id);

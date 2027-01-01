@@ -1,0 +1,25 @@
+[
+  {
+    "model": "Riserva",
+    "broken": [
+      {
+        "name": "riserva per le prove in selectQuestion",
+        "replace": "\\E i \\in Trainable(chat) \\ Reserved :",
+        "with": "\\E i \\in Trainable(chat) :",
+        "violates": "Invariant LastGradedKept is violated"
+      },
+      {
+        "name": "etichetta di allenamento alla risposta",
+        "replace": "    /\\ practiced' = practiced \\cup {p.item}\n",
+        "with": "    /\\ practiced' = practiced\n",
+        "violates": "Invariant SolutionNeverGraded is violated"
+      },
+      {
+        "name": "blocco del progetto",
+        "replace": "    /\\ lock = 0\n    /\\ lock' = tab\n",
+        "with": "    /\\ lock' = tab\n",
+        "violates": "Invariant LastGradedKept is violated"
+      }
+    ]
+  }
+]
