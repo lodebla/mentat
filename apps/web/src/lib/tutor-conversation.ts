@@ -16,7 +16,8 @@ import { CHECK_INVITATION, checkForReturn, type ReturnCheck } from './exercise-c
 import { readConfirmedComparison, readNodeEvidence, type Comparison } from './node-evidence';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readPretest, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
-import { canReuseLibraryArtifact, copyFromLibrary, listLibraryArtifacts } from '@mentat/db';
+import { canReuseLibraryArtifact, copyFromLibrary } from '@mentat/db';
+import { lockTurnLibrary, turnLibrary } from './turn-library';
 import { tutorPluginTools } from '@mentat/llm';
 import { accountNow, chatSectionIdle, exerciseCommentState, readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput, takeProviderSimulation } from '@mentat/db';
 import { notebookTurnImages } from '@mentat/db';
@@ -44,10 +45,15 @@ async function withoutInactiveSources<T>(pool: Pool, projectId: string, value: T
 const NOTEBOOK_READ_SOURCE = 'quaderno:i documenti e gli appunti';
 type SocraticHelp = { conceptId: string | null; questionSeq?: number };
 /** An action ready to be written: `check` is the one check Mentat confirmed on the error of a graded exercise, in place of the proposal of the model. */
-type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySuggestion; socratic?: SocraticHelp; check?: ConfirmedCheck };
+type DeliveredAction = TutorAgentAction & WebRead & { studySuggestion?: StudySuggestion; socratic?: SocraticHelp; check?: ConfirmedCheck; libraryGrants?: string[] };
 
 /** `node_id`: the session's node; for a `preparation` session, which has none, {@link PREPARATION_CONCEPT_ID}, the concept its actions name. */
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review' | 'preparation'; exercise_id: string | null; trigger_key: string | null; activity_technique: StudyTechnique | null; teach_back_entry_id: string | null; example_entry_id: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+
+/** Only an ordinary study turn may be shown the library. Its answer carries the permissions it read under, an empty list when none. */
+function mayReadLibrary(turn: TutorTurn): boolean {
+  return turn.kind === 'study' && !turn.exercise_id && !turn.teach_back_entry_id && !turn.example_entry_id;
+}
 
 function withoutErrorCheck(action: TutorAgentAction): TutorAgentAction {
   if (action.action !== 'explain' || !('errorCheck' in action.args)) return action;
@@ -378,10 +384,9 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
     const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : comment ? 'exercise_comment' : 'study';
     const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id, conceptId: turn.node_id, labsEnabled, excludePredictions: mode === 'exercise_comment' };
-    const mayUseLibrary = turn.kind === 'study' && !turn.exercise_id && !explainAgain;
-    let library: Awaited<ReturnType<typeof listLibraryArtifacts>> = [];
+    const library = mayReadLibrary(turn) && !explainAgain ? await turnLibrary(pool, artifactScope) : null;
     const context = () => ({ ...turnContext, ...(web?.targets.length ? { paroleWeb: web.terms } : {}),
-      ...(library.length ? { libreria: library.slice(0, 5) } : {}), ...(confirmedReads.length ? { confirmedReads } : {}) });
+      ...(library?.inUse ? { libreria: library.prompt } : {}), ...(confirmedReads.length ? { confirmedReads } : {}) });
     // The history tools are the Tutor's alone: no generator registry carries them. A study chat's Tutor may also open another node (ONECHAT).
     const movable = turn.kind === 'study' && !explainAgain && !activity;
     const plugins = movable && !turn.exercise_id && !rephrase ? tutorPluginTools() : null;
@@ -418,8 +423,8 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
         return recordRead(`artefatti:${conceptId}`, async () => {
           if (!roadmap?.concepts.some(({ id }) => id === conceptId)) return [];
           const local = await listReusableTutorArtifacts(pool, { ...artifactScope, conceptId });
-          if (conceptId !== turn.node_id || !library.length) return local;
-          return [...library, ...local];
+          if (conceptId !== turn.node_id || !library?.inUse) return local;
+          return [...library.read(), ...local];
         }, false);
       },
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
@@ -460,9 +465,9 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
         return 'Le simulazioni non sono configurate. Usa un blocco del catalogo o spiega a parole.';
       }
       if ('artifact' in args && 'artifactId' in args.artifact) {
-        const scope = { ...artifactScope, conceptId: args.conceptId };
+        const scope = { ...artifactScope, conceptId: args.conceptId, targetIds: args.targetIds ?? [] };
         if (!await canReuseTutorArtifact(pool, scope, args.artifact)
-          && (!library.length || args.conceptId !== turn.node_id || !await canReuseLibraryArtifact(pool, scope, args.artifact))) return ARTIFACT_NOT_REUSABLE;
+          && (!library?.inUse || args.conceptId !== turn.node_id || !await canReuseLibraryArtifact(pool, { ...scope, grantIds: library.grants }, args.artifact))) return ARTIFACT_NOT_REUSABLE;
       }
       const resolved = await repository.resolveReferences(args);
       if (resolved.error) return resolved.error;
@@ -500,17 +505,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     return {
       notebookSelections: taken.filter((message) => message.from_notebook).map((message) => message.id),
       mode, guidance, notebookReads, get webRead() { return webRead; },
-      library: mayUseLibrary ? {
-        load: async () => { library = await listLibraryArtifacts(pool, artifactScope); },
-        // The current agent loop already holds serialized messages. Never send them again with a withdrawn summary.
-        assertAllowed: async () => {
-          if (!library.length) return;
-          const allowed = await listLibraryArtifacts(pool, artifactScope);
-          if (library.some((pin) => !allowed.some((now) => pin.artifactId === now.artifactId && pin.version === now.version && pin.objective === now.objective))) {
-            throw new Error('Artifact library access changed.');
-          }
-        },
-      } : null,
+      library,
       confirmCheck: (args: ExplainArgs): ConfirmedCheck | undefined => {
         if (!exercise || args.conceptId !== turn.node_id || rephrase || explainAgain) return undefined;
         const fallback = checkForReturn(exercise, { trigger: returnKind, hasQuestion: !!args.question || !!questions.open }, args.errorCheck);
@@ -634,6 +629,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
   let partialSaveTimer: NodeJS.Timeout | undefined;
   let configurationPending = true;
+  let libraryChanged = false;
   const cancellation = new AbortController();
   let checkingCancellation = false;
   const checkCancellation = async () => {
@@ -657,7 +653,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   try {
     const request = await readTutorRequest(pool, turnId, turn);
     if ('local' in request) {
-      outcome = await completeTutorTurn(runtime, turnId, turn, request.local);
+      outcome = await completeTutorTurn(runtime, turnId, turn, { ...request.local, libraryGrants: [] });
       return;
     }
     // The current configuration of the Tutor, with a shared lock that keeps it and its endpoint unchanged until the model has answered:
@@ -680,6 +676,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const prepared = await prepareTutorInput(runtime, turnId, turn, cancellation, request.teachBack);
     const { guidance, notebookReads, agent, mode } = prepared;
     const context = request.socratic ? { socratic: request.socratic } : guidance ? { studySuggestion: guidance.suggestion } : {};
+    // A recovered answer without this proof predates it: the library may have been shown.
+    const proof = () => mayReadLibrary(turn) ? { libraryGrants: prepared.library?.grants ?? [] } : {};
     const illustratedSelections: NotebookHit[] = [];
     const notebookPictures = async () => {
       illustratedSelections.length = 0;
@@ -711,7 +709,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let partialSave = Promise.resolve();
     let partialSaveError: unknown;
     const savePartialText = () => {
-      if (guidance?.suggestion.experimentId) return; // Hold the entire reply until consent is checked under the project lock.
+      if (guidance?.suggestion.experimentId || prepared.library?.inUse) return; // Hold the entire reply until consent and library are checked under the project lock.
       partialSave = partialSave.then(async () => {
         const text = partialText;
         if (!attemptId || !text || text === persistedText) return;
@@ -736,14 +734,20 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length,
       correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
-      fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
+      fetch: async (...args: Parameters<typeof fetch>) => {
+        // The agent can hold serialized messages across tools and corrections. Check at the transport boundary.
+        if (prepared.library?.inUse && !await prepared.library.current()) {
+          libraryChanged = true;
+          throw new Error('Artifact library access changed.');
+        }
+        return (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args);
+      }, onInvocationStart: async () => {
       await requireActiveTurn(pool, turnId);
       if ((turn.teach_back_entry_id || turn.example_entry_id) && await blocksStudyHelp(pool, turn.project_id, turn.session_id)) {
         throw new Error('Tutor turn was superseded.');
       }
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
       if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId) throw new Error('Tutor configuration changed.');
-      await prepared.library?.assertAllowed();
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();
@@ -772,7 +776,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       let output: DeliveredAction | null = null;
       if (!failed && accepted && accepted !== 'read') {
         confirmedCheck = accepted.action === 'explain' ? prepared.confirmCheck?.(accepted.args) : undefined;
-        output = { ...withoutErrorCheck(accepted), ...prepared.webRead, ...context, ...(confirmedCheck ? { check: confirmedCheck } : {}) };
+        output = { ...withoutErrorCheck(accepted), ...prepared.webRead, ...context, ...(confirmedCheck ? { check: confirmedCheck } : {}), ...proof() };
       }
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
@@ -817,12 +821,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       try {
         promptPending = true;
         notebookReads.length = 0;
-        await prepared.library?.load();
+        if (history.length) await prepared.library?.restart();
         action = await invoke();
         break;
       } catch (error) {
         cancellation.signal.throwIfAborted();
-        if (!(error instanceof TutorProviderError)) throw error;
+        if (libraryChanged || !(error instanceof TutorProviderError)) throw error;
         const next = decideNextInvocation('tutor', history, limits.tutorCorrections);
         if (next.action !== 'send') throw error;
         if (next.reason === 'after_rejection') {
@@ -837,11 +841,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
     }
     await releaseDisclosure();
-    outcome = await completeTutorTurn(runtime, turnId, turn, { ...withoutErrorCheck(action), ...prepared.webRead, ...context, ...(confirmedCheck ? { check: confirmedCheck } : {}) });
+    outcome = await completeTutorTurn(runtime, turnId, turn, { ...withoutErrorCheck(action), ...prepared.webRead, ...context, ...(confirmedCheck ? { check: confirmedCheck } : {}), ...proof() });
   } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
-    await failTutorTurn(runtime, turnId, turn, configurationPending ? configurationUnavailability(error) : null);
+    await failTutorTurn(runtime, turnId, turn, libraryChanged ? 'library_changed' : configurationPending ? configurationUnavailability(error) : null);
   } finally {
     await releaseDisclosure();
     clearInterval(partialSaveTimer);
@@ -938,12 +942,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
     let preparationWorkId: string | null = null;
     try {
       await client.query('BEGIN');
-      if (action.action === 'artifact' && 'artifactId' in action.args.artifact) {
-        // Destination and possible origin use the same order as library changes and erasures. A busy origin is not a revoked pin.
-        await client.query(`SELECT id FROM projects WHERE account_id=$1 AND (id=$2 OR id=(
-          SELECT source_project_id FROM artifact_library WHERE id=$3 AND account_id=$1)) ORDER BY id FOR NO KEY UPDATE`,
-        [turn.account_id,turn.project_id,action.args.artifact.artifactId]);
-      }
+      const grants = action.libraryGrants;
+      const permitted = !mayReadLibrary(turn) || await lockTurnLibrary(client, {
+        accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN),
+      }, grants);
       const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
       const open = await client.query("SELECT 1 FROM tutor_turns WHERE id=$1 AND status='running'", [turnId]);
       if (!open.rowCount) { await client.query('COMMIT'); return 'superseded'; }
@@ -954,6 +956,13 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       await client.query('SELECT 1 FROM accounts WHERE id=$1 FOR SHARE', [turn.account_id]);
       const closing = await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id=$1', [turn.account_id]);
       if (closing.rowCount) { await client.query('COMMIT'); return 'held'; }
+      if (!permitted) {
+        // Even plain text can quote a library summary. Do not retain it for recovery or publish any part of the action.
+        await client.query('UPDATE provider_attempts SET raw_output=NULL, partial_text=NULL WHERE tutor_turn_id=$1', [turnId]);
+        await markTutorTurnFailed(client, runtime, turnId, turn, 'library_changed');
+        await client.query('COMMIT');
+        return 'superseded';
+      }
       if (action.studySuggestion?.experimentId) {
         // A new opt-in has a fresh experiment id. Unrelated preferences (such as
         // waiting practice) do not revoke or pause the comparison.
@@ -1078,8 +1087,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         if (action.action === 'artifact') {
           const { artifact } = action.args;
           if ('artifactId' in artifact) {
-            const scope = { ...artifactEntry, conceptId: action.args.conceptId, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN) };
-            if (turn.kind !== 'study' || turn.exercise_id || scope.conceptId !== turn.node_id || !await copyFromLibrary(client, scope, artifact)) {
+            const scope = { ...artifactEntry, conceptId: action.args.conceptId, targetIds: covered, labsEnabled: Boolean(process.env.MENTAT_LAB_ORIGIN) };
+            if (!grants?.length || !mayReadLibrary(turn) || scope.conceptId !== turn.node_id
+              || !await copyFromLibrary(client, { ...scope, grantIds: grants }, artifact)) {
               await reuseTutorArtifact(client, scope, entryId, artifact);
             }
           } else if ('goal' in artifact) {

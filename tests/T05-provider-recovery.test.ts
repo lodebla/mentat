@@ -450,7 +450,7 @@ describe('T05 provider recovery through the public API', () => {
       release.resolve();
       await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output)
         .toEqual(teachBack ? { action: 'explain', args: { conceptId: 'node-a', intent: role, presentation: { message: feedback }, ...(role === 'critico' ? { criticMove: explanation.kind } : {}) } }
-          : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version } });
+          : { action: 'ask', args: ask.args, studySuggestion: { ...unassignedSuggestion, technique, version: coach.version }, libraryGrants: [] });
       if (mode === 'spiega') {
         const { rows } = await database.pool.query('SELECT trace FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId]);
         const trace: { kind: string; text: string }[] = rows[0].trace;

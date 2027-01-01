@@ -91,6 +91,22 @@ describe('Libreria privata degli artefatti', () => {
     await change(p1.projectId, { type: 'remove', id: item.id, version: item.version });
   }, 120_000);
 
+  it('conferma solo il titolo effettivamente salvato anche con due comandi concorrenti', async () => {
+    const block = blockOf(await p1.send('Confronto.', artifactAnswer('Due opzioni.', compareWith('Conferma'))));
+    const titles = ['Rischio di perdita', 'Durata della conferma'];
+    const pair = await Promise.allSettled(titles.map((title) => change(p1.projectId, save(block, { title }))));
+    const [item] = (await library(p1.projectId)).entries;
+    expect(pair.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+    expect(item!.title).toBe(titles[pair.findIndex((outcome) => outcome.status === 'fulfilled')]);
+    expect(pair.find((outcome) => outcome.status === 'rejected')).toMatchObject({
+      reason: { status: 409, details: { conflictType: 'library_item_exists' } },
+    });
+    await change(p1.projectId, save(block, { title: ` ${item!.title} `, language: 'IT' }));
+    expect((await library(p1.projectId)).entries).toEqual([item]);
+    await change(p1.projectId, save(block, { title: 'Rischio', language: 'it-CH' }));
+    expect((await library(p1.projectId)).entries.map((row) => row.language).sort()).toEqual(['it', 'it-ch']);
+  }, 120_000);
+
   it('rende il contenuto disponibile al Tutor di un altro progetto solo dopo il collegamento esplicito, e solo per quel concetto, come copia locale indipendente', async () => {
     const marker = 'LIBRERIA-REUSE';
     const { block: source, item } = await savedBlock(stepsWith(marker), 'Passi da riusare');
@@ -215,6 +231,51 @@ describe('Libreria privata degli artefatti', () => {
     expect((await library(p1.projectId)).entries.some((candidate) => candidate.id === item.id)).toBe(false);
   }, 120_000);
 
+  it('limita la copertura agli obiettivi collegati alla stessa voce e i giudizi al progetto che ha ricevuto la copia', async () => {
+    const { item } = await savedBlock(stepsWith('Conferma'), 'Decisione a quorum');
+    const other = await savedBlock(compareWith('Tempi'), 'Tempi di risposta');
+    const target = { targetId: 'a2', targetRevision: '1' };
+    const vote = { type: 'feedback', id: item.id, version: item.version, useful: true } as const;
+    await rejected(change(p1.projectId, vote), 409);
+    await rejected(change(p2.projectId, vote), 409);
+    await change(p2.projectId, link(item));
+    await change(p2.projectId, link(other.item, 'link', target));
+    await rejected(change(p2.projectId, vote), 409);
+    const claim = (targetIds: string[]) => {
+      const answer = reuse('Riprendiamo i passaggi.', item);
+      return { ...answer, args: { ...answer.args, targetIds } };
+    };
+    const db = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      const coverage = async () => (await db.query(`SELECT covered_target_ids FROM tutor_entries
+        WHERE project_id=$1 AND author='tutor' ORDER BY seq DESC LIMIT 1`, [p2.projectId])).rows[0].covered_target_ids;
+      for (const ids of [['a2'], ['a1', 'a2']]) {
+        const answer = await p2.send('Rivediamo la regola.', claim(ids), explainAnswer('Serve un altro esempio.'));
+        expect(answer.text).toBe('Serve un altro esempio.');
+        expect(await coverage()).toEqual([]);
+      }
+      expect(await entry(p2.projectId, item.id)).toMatchObject({ uses: 0, useful: 0 });
+      await change(p2.projectId, link(item, 'link', target));
+      const from = study.requests.length;
+      const shown = await p2.send('E ora?', claim(['a1', 'a2']));
+      expect(blockOf(shown)).toMatchObject({ type: 'steps', libraryCopy: true });
+      expect(await coverage()).toEqual(['a1', 'a2']);
+      expect(study.requests).toHaveLength(from + 1);
+      const prompt = study.requests[from]!.replaceAll('\\"', '"');
+      for (const id of ['a1', 'a2']) expect(prompt).toContain(`"targetId":"${id}"`);
+      await change(p2.projectId, link(item, 'unlink', target));
+      await change(p2.projectId, link(item, 'unlink'));
+      expect(await entry(p2.projectId, item.id)).toMatchObject({ bindings: [], usedHere: true });
+      expect(await entry(p1.projectId, item.id)).not.toHaveProperty('usedHere');
+      await rejected(change(p1.projectId, vote), 409);
+      await rejected(change(p2.projectId, { ...vote, id: other.item.id }), 409);
+      await change(p2.projectId, vote);
+      expect(await entry(p1.projectId, item.id)).toMatchObject({ uses: 1, useful: 1 });
+      await change(p2.projectId, { ...vote, useful: false });
+      expect(await entry(p1.projectId, item.id)).toMatchObject({ uses: 1, useful: 0 });
+    } finally { await db.end(); }
+  }, 120_000);
+
   it('non reinvia un riassunto ritirato tra due richieste né ne conserva il testo nella traccia', async () => {
     const marker = 'LIBRERIA-PRIMA-DEL-429';
     const { item } = await savedBlock(stepsWith(marker), 'Prima del rifiuto');
@@ -235,6 +296,60 @@ describe('Libreria privata degli artefatti', () => {
       expect(trace.rows).toHaveLength(2);
       expect(JSON.stringify(trace.rows)).not.toContain(marker);
     } finally { await pool.end(); }
+  }, 120_000);
+
+  it.each(['spiegazione', 'copia', 'lettura'])('interrompe il vecchio turno anche dopo aver ricollegato la stessa voce: %s', async (kind) => {
+    const { item } = await savedBlock(stepsWith('RIFERIMENTO-RITIRATO'), 'Da riconsiderare');
+    const expired = 'Risposta preparata prima della revoca.';
+    await change(p2.projectId, link(item));
+    const held = Promise.withResolvers<void>();
+    const start = study.requests.length;
+    try {
+      const answer = kind === 'lettura' ? listArtifacts('a') : kind === 'copia' ? reuse(expired, item) : explainAnswer(expired);
+      await p2.begin('Riprendi la regola.', { ...answer, hold: held.promise });
+      await expect.poll(() => study.requests[start]).toContain(item.id);
+      await change(p2.projectId, link(item, 'unlink'));
+      await change(p2.projectId, link(item));
+    } finally { held.resolve(); }
+    const chat = async () => (await study.client.getProject(p2.projectId)).conversation!;
+    await expect.poll(async () => (await chat()).status, { timeout: 20_000 }).toBe('failed');
+    const failed = await chat();
+    expect(failed.message).toContain('libreria');
+    expect(failed.entries.some((e) => e.text === expired)).toBe(false);
+    expect(study.requests).toHaveLength(start + 1);
+    expect((await entry(p2.projectId, item.id))!.uses).toBe(0);
+    const pool = createDatabase(study.environment.databaseUrl).pool;
+    try {
+      const rows = await pool.query('SELECT raw_output,partial_text,trace FROM provider_attempts WHERE tutor_turn_id=$1', [failed.turnId]);
+      expect(JSON.stringify(rows.rows)).not.toContain(expired);
+    } finally { await pool.end(); }
+    expect(blockOf(await p2.send('Riproviamo.', reuse('Ecco una nuova copia.', item)))).toMatchObject({ libraryCopy: true });
+  }, 120_000);
+
+  it('dopo un 429 conserva solo il collegamento ininterrotto e non accredita quello ricreato', async () => {
+    const { item } = await savedBlock(stepsWith('REPLICA-CONFERMATA'), 'Regola di conferma');
+    await change(p2.projectId, link(item));
+    await change(p2.projectId, link(item, 'link', { targetId: 'a2', targetRevision: '1' }));
+    const claim = (target: string) => {
+      const copy = reuse(`Esempio per ${target}.`, item);
+      return { ...copy, args: { ...copy.args, targetIds: [target] } };
+    };
+    const held = Promise.withResolvers<void>();
+    const start = study.requests.length;
+    const pending = p2.send('Quale regola?', { ...explainAnswer('Non inviata.'), rateLimited: true, hold: held.promise }, claim('a1'), claim('a2'));
+    try {
+      await expect.poll(() => study.requests[start]).toContain(item.id);
+      await change(p2.projectId, link(item, 'unlink'));
+      await change(p2.projectId, link(item));
+    } finally { held.resolve(); }
+    const answer = await pending;
+    expect(answer.text).toBe('Esempio per a2.');
+    expect(blockOf(answer)).toMatchObject({ libraryCopy: true });
+    const retry = study.requests[start + 1]!.replaceAll('\\"', '"');
+    expect(retry).toContain('REPLICA-CONFERMATA');
+    expect(retry).not.toContain('"objective":"Alfa 1"');
+    expect(retry).toContain('"objective":"Alfa 2"');
+    expect((await entry(p2.projectId, item.id))!.uses).toBe(1);
   }, 120_000);
 
   it('non offre una previsione se si cancella la chat con la sola scelta; le revisioni restano distinte', async () => {

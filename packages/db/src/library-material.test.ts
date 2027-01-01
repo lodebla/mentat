@@ -115,3 +115,35 @@ it('refuses material that is not portable', async () => {
   expect(await loadLibraryMaterial(pool, { ...source, artifactId: hidden, artifactVersion: 1 }))
     .toEqual({ type: 'predict', summary: 'Blocco predict', question: 'Che succede?', options: ['A', 'B'], reveal: { text: 'B', visuals: [] } });
 });
+
+it('accepts a published coding plan but rejects private nested fields and incomplete plans', async () => {
+  const source = await project(randomUUID());
+  const file = { path: 'start.js', content: 'export const x = 1;' };
+  const check = { name: 'Valore', source: 'return x === 1;' };
+  const stage = { task: 'Definisci x', hint: 'Usa una costante', tests: [check] };
+  const plan = { type: 'coding', objective: 'Dichiarare una costante', entry: file.path, files: [file], stages: [stage] };
+  const read = async (content: unknown) => loadLibraryMaterial(pool, {
+    ...source, artifactId: await block(source, 'coding', content), artifactVersion: 1,
+  });
+  expect(await read(plan)).toMatchObject({ type: 'coding', plan });
+  expect(await read({ ...plan, files: [{ ...file, draft: 'privato' }] })).toBeNull();
+  expect(await read({ ...plan, stages: [{ ...stage, answer: 'mia risposta' }] })).toBeNull();
+  expect(await read({ ...plan, stages: [{ ...stage, tests: [{ ...check, attachmentId: randomUUID() }] }] })).toBeNull();
+  expect(await read({ type: 'coding', objective: 'Nessun file' })).toBeNull();
+});
+
+it('rejects external data and unknown chart control fields, including inside a step', async () => {
+  const source = await project(randomUUID());
+  const artifactId = await block(source, 'steps', { steps: [{ text: 'Sposta il cursore' }] });
+  const chart = await visual(source, { blockId: artifactId, stepIndex: 0 });
+  const slider = { kind: 'slider', name: 'x', min: 0, max: 10, step: 1, initial: 5 };
+  const read = () => loadLibraryMaterial(pool, { ...source, artifactId, artifactVersion: 1 });
+  await pool.query(`UPDATE static_artifacts SET type='interactive_chart',controls=$2::jsonb,sampled_states=3 WHERE id=$1`,
+    [chart, JSON.stringify([slider])]);
+  expect(await read()).toMatchObject({ steps: [{ visuals: [{ controls: [slider] }] }] });
+  await pool.query('UPDATE static_artifacts SET controls=$2::jsonb WHERE id=$1', [chart, JSON.stringify([{ ...slider, answer: 9 }])]);
+  expect(await read()).toBeNull();
+  await pool.query(`UPDATE static_artifacts SET controls=$2::jsonb,data_source=$3::jsonb,data_retrieved_at=now(),data_sha256=repeat('a',64) WHERE id=$1`,
+    [chart, JSON.stringify([slider]), JSON.stringify({ url: 'https://example.test/data' })]);
+  expect(await read()).toBeNull();
+});

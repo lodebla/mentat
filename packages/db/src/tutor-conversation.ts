@@ -368,9 +368,11 @@ export async function readConversation(client: Queryable, projectId: string, req
       ? `Quota del tuo abbonamento esaurita: si rinnova ${failure.completed_at && failure.retry_after_ms ? `alle ${new Date(failure.completed_at.getTime() + failure.retry_after_ms).toISOString()}` : 'più tardi'}`
       : failure?.unavailability === 'provider_busy'
         ? 'Il provider è ancora occupato. Riprova più tardi'
-        : failure?.unavailability
-          ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
-          : 'Il Tutor non è riuscito a rispondere';
+        : failure?.unavailability === 'library_changed'
+          ? 'La libreria è cambiata. Ho interrotto la risposta. Riprova con i collegamenti attuali'
+          : failure?.unavailability
+            ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
+            : 'Il Tutor non è riuscito a rispondere';
   // «Verifica questo obiettivo» also holds a project with no active chat, even after the answer.
   const behindExercise = await exerciseInFlight(client, projectId, sessionId);
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };

@@ -12,6 +12,7 @@
   "dependencies": {
     "@mentat/contract": "workspace:*",
     "@mentat/engine": "workspace:*",
+    "@sinclair/typebox": "0.34.52",
     "pg": "8.23.1"
   }
 }

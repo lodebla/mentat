@@ -1,14 +1,23 @@
 import { test, expect } from './support/audited-test';
 import { studyEvidence } from './support/study-evidence';
-import { artifactAnswer, openStudy, startProvider } from './support/fixtb-study';
+import { artifactAnswer, createStudyProject, explainAnswer, openStudy, startProvider } from './support/fixtb-study';
 
 test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non cancella la chat', async ({ page }, info) => {
   test.setTimeout(155_000);
   const shot = studyEvidence(page, info);
-  const provider = await startProvider(() => artifactAnswer('Due modi di replicare una scrittura.', {
+  const answer = artifactAnswer('Due modi di replicare una scrittura.', {
     type: 'compare', alternatives: ['Sincrona', 'Asincrona'], criteria: ['Conferma', 'Rischio di perdita'],
     cells: [['Dopo la replica', 'Subito'], ['Minore', 'Maggiore']],
-  }));
+  });
+  const release = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  let waiting = false;
+  const provider = await startProvider((kind, body) => {
+    if (!waiting || kind !== 'tutor') return answer;
+    requests.push(body);
+    if (requests.length === 1) return { ...explainAnswer('Risposta precedente.'), hold: release.promise };
+    return explainAnswer('Ripartiamo dalla tua domanda.');
+  });
   try {
     await page.setViewportSize({ width: 1360, height: 900 });
     const chat = await openStudy(page, provider, { email: 'library@example.test', topic: 'Replica dei dati' });
@@ -23,7 +32,7 @@ test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non
     await save.click();
     const dialog = page.getByRole('dialog', { name: 'Salva in libreria' });
     const submit = dialog.getByRole('button', { name: 'Salva', exact: true });
-    await dialog.getByLabel('Titolo').fill('Replica sincrona o asincrona');
+    await dialog.getByLabel('Titolo').fill('Priorità: replica sincrona o asincrona');
     await expect(submit).toBeDisabled();
     await dialog.getByRole('checkbox').check();
     await dialog.getByLabel('Lingua').fill('non valida');
@@ -35,16 +44,25 @@ test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non
     await dialog.getByRole('button', { name: 'Chiudi' }).click();
     await expect(save).toBeFocused();
     await library.click();
-    const heading = shelf.getByRole('heading', { name: 'Replica sincrona o asincrona' });
+    const heading = shelf.getByRole('heading', { name: 'Priorità: replica sincrona o asincrona' });
     await expect(heading).toBeVisible();
     await shelf.getByRole('searchbox').fill('diagramma');
     await expect(heading).toHaveCount(0);
+    await expect(shelf.getByText(/Nessun artefatto/)).toBeVisible();
+    await shelf.getByRole('button', { name: 'Azzera filtri' }).click();
+    await expect(shelf.getByRole('searchbox')).toBeFocused();
+    await shelf.getByRole('searchbox').fill('DATI  priorita   confronto');
+    await shelf.getByRole('combobox', { name: 'Lingua' }).selectOption('it');
+    await expect(heading).toBeVisible();
+    await expect(shelf.getByText('Replica dei dati (questo progetto)')).toBeVisible();
+    await expect(shelf.getByText(/Versione 1/)).toBeVisible();
     await shelf.getByRole('searchbox').fill('REPLICA');
     await expect(heading).toBeVisible();
     await shelf.getByText('Dettagli', { exact: true }).click();
     await expect(shelf.getByText('Replica dei dati (questo progetto)')).toBeVisible();
     await shot('scheda');
     await page.setViewportSize({ width: 390, height: 844 });
+    expect(await shelf.evaluate((d) => d.scrollWidth <= d.clientWidth + 1)).toBe(true);
     await shelf.getByText('Dettagli', { exact: true }).click();
     await shelf.getByRole('button', { name: 'Rimuovi dalla libreria…' }).click();
     const remove = shelf.getByRole('button', { name: 'Rimuovi', exact: true });
@@ -54,6 +72,56 @@ test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non
     await shot('rimozione-telefono');
     await shelf.getByRole('button', { name: 'Annulla' }).click();
     await expect(heading).toBeVisible();
+    await page.keyboard.press('Escape');
+    const origin = page.url();
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.getByTestId('nav-new-project').click();
+    await createStudyProject(page, provider, { topic: 'Scritture distribuite' });
+    await library.click();
+    const item = shelf.getByRole('listitem').filter({ hasText: 'Priorità: replica sincrona o asincrona' });
+    const choose = item.getByRole('combobox', { name: 'Collega all’obiettivo' });
+    const link = item.getByRole('button', { name: 'Collega', exact: true });
+    await expect(link).toBeDisabled();
+    await choose.selectOption('a2');
+    await expect(item.getByText('Alfa 2', { exact: true })).toBeVisible();
+    await link.click();
+    const second = item.getByRole('button', { name: /Scollega.*Alfa 2/ });
+    await expect(second).toBeVisible();
+    await expect(link).toBeDisabled();
+    await expect(item.getByText('Ti è stato utile?')).toHaveCount(0);
+    await choose.selectOption('a1');
+    await link.click();
+    const first = item.getByRole('button', { name: /Scollega.*Alfa 1/ });
+    await expect(first).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await second.scrollIntoViewIfNeeded();
+    await shot('due-obiettivi-telefono');
+    await second.click();
+    await expect(second).toHaveCount(0);
+    await expect(first).toBeVisible();
+    await page.keyboard.press('Escape');
+    waiting = true;
+    await chat.getByLabel('Messaggio al Tutor').fill('Quale regola si applica qui?');
+    await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+    await expect.poll(() => requests[0]?.replaceAll('\\"', '"')).toContain('"libreria":[');
+    await library.click();
+    await first.click();
+    await expect(first).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    release.resolve();
+    const retry = page.getByTestId('tutor-retry-turn');
+    await expect(chat.getByRole('alert').filter({ has: retry })).toContainText('La libreria è cambiata');
+    await expect(chat.getByText('Risposta precedente.')).toHaveCount(0);
+    await shot('revoca-in-attesa');
+    await retry.click();
+    await expect(chat.getByText('Ripartiamo dalla tua domanda.')).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.replaceAll('\\"', '"')).not.toContain('"libreria":[');
+    await expect(retry).toHaveCount(0);
+    await page.goto(origin);
+    await expect(save).toBeVisible();
+    await library.click();
+    await expect(heading).toBeVisible();
     await shelf.getByRole('button', { name: 'Rimuovi dalla libreria…' }).click();
     await remove.click();
     await expect(shelf.getByText('La libreria è vuota.', { exact: false })).toBeVisible();
@@ -61,5 +129,5 @@ test('la libreria si crea su scelta esplicita, si filtra anche su telefono e non
     await expect(chat.getByText('Dopo la replica', { exact: true })).toBeVisible();
     await expect(save).toBeVisible();
     await shot('origine-telefono');
-  } finally { await provider.close(); }
+  } finally { release.resolve(); await provider.close(); }
 });

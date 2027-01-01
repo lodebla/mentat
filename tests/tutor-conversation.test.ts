@@ -16,7 +16,7 @@ let baseUrl = '';
 let cookie = '';
 type ScriptedCall = { name: string; args: object };
 const ask: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Explore the scenario', presentation: { message: 'Che cosa proveresti per primo?' }, response: { kind: 'choice', options: ['A', 'B'] } } };
-const deliveredAsk = { action: 'ask', args: ask.args, studySuggestion: unassignedSuggestion };
+const deliveredAsk = { action: 'ask', args: ask.args, studySuggestion: unassignedSuggestion, libraryGrants: [] };
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void>; next?: { sent: () => void; release: Promise<void> } } | undefined;
