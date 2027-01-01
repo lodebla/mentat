@@ -150,19 +150,21 @@ function LabProgram({ artifact, projectId, visible }: { artifact: StaticArtifact
     if (sameValues(state.value, frameValues.current)) return;
     frameValues.current = state.value;
     if (phase === 'ready' || (phase === 'loading' && started.current)) dispatch({ type: 'start' });
-  }, [state.value, phase]);
+  }, [state.value, phase, readOnly]);
 
   const receive = useRef<(message: FrameMessage) => void>(() => undefined);
   receive.current = (message) => {
     if (message.type === 'height') { setHeight(message.value); return; }
     if (message.type !== 'interaction') { dispatch({ type: message.type, attempt }); return; }
     // The shell reports only trusted input events. Touching a range can change it without focusing the frame.
-    if (phase !== 'ready' || readOnly) return;
-    const current = state.current();
+    if (phase !== 'ready') return;
+    // Choices tried in a read-only view are never saved, but the frame must return to the saved ones afterwards.
+    const current = readOnly ? frameValues.current : state.current();
     if (current[message.name] === message.value) return;
     if (!Object.hasOwn(current, message.name) && Object.keys(current).length >= MAX_VALUES) { setCapped(true); return; }
     const next = { ...current, [message.name]: message.value };
     frameValues.current = next;
+    if (readOnly) return;
     setConflict(false);
     state.change(() => next);
   };
