@@ -36,6 +36,7 @@ test('la copia resta privata fino all’invio, esegue file e test isolati e si r
     await get('ask').click();
     await get('ask-question').fill('Qual è il file iniziale?');
     await get('ask-code').check();
+    await get('ask-output').check();
     await get('ask-submit').click();
     await expect(modal.getByLabel('Bozza per il Tutor')).toHaveValue(/File iniziale non modificato/);
     const preview = await modal.getByLabel('Bozza per il Tutor').inputValue();

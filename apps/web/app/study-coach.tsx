@@ -144,11 +144,11 @@ function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
   </>;
 }
 
-function ActivityChoice({ data, active, start, disabled }: {
+function ActivityChoice({ data, active, start, disabled, selected, setSelected }: {
   data: StudyCoachView; active: Active; start(technique: StudyActivity['technique']): void; disabled: boolean;
+  selected: StudyActivity['technique'] | undefined; setSelected(technique: StudyActivity['technique']): void;
 }) {
   const { recommendation } = active.guidance;
-  const [selected, setSelected] = useState<StudyActivity['technique']>();
   const technique = selected ?? recommendation.technique;
   const choice = data.strategies.find((one) => one.id === technique)!;
   const saved = data.preferences.technique;
@@ -183,6 +183,8 @@ function StudyForm({ data, save, busy, start, changed, fresh }: {
   const active = data.active;
   const [prefs, setPrefs] = useStudyDraft(data.preferences, data.version);
   const [checkIn, setCheckIn] = useStudyDraft(active?.checkIn, active?.version);
+  // The choice leaves the page while the results are read again. It must come back as the learner left it.
+  const [selected, setSelected] = useState<StudyActivity['technique']>();
   const chosen = data.strategies.find((one) => one.id === prefs.technique);
   return <>
     {active && checkIn && <>
@@ -194,7 +196,7 @@ function StudyForm({ data, save, busy, start, changed, fresh }: {
           <p><strong>{active.guidance.techniqueSource === 'experiment' ? 'Assegnazione del confronto' : 'Metodo in uso'} · {label(data, active.guidance.technique)}.</strong> {active.guidance.learnerSuggestion}</p>
         </details>
       </section>
-      {start && fresh && <ActivityChoice data={data} active={active} start={start} disabled={busy} />}
+      {start && fresh && <ActivityChoice data={data} active={active} start={start} disabled={busy} selected={selected} setSelected={setSelected} />}
       {changed && !busy && <p role="status">La chat è cambiata. Riapri il metodo di studio per scegliere una tecnica.</p>}
       <fieldset disabled={busy}><legend>Su questo argomento</legend>
         <label>Difficoltà prevista<select data-testid="study-difficulty" value={checkIn.predictedDifficulty ?? 0} onChange={(e) => setCheckIn({ ...checkIn, predictedDifficulty: Number(e.target.value) as 1 | 2 | 3 || null })}>

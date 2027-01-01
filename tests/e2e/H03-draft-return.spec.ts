@@ -7,9 +7,9 @@ const ask = (question: string) => ({ name: 'ask', args: { conceptId: 'a', intent
 test('una riformulazione dopo la nuova attività non decide la destinazione della bozza', async ({ page }) => {
   const first = 'Quanti lati ha il quadrato?';
   const second = 'Come cambia il perimetro se raddoppi il lato?';
-  const third = 'Quanto misura il suo contorno?';
+  const third = 'Raddoppia il lato e osserva il contorno.';
   const replies = [ask(first), ask(second), { name: 'explain', args: {
-    conceptId: 'a', intent: 'Riformulare', presentation: { message: third }, question: third,
+    conceptId: 'a', intent: 'Riformulare', presentation: { message: third },
   } }];
   const provider = await startProvider((kind) => kind === 'tutor' ? replies.shift() : undefined);
   try {

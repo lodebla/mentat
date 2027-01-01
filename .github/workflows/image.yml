@@ -1,0 +1,30 @@
+name: Image
+
+# The nightly image is built here, not on the host that serves it: `next build` needs more memory than that host can spare.
+# A green CI is still required before the image is used.
+on:
+  push:
+    branches: [nightly, 'nightly-*']
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # A batch merged without changes keeps its commit, and its image.
+      - run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then echo "Already published"; exit 0; fi
+          docker build --build-arg "MENTAT_SOURCE_COMMIT=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$IMAGE" .
+          docker push "$IMAGE"

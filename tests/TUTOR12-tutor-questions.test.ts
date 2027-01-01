@@ -451,8 +451,10 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     const original = (await client.getProject(id)).conversation!.entries.findLast((entry) => entry.author === 'tutor')!;
     await client.rephraseTutorEntry(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, entryId: original.entryId, choice: 'example', topic: 'perché passare alle subquery' });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Possiamo fare le subquery?' });
-    tutorScript.push({ ...openNode('subquery', 'Cambio per la riformulazione.', { learnerRequest: { quote: 'passare alle subquery' } }), when: '' });
-    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: '' });
+    tutorScript.push({ ...openNode('subquery', 'Cambio per la riformulazione.', { learnerRequest: { quote: 'passare alle subquery' } }), when: '' },
+      // The chosen form takes a turn of its own: the next message waits for the one after it.
+      { ...explain('basi', 'Un esempio sulle basi.'), when: '' });
+    tutorScript.push({ ...openNode('subquery', 'Passiamo alle subquery.', { learnerRequest: { quote: 'Possiamo fare le subquery?' } }), when: 'Possiamo fare le subquery?' });
     held.resolve();
     await expect.poll(() => chatNode(id, sessionId), { timeout: 120_000 }).toBe('subquery');
     await tutorTurnDone(client, id);
