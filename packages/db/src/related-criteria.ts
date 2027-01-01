@@ -34,8 +34,13 @@ export async function reviewTargetLinks(pool: Pool, input: { accountId: string; 
       WHERE p.id=$1 AND p.account_id=$2 AND r.status='approved' FOR UPDATE OF p`, [projectId,input.accountId])).rows[0]?.proposal;
     if (!roadmap || await isProjectArchived(client, projectId)) throw new Error('Progetto personale non disponibile.');
     if (input.confirmed) {
-      const links = await client.query(`SELECT work_id AS "workId",target_id AS "targetId",target_revision AS "targetRevision",
-        criterion_id AS "criterionId",assessed_level AS level,probability FROM study_target_links WHERE project_id=$1 ORDER BY work_id,target_id`, [projectId]);
+      const links = await client.query(`SELECT l.work_id AS "workId",l.target_id AS "targetId",l.target_revision AS "targetRevision",
+          l.criterion_id AS "criterionId",l.assessed_level AS level,l.probability,m.memory->>'dueAt' AS "deferredUntil"
+        FROM study_target_links l LEFT JOIN target_memory_states m ON m.project_id=l.project_id AND m.target_id=l.target_id
+          AND m.target_revision=l.target_revision AND (m.memory->>'dueAt')::timestamptz > $2
+          AND EXISTS (SELECT 1 FROM study_credits c WHERE c.work_id=l.work_id AND c.target_id=l.target_id
+            AND c.evidence_id::text=m.memory->>'deferralEvidenceId')
+        WHERE l.project_id=$1 ORDER BY l.work_id,l.target_id`, [projectId,input.now]);
       await client.query('COMMIT');
       return links.rows;
     }

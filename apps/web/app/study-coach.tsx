@@ -19,6 +19,22 @@ const percent = (value: number | null) => value === null ? '—' : `${Math.round
 const answerDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' });
 const resultLabel = { pass: 'Corretta', partial: 'Parziale', fail: 'Non corretta' };
 
+function DeferredReviews({ deferrals }: Pick<StudyCoachView, 'deferrals'>) {
+  if (!deferrals.length) return null;
+  return <section className="study-links" aria-labelledby="study-deferrals-title">
+    <h3 id="study-deferrals-title">Ripassi rinviati</h3>
+    {deferrals.map((entry) => <section key={entry.targetId}>
+      <h4>{entry.targetStatement}</h4>
+      <div>Prossimo ripasso: <strong><time dateTime={entry.dueAt}>{answerDate.format(new Date(entry.dueAt))}</time></strong></div>
+      <div>Prima: <time dateTime={entry.originalDueAt}>{answerDate.format(new Date(entry.originalDueAt))}</time></div>
+      <p>Potresti aver usato questo passaggio nella risposta del{' '}
+        <time dateTime={entry.answeredAt}>{answerDate.format(new Date(entry.answeredAt))}</time>:{' '}
+        {entry.sourceStatement ?? 'esercizio su una versione precedente'}</p>
+    </section>)}
+    <p>È un indizio senza voto. Al prossimo ripasso, prova a ricostruire il passaggio senza aiuti.</p>
+  </section>;
+}
+
 function LinkedResults({ links }: Pick<StudyCoachView, 'links'>) {
   if (!links.length) return <p>Nessun collegamento attivo per gli obiettivi attuali.</p>;
   const answers = new Map<string, typeof links>();
@@ -37,7 +53,7 @@ function LinkedResults({ links }: Pick<StudyCoachView, 'links'>) {
         <h4>{source.sourceStatement} · {resultLabel[source.sourceOutcome]}</h4>
         <ul>{group.map((link) => <li key={link.targetId}>
           {link.criterion === null
-            ? <><strong>Uso indiretto, senza voto</strong> · {link.extensionHours ? `ripasso rinviato di ${link.extensionHours} ore` : 'nessun rinvio attivo'}</>
+            ? <><strong>Uso indiretto, senza voto</strong> · {link.extensionHours ? `ripasso rinviato di ${link.extensionHours} ${link.extensionHours === 1 ? 'ora' : 'ore'}` : 'questa risposta non sposta il ripasso'}</>
             : <><strong>{link.outcome === 'pass' ? 'Dimostrato' : 'Da riprovare'}</strong> · {link.level === 2 ? 'Richiamo' : 'Applicazione'}</>}
           <div>{link.targetStatement}</div>
         </li>)}</ul>
@@ -76,10 +92,12 @@ function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
     </details>}
     <details><summary>Memoria e collegamenti</summary>
       {fresh && <>
+        <DeferredReviews deferrals={data.deferrals} />
         <p>I ripassi usano il calendario standard finché il tuo modello non prevede meglio i risultati su risposte escluse dalla stima.</p>
         {!data.memory.length && <p>Non hai ancora richiami misurati.</p>}
         {data.memory.map((fit) => <p key={fit.mode}><strong>{fit.mode === 'open_short' ? 'Risposta aperta' : 'Completamento'}</strong>
-          {' · '}{fit.status === 'improved' ? 'calendario personale' : fit.status === 'baseline' ? 'standard più affidabile' : 'campione insufficiente'}. Stima: {fit.training} casi. Verifica: {fit.validation} casi. Obiettivi: {fit.targets}.
+          {' · '}{fit.status === 'improved' ? 'calendario personale' : fit.status === 'baseline' ? 'standard più affidabile' : 'campione insufficiente'}.
+          {' '}Casi per la stima: {fit.training}. Casi di verifica: {fit.validation}. Obiettivi: {fit.targets}.
           {fit.baselineLoss !== null && fit.candidateLoss !== null && <> Errore medio (più basso è meglio): standard {fit.baselineLoss.toFixed(3)}, personale {fit.candidateLoss.toFixed(3)}.</>}</p>)}
         <LinkedResults links={data.links} />
       </>}

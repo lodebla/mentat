@@ -39,6 +39,8 @@ it('revocare il criterio non soddisfatto ripristina il rinvio valido e ritira il
     const report = await client.getStudyCoach(projectId);
     const hours = report.links.find((link) => link.sourceTargetId === 'a2')!.extensionHours;
     expect(hours).toBeGreaterThan(0);
+    const confirmed = JSON.parse(await environment.runCli(['target-links', 'confirmed', projectId]));
+    expect(confirmed).toEqual([expect.objectContaining({ targetId: 'a1', deferredUntil: report.deferrals[0]!.dueAt })]);
     const stored = await db.query(`SELECT memory FROM target_memory_states WHERE project_id=$1 AND target_id='a1'`, [projectId]);
     expect(stored.rows[0].memory.dueAt).toBe(new Date(Date.parse(memory.dueAt!) + hours * 3_600_000).toISOString());
   } finally { await db.end(); await close(); }

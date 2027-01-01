@@ -61,14 +61,14 @@ it('non cumula il rinvio, non modifica la stabilità, non prolunga un obiettivo 
     expect(hours).toBeGreaterThan(0);
     expect(adjusted).toMatchObject({ dueAt: new Date(Date.parse(baseline.dueAt) + hours * 3_600_000).toISOString(),
       stability: baseline.stability, supportEvidenceIds: baseline.supportEvidenceIds, lastMemoryReviewAt: baseline.lastMemoryReviewAt });
-    const report = await studyMemoryReport(db, projectId, targets);
-    expect(report.links.map((link) => link.extensionHours)).toEqual([0, hours]);
-    const revised = targets.map((target) => target.id === 'a1' ? { ...target, revision: '2', statement: 'Nuovo obiettivo' } : target);
-    expect((await studyMemoryReport(db, projectId, revised)).links).toEqual([]);
-    expect(report.memory).toMatchObject([{ mode: 'completion', status: 'insufficient' }]);
     // A real, saved deferral must move back too. Removing the first edge leaves the second one available, not two delays.
     await db.query(`INSERT INTO target_memory_states(project_id,target_id,target_revision,last_event_seq,memory,policy)
       VALUES ($1,'a1','1',1,$2,$3)`, [projectId,adjusted,policy]);
+    const report = await studyMemoryReport(db, projectId, targets, at(3));
+    expect(report.links.map((link) => link.extensionHours)).toEqual([0, hours]);
+    const revised = targets.map((target) => target.id === 'a1' ? { ...target, revision: '2', statement: 'Nuovo obiettivo' } : target);
+    expect((await studyMemoryReport(db, projectId, revised, at(3))).links).toEqual([]);
+    expect(report.memory).toMatchObject([{ mode: 'completion', status: 'insufficient' }]);
     const relations = (await db.query(`SELECT work_id FROM study_target_links WHERE project_id=$1 ORDER BY confirmed_at`, [projectId])).rows;
     const stored = async () => (await db.query(`SELECT memory FROM target_memory_states WHERE project_id=$1 AND target_id='a1'`, [projectId])).rows[0].memory;
     for (const { work_id: workId } of relations) {

@@ -143,8 +143,8 @@ export async function readStudyCoach(db: Queryable, input: { accountId: string; 
   const ctx = await context(db, input.projectId, input.accountId);
   if (!ctx || await isProjectArchived(db, input.projectId)) return;
   const { active, experiment } = await advise(db, input.projectId, ctx, input.now, false, false);
-  const { memory, links } = await studyMemoryReport(db, input.projectId, ctx.roadmap?.targets ?? []);
-  return { preferences: ctx.preferences, version: ctx.version, strategies, experiment, active, memory, links };
+  const report = await studyMemoryReport(db, input.projectId, ctx.roadmap?.targets ?? [], input.now);
+  return { preferences: ctx.preferences, version: ctx.version, strategies, experiment, active, ...report };
 }
 
 export async function teachingGuidance(db: Queryable, input: Scope & { now: Date; hint: boolean; activity?: StudyTechnique }) {
