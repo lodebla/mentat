@@ -414,6 +414,46 @@ describe('FIXT12: review findings on the context summaries, through ensureSummar
     expect([left?.id, right?.id]).toEqual([summaries.at(-1)!.id, summaries.at(-1)!.id]);
   }, 180_000);
 
+  it('cancelling while a continuity summary is being stored never lets the next caller fold its sources a second time', async () => {
+    const { projectId, sessionId, entries } = await conversation('Scrittura dopo interruzione', 1);
+    const { pool } = database;
+    const runtime = { pool, vault: new CredentialVault(pool), accountId, projectId, sessionId, now: () => new Date() };
+    const pause = await endLearningSession(pool, { accountId, projectId, sessionId, commandId: newCommandId(), expectedActivationVersion: 1, now: new Date() });
+    expect(pause.kind).toBe('completed');
+    // The provider has finished, but the project row prevents the summary transaction from committing yet.
+    const writer = await pool.connect();
+    const controller = new AbortController();
+    const calls = () => requests.summary.filter((body) => summaryInput(body).kind === 'continuity').length;
+    const before = calls();
+    let first: ReturnType<typeof settleContinuity> | undefined;
+    let next: ReturnType<typeof settleContinuity> | undefined;
+    try {
+      await writer.query('BEGIN');
+      const { rows: [blocker] } = await writer.query<{ pid: number }>('SELECT pg_backend_pid() AS pid FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+      const stalled = async () => (await pool.query(`SELECT 1 FROM pg_stat_activity
+        WHERE datname=current_database() AND wait_event_type='Lock' AND (wait_event='advisory' OR $1=ANY(pg_blocking_pids(pid)))`, [blocker!.pid])).rowCount;
+      first = settleContinuity({ ...runtime, signal: controller.signal });
+      await expect.poll(stalled, { timeout: 15_000 }).toBe(1);
+      controller.abort();
+      next = settleContinuity(runtime);
+      await expect.poll(stalled, { timeout: 15_000 }).toBe(2);
+      // A waiter can still cancel before the writer finishes. Its disconnected backend may remain blocked until then.
+      const waiter = new AbortController();
+      const cancelled = settleContinuity({ ...runtime, signal: waiter.signal });
+      await expect.poll(stalled, { timeout: 15_000 }).toBe(3);
+      waiter.abort();
+      await expect(cancelled).rejects.toThrow();
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+      await Promise.allSettled([first, next]);
+    }
+    const stored = await activeSummaries(projectId, 'continuity');
+    expect(stored.flatMap((row) => row.source_entry_ids)).toEqual(entries.map((entry) => entry.entryId));
+    expect(calls() - before).toBe(1);
+    expect((await next)?.id).toBe(stored[0]!.id);
+  }, 120_000);
+
   it('P1-1: concurrent summaries never wait for a connection while holding the lock of their scope', async () => {
     const [first, second] = [await conversation('Pool uno', 2), await conversation('Pool due', 2)];
     // Two connections: with a held lock connection and nested queries on the same pool, both generators would wait for one another.

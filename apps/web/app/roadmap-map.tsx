@@ -359,7 +359,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   // stream (`session_ended`), so every tab showing the session turns into the same card.
   const endCommand = useRef<EndSessionRequest>(undefined);
   const [leaveToEnd, setLeaveToEnd] = useState<string>();
-  const [closed, setClosed] = useState<SessionClosure>();
+  const [closedId, setClosedId] = useState<string>();
+  const closed = closedId ? closures.get(closedId) : undefined;
   const studied = useRef<{ readonly sessionId: string; readonly activationVersion: number }>(undefined);
   const todayRequested = useRef(false);
   // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
@@ -423,11 +424,23 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     const closure = closures.get(shown.sessionId);
     if (!closure || closure.activationVersion <= shown.activationVersion) return;
     studied.current = undefined;
+    endCommand.current = undefined;
+    setNextStatus({ busy: false, message: '' });
     setLeaveToEnd(undefined);
     setNextChoice(undefined);
-    setClosed(closure);
+    setClosedId(closure.sessionId);
     setView('closed');
   }, [closures, inNextChoice, view]);
+  // A closure describes one pause. A later activation of this chat supersedes it, even in a different tab.
+  useLayoutEffect(() => {
+    if (view !== 'closed' || !closed) return;
+    const session = snapshot.focus.sessions.find((item) => item.sessionId === closed.sessionId);
+    if (session && session.activationVersion <= closed.activationVersion) return;
+    setClosedId(undefined);
+    // Another chat may have been active in between. This tab saw the card, not that chat's read-only copy.
+    if (session?.status === 'active' && away) onFollow(false);
+    setView(session?.status === 'active' ? 'study' : 'project');
+  }, [away, closed, onFollow, snapshot.focus.sessions, view]);
   useEffect(() => {
     if (view !== 'project' || !todayRequested.current) return;
     todayRequested.current = false;

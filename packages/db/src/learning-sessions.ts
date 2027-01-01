@@ -91,7 +91,7 @@ export async function answerDontKnowForSwitch(
   return { workId: (await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: answerCause, answer: { kind: 'dont_know' }, now: input.now })).workId };
 }
 
-/** Suspends the session being left; its continuity summary is requested once. */
+/** One request per suspended chat. A second pause supersedes an in-flight request, even at the same clock time. */
 export async function suspendLearningSession(client: PoolClient, sessionId: string, projectId: string, now: Date): Promise<void> {
   await client.query(
     `UPDATE learning_sessions SET status = 'suspended', suspended_at = $2
@@ -99,7 +99,8 @@ export async function suspendLearningSession(client: PoolClient, sessionId: stri
     [sessionId, now],
   );
   await client.query(
-    'INSERT INTO continuity_summary_requests (session_id, project_id, requested_at) VALUES ($1, $2, $3) ON CONFLICT (session_id) DO NOTHING',
+    `INSERT INTO continuity_summary_requests (session_id, project_id, requested_at) VALUES ($1, $2, $3)
+     ON CONFLICT (session_id) DO UPDATE SET requested_at = EXCLUDED.requested_at, generation = continuity_summary_requests.generation + 1`,
     [sessionId, projectId, now],
   );
 }

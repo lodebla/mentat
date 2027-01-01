@@ -115,7 +115,7 @@ test('«Metti in pausa» dal menu ⋯ chiede la scelta sull’esercizio aperto e
     await expect(card.getByRole('heading', { name: 'Sessione su Join in pausa' })).toBeFocused();
     await expect(card.getByText('Spiegare le join esterne', { exact: false })).toBeVisible();
     await expect(card.getByRole('listitem').filter({ hasText: question }).first()).toBeVisible();
-    await expect(card.getByText('Le ritrovi la prossima volta, nella conversazione di questo nodo.')).toBeVisible();
+    await expect(card).toContainText('Mostra messaggi precedenti');
     await expect(card.getByText('Nessun ripasso pianificato per ora.')).toBeVisible();
     await expect(card).not.toContainText(/punteggio|punti|%|voto/i);
     await expect(card.getByRole('button', { name: 'Torna al progetto' })).toBeVisible();

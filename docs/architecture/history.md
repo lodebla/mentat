@@ -128,6 +128,9 @@ Con una prova senza risposta risponde 409 `exercise_answer_required`; solo `dont
 Valutazioni avviate e messaggi in coda restano alla sessione; la ripresa è il normale `activate_session` con `sessionId`.
 Come un `session_switched` che la lascia, `session_ended` conta come sospensione per gli «esiti da vedere»: una valutazione conclusa dopo la chiusura compare sul nodo finché la sessione non riprende.
 Il fatto `session_ended` porta la scheda di chiusura (target affrontati; «appreso» solo se appreso su un esercizio di questa sessione, e «valutazione in corso» prevale; domande aperte, prossima review), senza punteggi né evidenze; la UI la mostra dal flusso («Sessione su <tema> in pausa»).
+Se riapri la stessa chat da «Sessioni», anche le schede rimaste sulla chiusura tornano alla conversazione. Aprire un’altra chat dello stesso nodo non basta.
+Se una domanda non è nella pagina più recente, usa «Mostra messaggi precedenti» e poi «Rispondi». Alla pausa successiva non la trovi più tra le domande aperte se la risposta è confermata.
+Se rimetti in pausa la chat mentre il Tutor sta preparando il riassunto precedente, la nuova richiesta resta in attesa anche se la prima fallisce. Il riassunto successivo riparte dall’ultimo tratto già coperto, senza duplicare le voci, anche se interrompi il Tutor mentre salva il riassunto.
 Chiudere scheda o app non invia nulla.
 
 ## Navigazione della Roadmap

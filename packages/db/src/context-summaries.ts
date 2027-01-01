@@ -9,8 +9,8 @@ type Queryable = Pool | PoolClient;
 /**
  * Takes an advisory lock on a connection of its own, outside the pool, and returns what releases it (closing the connection frees
  * the lock even if the release is never reached). Whoever holds it keeps working with the pool, and whoever waits for it holds
- * no pooled connection. An aborted `signal` (the process shutting down) closes the connection: a wait for the lock ends with an error
- * and a held lock is freed, so the connection never keeps the process alive.
+ * no pooled connection. Cancellation interrupts acquisition, not ownership: even after the provider stops, a summary transaction
+ * may still be committing. The caller releases the lock in its finally block once the protected work has settled.
  */
 export async function lockOutsidePool(pool: Pool, key: string, signal?: AbortSignal): Promise<() => Promise<void>> {
   signal?.throwIfAborted();
@@ -21,15 +21,14 @@ export async function lockOutsidePool(pool: Pool, key: string, signal?: AbortSig
   try {
     await client.connect();
     await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [key]);
+    signal?.throwIfAborted();
   } catch (error) {
-    signal?.removeEventListener('abort', close);
     await client.end().catch(() => undefined);
     throw error;
-  }
-  return () => {
+  } finally {
     signal?.removeEventListener('abort', close);
-    return client.end().catch(() => undefined);
-  };
+  }
+  return () => client.end().catch(() => undefined);
 }
 
 export interface SummarySourceEntry extends CompactionEntry {

@@ -51,7 +51,7 @@ export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: {
     </li>)}</ul> : <p>In questa sessione non hai ancora affrontato obiettivi con un esercizio.</p>}
     <h3>Domande aperte</h3>
     {closure.openQuestions.length > 0 ? <>
-      <p>Le ritrovi la prossima volta, nella conversazione di questo nodo.</p>
+      <p>Da «Sessioni» riapri questa chat. Se non vedi la domanda, scegli «Mostra messaggi precedenti», poi «Rispondi».</p>
       <ul>{closure.openQuestions.map((question) => <li key={question.entryId}><InlineMarkdown text={question.text} /></li>)}</ul>
     </> : <p>Nessuna domanda è rimasta aperta.</p>}
     <h3>Prossimo ripasso</h3>
