@@ -20,7 +20,8 @@ test('la rilettura arriva alla prima pagina e una sfida in ritardo non si apre s
   try {
     const chat = await openStudy(page, provider, { email: 'h09-pagine@example.test', topic: 'Misure e limiti' });
     const origin = chat.getByText(challengeSource, { exact: true });
-    await expect(origin).toBeVisible();
+    // The text shows while it is being written: a command needs the completed message.
+    await expect(chat.locator('.tutor-entry[data-author="tutor"]')).toContainText(challengeSource);
     const editor = chat.getByLabel('Messaggio al Tutor');
     await editor.fill('/challenge');
     await editor.press('Enter');

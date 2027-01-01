@@ -169,7 +169,9 @@ it('ritenta il testo originale solo sul guasto indicato, non consuma la coda e n
     await expect(client.retryTutor(projectId, { ...base, commandId: newCommandId(), failedTurnId: stopped.refs.turnId! })).rejects.toMatchObject({ status: 409 });
     expect((await chat()).entries.find((entry) => entry.entryId === pending.entryId)?.open).toBe(true);
     const reply = { ...base, commandId: newCommandId(), text: 'La distanza è di due metri.', replyToEntryId: pending.entryId };
-    enqueue(teach('La distanza è misurata dal fulcro.'));
+    // Only the Tutor's verdict closes the question: until then the learner can answer it again.
+    const judged = teach('La distanza è misurata dal fulcro.');
+    enqueue({ ...judged, args: { ...judged.args, previousAnswer: 'correct' } });
     await client.sendTutorMessage(projectId, reply);
     await expect.poll(async () => (await chat()).entries.at(-1)?.text).toBe('La distanza è misurata dal fulcro.');
     await expect(client.sendTutorMessage(projectId, { ...reply, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });

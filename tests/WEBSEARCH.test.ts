@@ -34,7 +34,7 @@ async function project(topic: string) {
     const move = calls.at(-1)?.name === 'open_node';
     answers.push(...calls, ...(move ? [] : [explanation]));
     const sent = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1,
-      text: move ? 'Trovami una risorsa e passiamo a Beta.' : 'Una risorsa? Mio codice privato: PROGETTO-SEGRETO-4738' });
+      text: move ? 'Passiamo a Beta.' : 'Una risorsa? Mio codice privato: PROGETTO-SEGRETO-4738' });
     const read = async () => (await client.getProject(id)).conversation!.entries.find((entry) => entry.author === 'tutor' && entry.seq > sent.seq);
     await expect.poll(read, { timeout: 30_000 }).toMatchObject({ action: move ? 'open_node' : 'explain' });
     return { offset, entry: (await read())! };
@@ -142,7 +142,7 @@ describe('Risorse esterne del Tutor', () => {
     expect(retry.entry.webResources?.[0]?.url).toBe(webUrl);
     const delivered = await send(query, { name: 'next', args: { reason: 'objective_met' } });
     expect(delivered.entry.webResources?.[0]?.url).toBe(webUrl);
-    const moved = await send(query, { name: 'open_node', args: { conceptId: 'b', message: 'Il video di Alfa prima di Beta.', learnerRequest: { quote: 'passiamo a Beta' } } });
+    const moved = await send(query, { name: 'open_node', args: { conceptId: 'b', message: 'Il video di Alfa prima di Beta.', learnerRequest: { quote: 'Passiamo a Beta.' } } });
     expect(moved.entry.webResources?.[0]?.url).toBe(webUrl);
     expect(search.requests.slice(before).map((r) => r.fields.q)).toEqual(Array(4).fill('particelle alfa'));
   }, 150_000);

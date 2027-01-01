@@ -98,7 +98,7 @@ class ShapeGenerator {
     const fits = (value: string) => value.length >= minLength && (maxLength === undefined || value.length <= maxLength)
       && (pattern === undefined || pattern.test(value)) && (format === undefined || FormatRegistry.Get(format)?.(value) === true);
     const uuid = this.uuid();
-    const candidates = format === 'uuid' ? [uuid] : [...STRING_CANDIDATES, uuid];
+    const candidates = format === 'uuid' ? [uuid] : [...STRING_CANDIDATES, uuid, 'tool_corpus__corpus'];
     for (const candidate of candidates) {
       const padded = candidate.length < minLength ? candidate + 'x'.repeat(minLength - candidate.length) : candidate;
       const sized = maxLength === undefined ? padded : padded.slice(0, maxLength);

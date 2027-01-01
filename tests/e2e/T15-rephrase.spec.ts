@@ -134,7 +134,8 @@ test('the creation form offers no preference about how to be explained to', asyn
   await page.locator('#project-topic').click();
   await expect(form.locator('input, textarea, select')).toHaveCount(3);
   await expect(form.locator('input[type="radio"], input[type="checkbox"], select')).toHaveCount(0);
-  await expect(form.getByText(/diagramm|esempi|breve|dettagliat|Riformula/i)).toHaveCount(0);
+  // «Per esempio» in a hint shows what to write. It is no choice of the learner.
+  await expect(form.getByText(/diagramm|con esempi|più esempi|breve|dettagliat|Riformula/i)).toHaveCount(0);
 });
 
 test('with the keyboard: the choice is a message at the end, the explanation links back and the original is unchanged', async ({ page, baseURL }) => {

@@ -78,8 +78,9 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // tutor-prompt-v31: the Teach Back line (v26-v30) and the library and plugin line (v22-v24) meet: the Tutor reads the texts of both,
 // the reduced metadata of a web search, the question to resume after a Teach Back, and the sign of an amount.
 // Local presentations: message only and distinct labels. The shared tutor-tools texts also enter the two generator hashes.
+// tutor-prompt-v59: no new text for the Tutor; the study coach counts the first applications of this node only, in the order of the answers.
 // tutor-prompt-v60: the Tutor nodes T03-T08 and X01 meet the green line: requested forms, comment on the requested exercise, the learner's
-// own request to move, and a local tool's result told apart from the Tutor's reasoning. v36-v59 belong to branches never released.
+// own request to move, and a local tool's result told apart from the Tutor's reasoning. v36-v58 belong to branches never released.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
     'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v16': 'eda56f53d629a2fb', 'tutor-prompt-v17': '631ccf6f51bf1487',
@@ -100,7 +101,9 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'tutor-prompt-v32': '4a90585fb02b6f64',
     'tutor-prompt-v33': '761435e6232823b8',
     'tutor-prompt-v34': '7a5c1311d5219371',
-    'tutor-prompt-v35': 'b328d242e254a6f2' },
+    'tutor-prompt-v35': 'b328d242e254a6f2',
+    'tutor-prompt-v59': 'de1f013050d28dbf',
+    'tutor-prompt-v60': 'd57ca7651b600a1c' },
   solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea', 'solver-prompt-v2': '681675eb5155fffe' },
   exercise_generator: { 'exercise-generator-prompt-v1': '183e828432a6eca6', 'exercise-generator-prompt-v2': 'f43bbda5e6f0d848', 'exercise-generator-prompt-v3': '5df05a422d0329ff', 'exercise-generator-prompt-v4': '6241e97731c7cd12', 'exercise-generator-prompt-v5': 'f8f852d506053948', 'exercise-generator-prompt-v6': 'f548c2d2f06a6bd9', 'exercise-generator-prompt-v7': '5ba49b902df53ae2', 'exercise-generator-prompt-v8': '7b1650d5a57e5a1c', 'exercise-generator-prompt-v9': '53bfb39f0f34c757', 'exercise-generator-prompt-v10': 'c34b722d2f06e525',
     'exercise-generator-prompt-v11': 'ab93870c757d69ed',
@@ -120,7 +123,8 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
   reviewer: { 'reviewer-prompt-v2': '8da11b1ea6458065' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae', 'tutor-rules-v2': '05d453c4789d0d59', 'tutor-rules-v3': '35183b3c7b4af689', 'tutor-rules-v4': '5b309ee6ad9fa7b6', 'tutor-rules-v5': '2576c08bd1c5ee61', 'tutor-rules-v6': 'c5749a03d504fad4',
     'tutor-rules-v7': '69e5eeb3a1414c54',
-    'tutor-rules-v8': '0bfac917da70d333' },
+    'tutor-rules-v8': '0bfac917da70d333',
+    'tutor-rules-v20': '6921695304705ae7' },
 };
 
 const CURRENT: Readonly<Record<keyof typeof PROMPT_SOURCES, { readonly revision: string; readonly where: string }>> = {
