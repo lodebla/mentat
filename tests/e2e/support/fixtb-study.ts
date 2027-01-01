@@ -64,7 +64,7 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string; onMap?: () => Promise<void>; firstReplyHeld?: boolean; onTelemetry?: () => Promise<void>; onPreparation?: () => Promise<void> }): Promise<Locator> {
   const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
@@ -116,7 +116,7 @@ export async function openStudy(page: Page, provider: StudyProvider, options: { 
   await expect(page.getByRole('button', { name: 'Roadmap', exact: true })).toBeVisible();
   const chat = page.getByRole('region', { name: 'Conversazione di studio' });
   // The text shows while the Tutor is still working: commands on its message wait for the saved one.
-  await expect(chat.locator('.tutor-entry[data-author="tutor"]').first()).toBeVisible();
+  if (!options.firstReplyHeld) await expect(chat.locator('.tutor-entry[data-author="tutor"]').first()).toBeVisible();
   return chat;
 }
 

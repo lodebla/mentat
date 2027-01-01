@@ -18,7 +18,7 @@ test('H10: guardare il compito non consuma /verify, iniziarlo sì, il testo rest
   const provider = await startProvider((kind) => kind === 'tutor' ? turns.shift() : undefined, { secondNode: true });
   const { pool } = createDatabase(process.env.DATABASE_URL!);
   try {
-    const chat = await openStudy(page, provider, { email: 'h10-confini@example.test', topic: 'Geometria' });
+    const chat = await openStudy(page, provider, { email: 'h10-confini@example.test', topic: 'Geometria', firstReplyHeld: true });
     const input = chat.getByLabel('Messaggio al Tutor');
     const open = chat.getByTestId('tutor-send');
     try {
