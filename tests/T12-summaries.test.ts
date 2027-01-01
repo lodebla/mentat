@@ -7,17 +7,17 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CredentialVault } from '../packages/secrets/src/vault';
-import { createDatabase, invalidateSummariesForAttachments, readSummarySources, type DatabaseConnection } from '../packages/db/src/index';
+import { createDatabase, endLearningSession, invalidateSummariesForAttachments, readSummarySources, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
-import { ensureSummary, type SummaryResult } from '../apps/worker/src/context-summaries';
+import { ensureSummary, settleContinuity, type SummaryResult } from '../apps/worker/src/context-summaries';
 
 type Role = 'roadmap' | 'generator' | 'solver' | 'tutor' | 'summary';
 const requests: Record<Role, string[]> = { roadmap: [], generator: [], solver: [], tutor: [], summary: [] };
-/** Fault applied only to compaction requests whose input carries `marker`: chat summaries and other projects are unaffected. */
-let summaryFault: { mode: 'fail' | 'invalid'; marker: string } | undefined;
-/** While set, the next compaction request is held until the test releases it. */
-let hold: { arrived: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
+/** Fault restricted to requests of the chosen kind and project. */
+let summaryFault: { mode: 'fail' | 'invalid'; marker: string; kind?: 'continuity' } | undefined;
+/** While set, the next matching request is held until the test releases it. */
+let hold: { kind?: 'continuity'; arrived: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
 let summaryCount = 0;
 const ATTACHMENT_SECRET = 'CONTENUTO-RISERVATO-DEL-FILE';
 const performanceId = crypto.randomUUID();
@@ -63,8 +63,8 @@ beforeAll(async () => {
     request.on('end', async () => {
       const input: { model: Role; tools: { function: { name: string } }[] } = JSON.parse(body);
       requests[input.model].push(body);
-      const faulted = input.model === 'summary' && summaryFault !== undefined && summaryInput(body).kind === 'compaction' && userText(body).includes(summaryFault.marker) ? summaryFault.mode : undefined;
-      if (input.model === 'summary' && hold && summaryInput(body).kind === 'compaction') {
+      const faulted = input.model === 'summary' && summaryFault !== undefined && summaryInput(body).kind === (summaryFault.kind ?? 'compaction') && userText(body).includes(summaryFault.marker) ? summaryFault.mode : undefined;
+      if (input.model === 'summary' && hold && summaryInput(body).kind === (hold.kind ?? 'compaction')) {
         const current = hold;
         hold = null;
         current.arrived.resolve();
@@ -374,6 +374,46 @@ const lastCompactionBody = (): string => requests.summary.findLast((body) => sum
 const activeSummaries = async (projectId: string, kind: string) => (await summariesOf(projectId, kind)).filter((row) => row.invalidated_at === null);
 
 describe('FIXT12: review findings on the context summaries, through ensureSummary', () => {
+  it.each(['stored', 'failed'])('a second pause survives the %s summary of the first and covers the intervening message exactly once', async (firstOutcome) => {
+    const topic = `Due pause ${firstOutcome}`;
+    const { projectId, sessionId } = await conversation(topic, 1);
+    const { pool } = database;
+    const runtime = { pool, vault: new CredentialVault(pool), accountId, projectId, sessionId, now: () => new Date() };
+    const now = new Date();
+    const pause = async (version: number) => {
+      const ended = await endLearningSession(pool, { accountId, projectId, sessionId, commandId: newCommandId(), expectedActivationVersion: version, now });
+      expect(ended.kind).toBe('completed');
+    };
+    // Same learner clock on both pauses. The second process exits after committing the pause, before starting its summary.
+    await pause(1);
+    const gate = { kind: 'continuity' as const, arrived: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    hold = gate;
+    if (firstOutcome === 'failed') summaryFault = { mode: 'fail', marker: topic, kind: 'continuity' };
+    const first = settleContinuity(runtime);
+    let messageId: string;
+    let previous: Awaited<typeof first>;
+    try {
+      await gate.arrived.promise;
+      await client.activateSession(projectId, { commandId: newCommandId(), sessionId, nodeId: 'joins', expectedActivationVersion: 2 });
+      const turnId = (await client.getProject(projectId)).conversation!.turnId!;
+      await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId, expectedActivationVersion: 3 });
+      const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 3, text: 'Resta da capire il caso senza corrispondenze.' });
+      messageId = sent.refs.entryId!;
+      expect((await entriesOf(projectId)).find((entry) => entry.entryId === messageId)?.delivery).toBe('delivered');
+      await pause(3);
+    } finally {
+      hold = null;
+      gate.release.resolve();
+      try { previous = await first; } finally { summaryFault = undefined; }
+    }
+    expect(!!previous).toBe(firstOutcome === 'stored');
+    const [left, right] = await Promise.all([settleContinuity(runtime), settleContinuity(runtime)]);
+    const summaries = await activeSummaries(projectId, 'continuity');
+    expect(summaries.flatMap((row) => row.source_entry_ids).filter((id) => id === messageId)).toEqual([messageId]);
+    expect(summaries.at(-1)?.based_on_id).toBe(previous?.id ?? null);
+    expect([left?.id, right?.id]).toEqual([summaries.at(-1)!.id, summaries.at(-1)!.id]);
+  }, 180_000);
+
   it('P1-1: concurrent summaries never wait for a connection while holding the lock of their scope', async () => {
     const [first, second] = [await conversation('Pool uno', 2), await conversation('Pool due', 2)];
     // Two connections: with a held lock connection and nested queries on the same pool, both generators would wait for one another.
