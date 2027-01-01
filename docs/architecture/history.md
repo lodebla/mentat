@@ -218,7 +218,7 @@ Non entra nel focus (`readProjectSessionFocus` la esclude): lo snapshot la porta
 
 - Comando `send_preparation_message` (`commandId`, `expectedActivationVersion`, `text`; SDK `sendPreparationMessage`): il primo messaggio apre la sessione, i successivi la riusano; dopo l'approvazione risponde 409 `preparation_closed`.
   Niente allegati, «Rispondi», «Riformula» o «Spiegami di nuovo questo»; nessuna attività di studio registrata.
-  `retry_tutor` e `stop_turn` valgono anche per questa sessione (`expectedActivationVersion` può essere 0).
+  `retry_tutor` e `stop_turn` valgono anche per questa sessione (`expectedActivationVersion` può essere 0). «Riprova» indica il turno fallito che vedi. Se nel frattempo lo hai già fermato o se è fallita un’altra risposta, un vecchio clic non la riavvia.
 - Turno: modo `preparation` di `runTutorAgent`.
   Il contesto è `preparazione` (`preparationContext`, `packages/engine/src/preparation-context.ts`: obiettivo, competenze proposte o confermate, stato della roadmap con i nodi e i prerequisiti, passo da fare) più la conversazione.
   Al modello è offerto solo `explain`, con `conceptId` `preparazione` e senza artefatti; nessuna lettura interna.

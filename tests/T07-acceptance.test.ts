@@ -187,6 +187,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     // A stop is not a provider failure, even for a request to recover the current turn.
     await expect(client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 }))
       .rejects.toMatchObject({ status: 400, code: 'invalid_request' });
+    await expect(client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, expectedTurnId: command.turnId }))
+      .rejects.toMatchObject({ status: 409, details: { conflictType: 'tutor_turn_changed' } });
     expect((await client.getProject(projectId)).conversation).toEqual(conversation);
   }, 120_000);
 

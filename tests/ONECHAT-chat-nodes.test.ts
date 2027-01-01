@@ -403,7 +403,7 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     tutorScript.push({ ...explain('basi', 'Risposta lenta.'), when: 'Prima domanda', hold: held.promise });
     const before = tutorCalls.length;
     const version = (await client.getProject(id)).focus.activationVersion;
-    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
+    const first = await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'Prima domanda' });
     await expect.poll(() => tutorCalls.slice(before).some((call) => call.message === 'Prima domanda'), { timeout: 120_000 }).toBe(true);
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: 'In coda' });
     const queued = () => client.getProject(id).then((snapshot) => snapshot.conversation!.entries.find((entry) => entry.text === 'In coda'));
@@ -414,6 +414,9 @@ describe('ONECHAT: one study chat across the nodes of the map', () => {
     await tutorTurnDone(client, id);
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Risposta lenta.');
     expect(await queued()).toMatchObject({ nodeId: 'basi' });
+    // Even with the current activation, the old section's interrupted turn is not the failure of the new one.
+    await expect(client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version + 1, expectedTurnId: first.refs.turnId! }))
+      .rejects.toMatchObject({ status: 409, details: { conflictType: 'tutor_turn_changed' } });
     const opening = tutorCalls.length;
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version + 1 }).catch(() => undefined);
     await expect.poll(() => tutorCalls.slice(opening).some((call) => call.node === 'subquery'), { timeout: 120_000 }).toBe(true);

@@ -4,7 +4,8 @@ import { useComposer } from './use-composer';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react';
 import { retryMessage, TutorDraftContext, type UnsentMessage } from './tutor-drafts';
 import { UnsentMessages } from './unsent-messages';
-import type { Conversation, ProjectSnapshot, SendPreparationMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import { TutorFailure } from './tutor-failure';
+import type { Conversation, ProjectSnapshot, SendPreparationMessageRequest, RetryTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 import { TutorMarkdown } from './tutor-markdown';
@@ -71,7 +72,6 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
   const pending = retrying || sending > 0;
   const [stopping, setStopping] = useState(false);
   const [message, setMessage] = useState('');
-  const retryCommand = useRef<StartTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
   const responding = conversation?.status === 'responding';
   const version = snapshot.focus.activationVersion;
@@ -87,18 +87,11 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       setMessage(error instanceof MentatApiError && error.code === 'conflict' ? PREPARATION_CLOSED : 'Il messaggio non è stato inviato. Riprova.');
     }
   }
-  async function retryTurn() {
-    if (!sessionId || pending || responding) return;
+  async function retryTurn(command: RetryTutorRequest) {
     setRetrying(true);
     setMessage('');
     try {
-      const previous = retryCommand.current;
-      const command = previous?.sessionId === sessionId && previous.expectedActivationVersion === version ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: version };
-      retryCommand.current = command;
       await client.retryTutor(snapshot.projectId, command);
-      retryCommand.current = null;
-    } catch {
-      setMessage('Non è stato possibile riprovare. Riprova.');
     } finally { setRetrying(false); }
   }
   async function stopTurn() {
@@ -137,7 +130,8 @@ export function PreparationConversation({ snapshot, provisionals }: { snapshot: 
       ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
       : provisional.text && provisional.state === 'streaming' ? <div key={provisional.turnId} className="tutor-provisional" aria-hidden="true"><strong>Tutor:</strong> <TutorMarkdown text={provisional.text} /></div> : null)}
     {responding && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
-    {conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{conversation.message}.{conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="preparation-failure-account">Account</a></>}</p><button type="button" data-testid="preparation-retry-turn" disabled={pending} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
+    {conversation?.status === 'failed' && <TutorFailure key={`${conversation.turnId}:${version}`}
+      conversation={conversation} version={version} prefix="preparation" pending={pending} onRetry={retryTurn} />}
     {message && <p role="alert" className="tutor-composer-alert">{message}{message !== PREPARATION_CLOSED && <> <a href="/account" data-testid="preparation-error-account">Controlla modelli e provider</a></>}</p>}
     <form className="tutor-composer" onSubmit={submit}><div className="tutor-composer-fields">
       <label htmlFor={composerId} className="visually-hidden">Messaggio al Tutor</label>

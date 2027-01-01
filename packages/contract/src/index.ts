@@ -1585,6 +1585,12 @@ export const StartTutorRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
+export const RetryTutorRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  // A retry from a visible failure must identify it. Without a target the request concerns the current turn.
+  expectedTurnId: Type.Optional(UuidSchema),
+}, { additionalProperties: false });
+export type RetryTutorRequest = Static<typeof RetryTutorRequestSchema>;
 export const StopTutorRequestSchema = Type.Object({
   ...StartTutorRequestSchema.properties,
   turnId: UuidSchema,

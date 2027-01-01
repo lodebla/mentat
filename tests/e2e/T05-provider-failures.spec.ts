@@ -113,9 +113,11 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
       return route.continue();
     });
     await retry.click();
-    await expect(chat.getByText('Non è stato possibile riprovare.', { exact: false })).toBeVisible();
+    const unconfirmed = chat.getByText('Non ho ricevuto conferma', { exact: false });
+    await expect(unconfirmed).toBeVisible();
     await retry.click();
     await expect(chat.getByText('Il tuo account non risponde più', { exact: false })).toBeVisible();
+    await expect(unconfirmed).toHaveCount(0);
     expect(commands[1]).toBe(commands[0]);
     await retry.click();
     await expect(chat.getByText('Quale replica', { exact: false })).toBeVisible();

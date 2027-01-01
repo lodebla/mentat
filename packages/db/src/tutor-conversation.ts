@@ -92,6 +92,16 @@ export async function readOpenQuestions(client: Queryable, sessionId: string): P
 /** What of the log to read: all of it (the Tutor's own context), or one page of it, ending before the entry with sequence `before`. */
 export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number };
 
+// The failure a learner can retry is the one the conversation shows, never a turn from an earlier section.
+const CURRENT_TURN_ID = `SELECT t.id FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
+  WHERE t.session_id=$1
+    AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
+      > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id=$1), 0))
+  GROUP BY t.id
+  ORDER BY (t.status IN ('accepted', 'running')) DESC,
+    (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+    max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`;
+
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string, window: ConversationWindow = {}): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
@@ -130,17 +140,10 @@ export async function readConversation(client: Queryable, projectId: string, req
   const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null; comments_exercise: boolean }>(
     `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at,
        t.exercise_id IS NOT NULL AS comments_exercise
-     FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
+     FROM tutor_turns t
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
-     WHERE t.session_id = $1
-       -- ONECHAT: a turn closed before the latest change of node (one the move superseded) is the previous section's, not this one's state.
-       AND (t.status IN ('accepted', 'running') OR COALESCE((SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text), 0)
-         > COALESCE((SELECT max(c.seq) FROM tutor_node_changes c WHERE c.session_id = $1), 0))
-     GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
-     ORDER BY (t.status IN ('accepted', 'running')) DESC,
-       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
-       max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+     WHERE t.id=(${CURRENT_TURN_ID})`, [sessionId],
   ) : { rows: [] };
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
@@ -407,17 +410,22 @@ export async function closePreparationSession(client: PoolClient, projectId: str
   }
 }
 
+function turnChanged(factId: string): CommandOutcome {
+  return { kind: 'conflict', conflictType: 'tutor_turn_changed', factId, message: 'This is no longer the failed tutor turn.' };
+}
+
 /**
  * Message and attachments are one command: they are accepted together in one transaction, also when the
  * message is queued behind a running turn, or refused together before anything is saved. `preparation`: a message written while the
  * project is in preparation (TUTORPREP), with no session in the request; the first one opens the project's preparation session.
  */
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; selectedOption?: true; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, selectedOption, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId?: string; preparation?: boolean; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; selectedOption?: true; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; expectedTurnId?: string; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, preparation = false, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, selectedOption, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, expectedTurnId, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
   // The command identity covers the files through their digests, not their contents.
   const payload = { ...(preparation ? {} : { sessionId: input.sessionId }), expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}),
+    ...(expectedTurnId ? { expectedTurnId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
   const commandType = preparation ? 'send_preparation_message' : retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message';
   return runCommand(pool, { accountId, projectId, commandId, commandType, payload, now }, async (scope) => {
@@ -509,8 +517,10 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         return { kind: 'completed', receipt, queueWorkId: null };
       }
       const latest = await scope.client.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id=$1', [projectId]);
-      const existing = await scope.client.query<{ receipt: Record<string, unknown> }>(
-        "SELECT receipt FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [projectId, holdingTurn.id]);
+      const existing = await scope.client.query<{ receipt: Record<string, unknown>; expected_turn_id: string | null }>(
+        `SELECT receipt, payload->>'expectedTurnId' AS expected_turn_id FROM commands
+         WHERE project_id=$1 AND receipt->>'workId'=$2 AND command_id::text=receipt->>'commandId'`, [projectId, holdingTurn.id]);
+      if (expectedTurnId && existing.rows[0]?.expected_turn_id !== expectedTurnId) return turnChanged(expectedTurnId);
       const receipt = existing.rows[0]?.receipt ?? { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: holdingTurn.id }, workId: holdingTurn.id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
       await storeCommand(scope, receipt, latest.rows[0]!.seq, null);
       return { kind: 'accepted', receipt, queueWorkId: null };
@@ -519,14 +529,15 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     // A retried return turn keeps the fact it had to comment on, under a key of its own (the original key deduplicates the original delivery).
     let retriedReturn: { exerciseId: string; kind: ExerciseReturnKind } | null = null;
     if (retry) {
-      const latest = await scope.client.query<{ status: string; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null }>(
-        `SELECT t.status, t.confirmed_reads, t.exercise_id, t.trigger_key FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
-         WHERE t.session_id=$1 GROUP BY t.id ORDER BY
-           (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
-           max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
-      if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
-      confirmedReads = latest.rows[0].confirmed_reads;
-      if (latest.rows[0].exercise_id) retriedReturn = { exerciseId: latest.rows[0].exercise_id, kind: exerciseReturnKind(latest.rows[0].trigger_key) };
+      const latest = await scope.client.query<{ id: string; status: string; stopped_by_learner: boolean; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null }>(
+        `SELECT id, status, stopped_by_learner, confirmed_reads, exercise_id, trigger_key FROM tutor_turns WHERE id=(${CURRENT_TURN_ID})`, [sessionId]);
+      const failed = latest.rows[0];
+      if (!failed || failed.status !== 'failed' || failed.stopped_by_learner || (expectedTurnId && expectedTurnId !== failed.id)) {
+        if (expectedTurnId) return turnChanged(expectedTurnId);
+        return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
+      }
+      confirmedReads = failed.confirmed_reads;
+      if (failed.exercise_id) retriedReturn = { exerciseId: failed.exercise_id, kind: exerciseReturnKind(failed.trigger_key) };
     } else if (text === undefined) {
       // A chat is opened once per section (ONECHAT): no turn of it was published since its latest change of node, the Tutor's turn that
       // moved it aside (its completion is published after the move).

@@ -5,7 +5,8 @@ import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useS
 import { createPortal } from 'react-dom';
 import { questionClosed, retryMessage, TutorDraftContext, type UnsentMessage } from './tutor-drafts';
 import { UnsentMessages } from './unsent-messages';
-import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest } from '@mentat/contract';
+import { TutorFailure } from './tutor-failure';
+import { EXERCISE_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type RetryTutorRequest, type StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
@@ -98,7 +99,6 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const fileInput = useRef<HTMLInputElement>(null);
   const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const startingSession = useRef<string | null>(null);
-  const retryTurnCommand = useRef<StartTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
   // One command per choice not yet confirmed: overlapping choices neither share nor clear each other's identity.
   const rephraseCommands = useRef(new Map<string, string>());
@@ -332,20 +332,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage(error instanceof MentatApiError && error.code === 'attachment_refused' ? error.message : 'Il messaggio non è stato inviato. Riprova.');
     }
   }
-  async function retryTurn() {
-    if (!sessionId || pending || responding) return;
+  async function retryTurn(command: RetryTutorRequest) {
     setBusy(true);
     setMessage('');
     try {
-      const previous = retryTurnCommand.current;
-      const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
-        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion };
-      retryTurnCommand.current = command;
       const receipt = await client.retryTutor(snapshot.projectId, command);
-      retryTurnCommand.current = null;
       setWaitingAfter(receipt.seq);
-    } catch {
-      setMessage('Non è stato possibile riprovare. Riprova.');
     } finally { setBusy(false); }
   }
   async function stopTurn() {
@@ -500,7 +492,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     <h2 className="visually-hidden">Conversazione</h2>
     {phone && headSlot && sectionsControl ? createPortal(sectionsControl, headSlot) : sectionsControl}
     {away && <div role="alert" className="tutor-callout" data-tone="warning"><Icon name="alert" /><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" className="primary" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
-    {!away && snapshot.conversation?.status === 'failed' && <div role="alert" className="tutor-callout" data-tone="danger"><Icon name="error" /><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} aria-busy={pending} onClick={() => void retryTurn()}><Icon name="repeat" />Riprova</button></div>}
+    {!away && snapshot.conversation?.status === 'failed' && <TutorFailure key={`${snapshot.conversation.turnId}:${snapshot.focus.activationVersion}`}
+      conversation={snapshot.conversation} version={snapshot.focus.activationVersion} prefix="tutor" pending={pending || responding} onRetry={retryTurn} />}
     {!sessionId ? <div className="tutor-scroll">{preparationHistory}{cards && <div className="tutor-cards">{cards}</div>}{start ?? <EmptyState icon="map" title="Scegli un nodo dalla mappa per iniziare." />}</div> : <>
       <div className="tutor-scroll" ref={scroller} onScroll={(event) => { const element = event.currentTarget; atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
         {olderCursor !== undefined ? <div className="tutor-older"><button type="button" className="ghost small" data-testid="tutor-show-older" disabled={loadingOlder} aria-busy={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button></div> : preparationHistory}
