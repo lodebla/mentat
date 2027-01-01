@@ -69,6 +69,7 @@ let quotaFrom = Number.POSITIVE_INFINITY;
 let referenceRequestsInRun = 0;
 const reviewerModels: string[] = [];
 const referenceRequests: string[] = [];
+const disclosedDomains: string[] = [];
 /** The human outcome the product rule gives to each pattern of met criteria, learned from the labels. */
 const outcomeOf = new Map<string, Outcome>();
 const humanOf = new Map<string, Met>();
@@ -105,6 +106,7 @@ const provider = createServer((request, response) => {
     const marker = [...script.keys()].sort((left, right) => right.length - left.length).find((key) => body.includes(key));
     if (!marker) { response.writeHead(500).end(); return; }
     referenceRequests.push(marker);
+    if (body.includes('programming')) disclosedDomains.push(marker);
     referenceRequestsInRun += 1;
     const step = script.get(marker)!;
     if (referenceRequestsInRun >= quotaFrom) {
@@ -123,7 +125,7 @@ const cli = async <T>(args: string[]): Promise<T> => JSON.parse(await environmen
 async function referenceCase(marker: string, category: string, met: Met): Promise<void> {
   const prepared = await cli<{ caseId: string }>(['add-prepared', '--input-json', JSON.stringify({
     question: 'Perché un ordine ha un solo cliente?', criteria: [{ id: 'c1', text: 'Parla della chiave del cliente' }, { id: 'c2', text: 'Dice che il cliente è uno solo' }],
-    referenceAnswer: 'La chiave del cliente.', answer: `Risposta preparata ${marker}`, category,
+    referenceAnswer: 'La chiave del cliente.', answer: `Risposta preparata ${marker}`, category, domain: 'programming',
   })]);
   const labeled = await cli<{ status: string; humanOutcome: Outcome }>(['label', '--input-json', JSON.stringify({
     caseId: prepared.caseId, labeler: LABELER, category, validation: { question: true, criteria: true, referenceAnswer: true },
@@ -273,6 +275,10 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
       expect(text).toMatch(/3 valutabili/);
       expect(text).toMatch(/guasti tecnici[^\d]*7/i);
       expect(text).toMatch(/da rieseguire/);
+      expect(text).toContain('Programmazione: 10');
+      expect(text).toContain('Senza casi umani');
+      expect(text).toContain('Salute');
+      expect(text).toContain('3 su 10');
       expect(text).toMatch(/100 risposte/);
       expect(text).not.toMatch(/superat|approvat|autorizzat|pronto per il lancio/i);
     } finally {
@@ -338,6 +344,7 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     const before = referenceRequests.length;
     const again = await verify();
     expect(referenceRequests.slice(before).sort()).toEqual([...markers].sort());
+    expect(disclosedDomains).toEqual([]);
     expect(again.sample).toEqual(lenient.sample);
     expect(again.evaluation).toEqual(lenient.evaluation);
     expect(new Set(reviewerModels.slice(reviewerRequestsBefore))).toEqual(new Set(['reviewer-lenient']));

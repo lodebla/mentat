@@ -349,6 +349,8 @@ function delayWords(days: number, bounds: readonly number[]): string {
 }
 const delayList = (values: readonly number[], bounds: readonly number[]) => values.length === 0 ? 'nessuno' : values.map((value) => delayWords(value, bounds)).join('; ');
 const excludedWords = ({ excluded }: RetentionWindow) => `${excluded.differentRevision} su una revisione diversa, ${excluded.ineligible} non idonee (non misurano il ricordo o dopo un chiarimento), ${excluded.notActive} contestate o invalidate`;
+const coverageWords = (window: RetentionWindow) => `Obiettivi distinti: ${window.observedTargets}.`;
+const intervalWords = (window: RetentionWindow) => `Troppo presto: ${window.notYetObservable}. Finestra aperta: ${window.inWindow}. Finestra chiusa: ${window.pastWindow}.`;
 const definitionWords = (window: RetentionWindow) => `Definizione ${window.version}, introdotta il ${day(window.introducedAt)}: ${window.definition}`
   + (window.period.neverCollectedBefore ? ` Prima del ${day(window.period.measurableFrom)} questi dati non venivano raccolti.` : '');
 /**
@@ -361,14 +363,13 @@ function retentionWords(window: RetentionWindow, bounds: readonly number[]): { r
     : `non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra ${window.minDays} e ${window.maxDays} giorni.`;
   return {
     headline: `Ritenzione a circa ${window.days} giorni (ritardo fra ${window.minDays} e ${window.maxDays} giorni): ${result}`,
-    detail: ` Obiettivi osservati da meno di ${window.minDays} giorni, non ancora osservabili: ${window.notYetObservable}.`
-      + ` Fuori dal conteggio a questo ritardo: ${excludedWords(window)}.`
+    detail: ` Fuori dal conteggio a questo ritardo: ${excludedWords(window)}.`
       + ` Numerosità: ${window.sampleSize}. ${definitionWords(window)}`,
   };
 }
 
 /**
- * The learner's first personal reading (I03): history, current mastery, observed recall, retention at about 7 and 30 days (I07) and the FSRS
+ * The learner's first personal reading (I03): history, current mastery, observed recall, retention at about 7, 30 and 90 days (I07) and the FSRS
  * estimate apart, every quantity with its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the
  * snapshot and so the reading. The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
  */
@@ -564,6 +565,8 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           {reading.reviews ? <ReviewsSection reviews={reading.reviews} anchors={{ plan: anchor('piano'), comeback: anchor('ritorno') }} /> : <p className="reading-lede">{REVIEWS_UNAVAILABLE}</p>}
           <div className="reading-block">
             <h4 id={anchor('ritenzione')} tabIndex={-1}>Ritenzione</h4>
+            <p className="reading-lede">La quota riguarda i richiami nel periodo. Più richiami possono riguardare lo stesso obiettivo.</p>
+            <p className="reading-lede">Alla fine del periodo conta il tempo dall’ultima prova valida sulla versione corrente. Una finestra chiusa senza una nuova prova non è un errore. Obiettivi senza una prima misura: {reading.retention.withoutObservation}.</p>
             {reading.retention.windows.some((window) => window.status === 'assessable') ? (
               <ColumnsChart max={100} label={`Ritenzione per finestra: ${reading.retention.windows.map((window) => `circa ${window.days} giorni, ${window.status === 'assessable' ? `${percent(window.rate)} (${window.successes} su ${window.denominator.value})` : 'non valutabile'}`).join('; ')}.`}
                 columns={reading.retention.windows.map((window) => ({
@@ -577,22 +580,27 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                   const words = retentionWords(window, bounds);
                   return (
                     <li key={window.id} id={anchor(`retention-${window.days}`)} tabIndex={-1} data-testid={`retention-${window.days}`}>
-                      <span className="reading-headline"><Meter ratio={window.status === 'assessable' ? window.rate : null} />{words.headline}</span><Method narrow={narrow} testId={`reading-method-retention-${window.days}-${projectId}`}>{words.detail}</Method>
+                      <span className="reading-headline">
+                        <Meter ratio={window.status === 'assessable' ? window.rate : null} />{words.headline} {coverageWords(window)}
+                        <span className="retention-age">{intervalWords(window)}</span>
+                      </span>
+                      <Method narrow={narrow} testId={`reading-method-retention-${window.days}-${projectId}`}>{words.detail}</Method>
                     </li>
                   );
                 })}
               </ul>
             ) : (
-              <div className="table-scroll">
+              <div className="table-scroll retention-table">
                 <table aria-label="Ritenzione">
-                  <thead><tr><th scope="col">Finestra</th><th scope="col">Esito</th><th scope="col">Riusciti</th><th scope="col">Non riusciti</th><th scope="col">Quota</th><th scope="col">Denominatore</th><th scope="col">Numerosità</th><th scope="col">Ritardi effettivi</th><th scope="col">Non ancora osservabili</th><th scope="col">Fuori dal conteggio</th><th scope="col">Versione</th><th scope="col">Definizione</th></tr></thead>
+                  <thead><tr><th scope="col">Finestra</th><th scope="col">Esito</th><th scope="col">Riusciti</th><th scope="col">Non riusciti</th><th scope="col">Quota</th><th scope="col">Denominatore</th><th scope="col">Numerosità</th><th scope="col">Ritardi effettivi</th><th scope="col">Obiettivi distinti</th><th scope="col">Dall’ultima prova</th><th scope="col">Fuori dal conteggio</th><th scope="col">Versione</th><th scope="col">Definizione</th></tr></thead>
                   <tbody>
                     {reading.retention.windows.map((window) => (
                       <tr key={window.id}>
                         <th scope="row">Circa {window.days} giorni ({window.minDays}–{window.maxDays})</th>
                         <td>{window.status === 'assessable' ? 'valutabile' : 'non valutabile'}</td>
                         <td>{window.successes ?? '—'}</td><td>{window.failures ?? '—'}</td><td>{window.status === 'assessable' ? `${Math.round(window.rate * 100)}%` : '—'}</td>
-                        <td>{window.denominator.value}</td><td>{window.sampleSize}</td><td>{delayList(window.observedDelaysDays, bounds)}</td><td>{window.notYetObservable}</td>
+                        <td>{window.denominator.value}</td><td>{window.sampleSize}</td><td>{delayList(window.observedDelaysDays, bounds)}</td>
+                        <td>{coverageWords(window)}</td><td className="prose-cell">{intervalWords(window)}</td>
                         <td className="prose-cell">{excludedWords(window)}</td><td>{window.version}</td><td className="prose-cell">{definitionWords(window)}</td>
                       </tr>
                     ))}
@@ -600,7 +608,8 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                 </table>
               </div>
             )}
-            <p className="reading-lede" data-testid="retention-outside">Richiami fuori da entrambe le finestre, riportati a parte: {reading.retention.outsideWindows.observedDelaysDays.length} (ritardi: {delayList(reading.retention.outsideWindows.observedDelaysDays, bounds)}).</p>
+            <p className="reading-lede" data-testid="retention-outside">Richiami fuori dalle finestre: {reading.retention.outsideWindows.observedDelaysDays.length} (ritardi: {delayList(reading.retention.outsideWindows.observedDelaysDays, bounds)}).</p>
+            <p className="reading-lede">Al prossimo ripasso, prima di guardare la soluzione, prova a spiegare la regola e quando non vale. Poi confronta la risposta con quello che pensavi di ricordare.</p>
           </div>
           <div className="reading-block">
             <h4 id={anchor('fsrs')} tabIndex={-1}>Stima FSRS</h4>

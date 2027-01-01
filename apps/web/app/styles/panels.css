@@ -16,6 +16,12 @@
 .reading-meter > span { display: block; block-size: 100%; min-inline-size: 2px; border-radius: inherit; background: var(--accent); }
 .reading-method { margin: 0; }
 .reading-method > summary { font-size: 0.8rem; }
+.retention-age { display: block; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
+.reviewer-calibration { max-width: 74ch; overflow-wrap: anywhere; }
+.reviewer-calibration summary { min-height: 32px; padding-block: 0.4rem; }
+.reviewer-calibration > ol { padding-inline-start: 1.4rem; }
+.reviewer-calibration > ol > li { padding-block: 0.6rem; border-block-start: 1px solid var(--border); }
+.reviewer-calibration h4 { margin: 0.8rem 0 0.2rem; }
 .reading-loading { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); }
 
 .reading-list, .pnl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; font-size: 0.9rem; }
@@ -409,7 +415,12 @@ p[role="status"].setup-progress:not(:empty)::before { content: none; }
   .setup-row .icon-button { min-width: 44px; min-height: 44px; }
   .setup-actions { justify-content: flex-start; }
   .reading-presentation { width: 100%; }
-  .reading-presentation > label { flex: 1; justify-content: center; min-height: 36px; }
+  .reading-presentation > label { flex: 1; justify-content: center; min-height: 44px; }
+  .reviewer-calibration :is(button, summary), .reading-rows .reading-method > summary { min-height: 44px; }
+  /* Leave room for the sticky row heading when reading a definition on a phone. */
+  .retention-table { container-type: inline-size; }
+  .retention-table th:first-child { width: 7.5rem; max-width: 7.5rem; }
+  .retention-table td.prose-cell { min-width: clamp(10rem, 100cqi - 8rem, 24rem); }
   .reading-grid, .pnl-grid { grid-template-columns: minmax(0, 1fr); }
   .reading-measures > li, .reading-rows > li { grid-template-columns: minmax(0, 1fr); padding-inline-start: 3rem; }
   .reading-meter { inline-size: 2.4rem; }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoadmapStructure } from './progress';
 import { calculateProgressReading, MEASURE_DEFINITIONS, type MeasureDefinition, type ProgressReadingInput, type ReadingObservation } from './progress-reading';
 
-// I07: retention at about 7 and 30 days is part of the reading of a period: same chronology as observed recall, same measurable window,
+// I07: retention at about 7, 30 and 90 days is part of the reading of a period: same chronology as observed recall, same measurable window,
 // same versioned definitions. The cases of the pure rule prepared for I07 (`measureRetention`) are kept here, read through the reading.
 const start = Date.parse('2026-01-01T10:00:00Z');
 const DAY = 86_400_000;
@@ -33,7 +33,7 @@ const input = (observations: ReadingObservation[], overrides: Partial<ProgressRe
 const retention = (observations: ReadingObservation[], overrides: Partial<ProgressReadingInput> = {}) => calculateProgressReading(input(observations, overrides)).retention;
 const windowOf = (reading: ReturnType<typeof retention>, days: number) => reading.windows.find((entry) => entry.days === days)!;
 
-describe('retention at about 7 and 30 days (I07)', () => {
+describe('retention at about 7, 30 and 90 days (I07)', () => {
   it.each([
     [4.99, undefined],
     [5, 7],
@@ -69,7 +69,7 @@ describe('retention at about 7 and 30 days (I07)', () => {
     expect(windowOf(reading, 7).sampleSize).toBe(1);
     expect(windowOf(reading, 30)).toMatchObject({ status: 'assessable', successes: 0, failures: 1, rate: 0, observedDelaysDays: [30] });
     const long = retention([seen('t', 0, Rating.Good), seen('t', 90, Rating.Again), seen('t', 180, Rating.Good)]);
-    expect(windowOf(long, 90)).toMatchObject({ status: 'assessable', successes: 1, failures: 1, sampleSize: 2, rate: 0.5 });
+    expect(windowOf(long, 90)).toMatchObject({ status: 'assessable', successes: 1, failures: 1, sampleSize: 2, observedTargets: 1, rate: 0.5 });
   });
 
   it('reports a window without observations as not assessable, never zero or passed, whatever the calendar says', () => {
@@ -95,7 +95,32 @@ describe('retention at about 7 and 30 days (I07)', () => {
     expect(windowOf(retention(observations, { roadmap: roadmap('r2'), period: { from: at(0), to: at(6) } }), 30).notYetObservable).toBe(0);
   });
 
-  it('keeps other revisions, ineligible answers and non-active evidence out of both rates, reported with the window of their delay', () => {
+  it('distinguishes no anchor, too soon, open and elapsed on the revision in force at the end of the period', () => {
+    const before = (delay: number) => (200 * DAY - delay) / DAY;
+    const reading = retention([
+      seen('a', before(80 * DAY - 1), Rating.Good), seen('b', 120, Rating.Good), seen('c', 100, Rating.Again),
+      seen('t', before(100 * DAY + 1), Rating.Good), seen('t', 190, Rating.Good, { afterClarification: true }),
+      seen('u', 100, Rating.Good, { targetRevision: 'old' }), seen('u', 150, Rating.Good, { validity: 'contested' }),
+      seen('t', 201, Rating.Again),
+    ], { period: { from: at(185), to: at(200) } });
+    expect(reading.withoutObservation).toBe(1);
+    expect(windowOf(reading, 90)).toMatchObject({ status: 'not_assessable', rate: null, failures: null,
+      observedTargets: 0, notYetObservable: 1, inWindow: 2, pastWindow: 1, excluded: { ineligible: 1 } });
+  });
+
+  it('counts attempts by delay, not by time since the first pass, and keeps the end snapshot separate', () => {
+    const reading = retention([
+      seen('t', 0, Rating.Good), seen('t', 45, Rating.Good), seen('t', 90, Rating.Good),
+      seen('u', 0, Rating.Good), seen('u', 80, Rating.Again), seen('u', 180, Rating.Good),
+      seen('a', 0, Rating.Again), seen('a', 90, Rating.Good),
+    ], { period: { from: at(80), to: at(180) } });
+    expect(windowOf(reading, 90)).toMatchObject({ successes: 2, failures: 1, sampleSize: 3, observedTargets: 2,
+      observedDelaysDays: [80, 90, 100], notYetObservable: 1, inWindow: 2, pastWindow: 0 });
+    expect(reading.withoutObservation).toBe(2);
+    expect(reading.outsideWindows.observedDelaysDays).toEqual([45]);
+  });
+
+  it('keeps other revisions, ineligible answers and non-active evidence out of the rates, reported with the window of their delay', () => {
     const reading = retention([
       seen('t', 0, Rating.Good),
       seen('t', 5, null), // does not measure memory: neither a recall nor a new anchor

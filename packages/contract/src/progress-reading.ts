@@ -52,7 +52,10 @@ const retentionProperties = {
   maxDays: Type.Number(),
   sampleSize: Count,
   observedDelaysDays: Type.Array(Type.Number()),
+  observedTargets: Count,
   notYetObservable: Count,
+  inWindow: Count,
+  pastWindow: Count,
   excluded: Type.Object({ differentRevision: Count, ineligible: Count, notActive: Count }, { additionalProperties: false }),
   denominator: Denominator,
 };
@@ -178,6 +181,7 @@ const readingProperties = {
   }, { additionalProperties: false }),
   retention: Type.Object({
     windows: Type.Array(RetentionWindowSchema),
+    withoutObservation: Count,
     outsideWindows: Type.Object({ observedDelaysDays: Type.Array(Type.Number()) }, { additionalProperties: false }),
   }, { additionalProperties: false }),
   velocity: VelocityReadingSchema,
