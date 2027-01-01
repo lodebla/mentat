@@ -48,10 +48,17 @@ test('una risposta parziale distingue i criteri e la contestazione li ritira anc
     await panel.getByTestId('exercise-difficulty-effortful').click();
     await expect(panel.getByTestId('exercise-result')).toBeVisible();
     await tutorTurnDone(client, projectId, 20_000);
+    await page.setViewportSize({ width: 390, height: 844 });
     await chat.getByRole('button', { name: 'Metodo di studio' }).click();
     const dialog = page.getByRole('dialog', { name: 'Metodo di studio' });
     const minutes = dialog.getByLabel('Tempo per sessione');
     await minutes.selectOption('30');
+    await dialog.getByText('Risultati e sicurezza', { exact: true }).click();
+    const transfer = dialog.getByRole('region', { name: 'Problemi nuovi su questo argomento' });
+    await expect(transfer).toContainText('Risolti al primo incontro: 0 su 1.');
+    await expect(transfer).toContainText('Risposte parziali: 1.');
+    await expect(dialog.getByText(/nessun richiamo a distanza/)).toBeVisible();
+    expect(await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
     const summary = dialog.getByText('Memoria e collegamenti', { exact: true });
     await summary.click();
     await expect(dialog.getByRole('heading', { name: /Suddividere la superficie.*Parziale/ })).toBeVisible();
@@ -66,6 +73,8 @@ test('una risposta parziale distingue i criteri e la contestazione li ritira anc
     await expect(original.getByText(/Contestato: non conta nelle stime/)).toBeVisible();
     await other.close();
     await expect(dialog.getByText(/Nessun collegamento attivo/)).toBeVisible();
+    await expect(transfer).toContainText('Non ci sono ancora risultati su problemi nuovi.');
+    await expect(transfer).not.toContainText('Risposte parziali');
     await expect(dialog).not.toContainText(formula);
     await expect(dialog).not.toContainText(application);
     await expect(minutes).toHaveValue('30');

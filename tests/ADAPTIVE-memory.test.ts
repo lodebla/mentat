@@ -13,7 +13,7 @@ it('misura coppie indipendenti solo con adesione, stesso formato e finestra; non
   const observations: Observation[] = [];
   for (let i = 0; i < 10; i++) {
     const id = `t${i}`;
-    const trial: Observation = { id, targetId: id, conceptId: `c${i}`, targetRevision: '1', answeredAt: '2026-03-01T10:00:00Z', level: 2,
+    const trial: Observation = { id, targetId: id, conceptId: `c${i}`, targetRevision: '1', answeredAt: '2026-03-01T10:00:00Z', answerSequence: i, level: 2,
       verdict: 'pass', delayDays: null, confidence: null, technique: i % 2 === 0 ? 'retrieval' : 'self_explanation', format: 'open_short',
       transfer: false, difficulty: null, experimentId: 'active', recall: 'success', previous: null };
     const followup: Observation = { ...trial, id: `next${i}`, previous: id, answeredAt: '2026-03-15T10:00:00Z', delayDays: 14,

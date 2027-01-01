@@ -40,14 +40,14 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     const receipt = await client.submitExerciseAnswer(projectId, command);
     expect(await client.submitExerciseAnswer(projectId, command)).toEqual(receipt);
     await expect(client.submitExerciseAnswer(projectId, { ...command, commandId: newCommandId(), confidence: 84 })).rejects.toMatchObject({ status: 409 });
-    expect((await client.getStudyCoach(projectId)).active!.guidance.calibration.count).toBe(0);
+    expect((await client.getStudyCoach(projectId)).active!.guidance).toMatchObject({ calibration: { count: 0 }, transfer: { count: 0, rate: null } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 20_000 }).toBe('evaluated');
     expect(requests.length).toBe(1);
     expect(requests[0]).not.toMatch(/"confidence"|83%|"probability"|"verified"/);
     const view = await client.getStudyCoach(projectId);
     expect(view.active!.guidance.calibration).toEqual({ count: 1, expected: 83, observed: 100, signedGap: -17 });
-    expect(view.active!.guidance.transfer).toEqual({ count: 1, successes: 1, rate: 100 });
+    expect(view.active!.guidance.transfer).toEqual({ count: 1, successes: 1, partials: 0, rate: 100 });
     await client.updateAccount(accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
     const diagnostics = await client.getTesterPoolDiagnostics(projectId);
@@ -80,5 +80,54 @@ it('separa il giudizio cieco, il criterio L3 e la previsione. Una contestazione 
     expect(after.links).toEqual([]);
     expect(after.active!.guidance.transfer.count).toBe(0);
     expect(after.active!.guidance.calibration.count).toBe(0);
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('l’allenamento saltato e una copia con nuovi spazi non sono prime applicazioni, neppure dopo una contestazione', async () => {
+  const { project, client, environment, close } = await studyEnvironment(() => ({
+    name: 'submit_verdict', args: { criteria: [{ id: 'area', met: true, quote: 'lato per lato' }, { id: 'tile', met: true, quote: 'nove pezzi' }], misconceptions: [], flags: [] },
+  }));
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    const { projectId, sessionId, send } = await project('Pavimenti');
+    await send('Partiamo.', teach('Conta i quadratini.'));
+    await db.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal,'{targets,0,requiredLevel}','3'::jsonb) WHERE project_id=$1 AND status='approved'`, [projectId]);
+    const { focus, conversation } = await client.getProject(projectId);
+    const turnId = conversation!.turnId!;
+    const prepare = async (prompt: string, kind: 'choice' | 'open') => {
+      const id = await admit(db, projectId, 'a1', kind);
+      await db.query(`UPDATE exercise_preparations SET final_item=jsonb_set(final_item,'{prompt}',to_jsonb($2::text)) WHERE work_id=$1`, [id, prompt]);
+      return id;
+    };
+    const graded = async (prompt: string) => {
+      const workId = await prepare(prompt, 'open');
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' }, 15_000);
+      expect((await client.getExercise(projectId, exerciseId)).item?.itemId).toBe(workId);
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
+        answer: { kind: 'answer', response: { type: 'open_short', text: 'Uso lato per lato. Servono nove pezzi.' } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+      await expect.poll(() => client.getExercise(projectId, exerciseId), { timeout: 20_000 }).toMatchObject({ phase: 'evaluated', evidence: { outcome: 'pass' } });
+      await tutorTurnDone(client, projectId, 15_000);
+      return exerciseId;
+    };
+    const transfer = async () => (await client.getStudyCoach(projectId)).active!.guidance.transfer;
+    const practiced = 'Quante piastrelle servono per un quadrato di lato tre?';
+    await admit(db, projectId, 'a1', 'reserve');
+    const choice = await prepare(practiced, 'choice');
+    await client.waitingPractice(projectId, { commandId: newCommandId(), action: 'practice', sessionId, turnId,
+      targetId: 'a1', targetRevision: '1', expectedActivationVersion: focus.activationVersion });
+    const practice = await client.getWaitingPractice(projectId, { sessionId });
+    if (practice.state !== 'question') throw new Error('Allenamento non disponibile');
+    expect(practice.item.itemId).toBe(choice);
+    await client.waitingPractice(projectId, { commandId: newCommandId(), action: 'skip', practiceId: practice.practiceId, sessionId, turnId });
+    await seedStudyPass(environment.databaseUrl, { projectId, targetId: 'a1', level: 2 });
+    await graded(practiced);
+    expect((await transfer()).count).toBe(0);
+    const first = await graded('Come dividi 18 piastrelle in due quadrati?');
+    expect(await transfer()).toMatchObject({ count: 1, successes: 1 });
+    await graded('COME dividi 18\u00a0piastrelle in due quadrati?\n');
+    expect((await transfer()).count).toBe(1);
+    await client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: first, reason: 'Verificare il calcolo' });
+    expect(await transfer()).toMatchObject({ count: 0, rate: null });
   } finally { await db.end(); await close(); }
 }, 95_000);

@@ -47,18 +47,31 @@ function LinkedResults({ links }: Pick<StudyCoachView, 'links'>) {
   </section>;
 }
 
+function FirstApplications({ transfer }: Pick<Active['guidance'], 'transfer'>) {
+  const { count, successes, partials } = transfer;
+  return <section className="study-transfer" aria-labelledby="study-transfer-title">
+    <h3 id="study-transfer-title">Problemi nuovi su questo argomento</h3>
+    {count === 0 ? <p>Non ci sono ancora risultati su problemi nuovi.</p> : <p>
+      <strong>Risolti al primo incontro: {successes} su {count}.</strong>
+      {partials > 0 && <> Risposte parziali: {partials}.</>}
+    </p>}
+    <small>Contano le ultime 20 prove di applicazione su domande nuove nel progetto. Sono escluse le ripetizioni, anche dopo un allenamento, e le risposte dopo un chiarimento.</small>
+    {count > 0 && <p>Nel prossimo problema, prima di guardare un esempio, chiediti: quale dato mi fa scegliere questa regola?</p>}
+  </section>;
+}
+
 function Signals({ data, fresh }: { data: StudyCoachView; fresh: boolean }) {
   const guidance = data.active?.guidance;
   const { experiment } = data;
   return <>
     {guidance && <details><summary>Risultati e sicurezza</summary>
       {fresh && <>
-        <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} previsioni. Una risposta parziale vale metà.</>
+        <p>{guidance.calibration.count ? <>Prima della correzione: {percent(guidance.calibration.expected)} di sicurezza media. Risultato medio: {percent(guidance.calibration.observed)} su {guidance.calibration.count} {guidance.calibration.count === 1 ? 'previsione' : 'previsioni'}. Una risposta parziale vale metà.</>
           : 'Indica la sicurezza prima di consegnare un esercizio per confrontarla con i risultati.'}</p>
-        <p>{guidance.transfer.count ? <>Applicazioni riuscite al primo incontro: {guidance.transfer.successes} su {guidance.transfer.count}.</> : 'Nessuna prova di applicazione nuova su questo argomento.'}</p>
         {guidance.outcomes.length > 0 && <><p>Risultati dopo una strategia suggerita al Tutor. Non dimostrano che sia stata la causa del risultato.</p>
-          <dl>{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>
+          <dl className="study-outcomes">{guidance.outcomes.map((row) => <div key={row.technique}><dt>{label(data, row.technique)}</dt>
             <dd>{row.successes}/{row.count} in tutto · {row.delayedCount ? `${row.delayedSuccesses}/${row.delayedCount} a distanza` : 'nessun richiamo a distanza'}</dd></div>)}</dl></>}
+        <FirstApplications transfer={guidance.transfer} />
       </>}
     </details>}
     <details><summary>Memoria e collegamenti</summary>

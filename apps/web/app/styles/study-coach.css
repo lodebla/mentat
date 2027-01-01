@@ -26,6 +26,7 @@
 .study-coach small, .waiting-practice small { display: block; font-size: .79rem; color: var(--muted); }
 .study-coach summary { font-weight: 550; padding: .55rem 0; min-height: 2.75rem; cursor: pointer; }
 .study-coach header button { min-width: 2.75rem; min-height: 2.75rem; }
+.study-transfer { margin-block: 1.25rem .75rem; font-variant-numeric: tabular-nums; }
 .study-links { margin-block: 1.25rem .75rem; }
 .study-links section { padding-block: .8rem; border-top: 1px solid var(--border); }
 .study-links h4 { margin: .2rem 0 .65rem; font-size: inherit; color: var(--fg-strong); }
@@ -33,6 +34,7 @@
 .study-links li + li { margin-top: .65rem; }
 .study-links time { font-variant-numeric: tabular-nums; }
 .study-coach > details { border-top: 1px solid var(--border); padding-block: .25rem; }
+.study-coach .study-outcomes { display: block; }
 .study-coach dl > div { display: flex; justify-content: space-between; gap: .5rem; border-top: 1px solid var(--border); padding-block: .35rem; font-size: .8rem; }
 .study-coach dd { text-align: end; margin: 0; font-variant-numeric: tabular-nums; }
 .waiting-practice { max-width: 38rem; min-width: 0; margin-block: .6rem; padding-inline-start: .9rem; border-inline-start: 2px solid var(--accent-line); overflow-wrap: anywhere; font-size: .9rem; }
@@ -55,6 +57,8 @@
 @media (max-width: 520px) {
   .tutor-composer-meta:has(.study-open) .tutor-composer-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .study-coach { padding-inline: 1rem; }
+  .study-coach .study-outcomes > div { display: block; }
+  .study-outcomes dd { text-align: start; }
   .study-coach .activity-choice :is(label, select, button) { width: 100%; }
   .study-coach select, .waiting-practice select { width: 100%; }
   .tutor-composer-meta:has(.study-open) { column-gap: .2rem; }
