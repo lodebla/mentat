@@ -141,7 +141,7 @@ async function choose(id: string, nodeId: string): Promise<string> {
 }
 
 /** One learner message and the Tutor's settled reply; the requests of the turn. */
-async function say(id: string, sessionId: string, words: string, script: readonly ScriptedTool[] = [], reply: { replyToEntryId?: string } = {}): Promise<TutorCall[]> {
+async function say(id: string, sessionId: string, words: string, script: readonly ScriptedTool[] = [], reply: { replyToEntryId?: string; selectedOption?: true } = {}): Promise<TutorCall[]> {
   tutorScript.push(...script.map((step) => ({ ...step, when: words })));
   const before = tutorCalls.length;
   await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: (await client.getProject(id)).focus.activationVersion, text: words, ...reply });
@@ -291,6 +291,91 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     const returned = tutorCalls.slice(before).find((call) => 'evento' in call.context)!.context;
     expect(returned.domandeRisolte).toEqual([{ seq: expect.any(Number), domanda: roma }]);
     expect(returned).not.toHaveProperty('domandaAperta');
+  }, 900_000);
+
+  it('keeps the original question across history reads, a side question and a choice that sounds like a command', async () => {
+    const id = await approvedProject('Una digressione sulle subquery');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const version = (await client.getProject(id)).focus.activationVersion;
+    const question = 'Quale clausola seleziona i clienti di Roma?';
+    await say(id, sessionId, 'Proviamo.', [ask('basi', question, { question, targetIds: ['b1'] })]);
+    const original = (await client.getProject(id)).conversation!.entries.at(-1)!;
+    const aside = 'Quando useresti una subquery?';
+    const request = 'Passiamo alle subquery?';
+    const attempt = (quote: string) => openNode('subquery', 'Apriamo le subquery.', { learnerRequest: { quote } });
+    const choice = 'Quale frase invita a cambiare attività?';
+    await say(id, sessionId, aside, [
+      { name: 'read_history', args: { sessionId } }, { name: 'read_node', args: { conceptId: 'subquery' } }, attempt(aside),
+      ask('basi', choice, { question: choice, response: { kind: 'choice', options: [request, 'Restiamo qui.'] }, targetIds: ['b2'] }),
+    ]);
+    const log = (await client.getProject(id)).conversation!;
+    expect(log.entries.at(-1)?.text).toBe(choice);
+    expect(log.entries.find((entry) => entry.entryId === original.entryId)?.open).toBe(true);
+    expect(log.reads?.at(-1)?.sources).toEqual([expect.stringMatching(/^storico:/), 'subquery']);
+    await say(id, sessionId, request, [attempt(request), explain('basi', 'È un invito. Ora riprendiamo il filtro.')],
+      { replyToEntryId: log.entries.at(-1)!.entryId, selectedOption: true });
+    const same = await client.getProject(id);
+    expect(same.focus.activationVersion).toBe(version);
+    expect(same.conversation!.sections).toBeUndefined();
+    expect(same.coveredTargets).toEqual(['b2']);
+    expect(await tutorTexts(id)).not.toContain('Apriamo le subquery.');
+    await say(id, sessionId, "WHERE citta = 'Roma'", [explain('basi', 'Esatto.', { previousAnswer: 'correct' })], { replyToEntryId: original.entryId });
+    expect((await client.getProject(id)).coveredTargets).toContain('b1');
+    await say(id, sessionId, request, [attempt(request)]);
+    expect(await chatNode(id, sessionId)).toBe('subquery');
+  }, 900_000);
+
+  it('respects a correction queued after a request, even when both were delivered to the same turn', async () => {
+    const id = await approvedProject('Cambio ritirato');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const version = (await client.getProject(id)).focus.activationVersion;
+    const send = (text: string) => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text });
+    const held = Promise.withResolvers<void>();
+    const request = 'Apri Subquery';
+    tutorScript.push({ ...explain('basi', 'Partiamo dalla SELECT.'), when: 'Riepiloga.', hold: held.promise });
+    const before = tutorCalls.length;
+    try {
+      await send('Riepiloga.');
+      await expect.poll(() => tutorCalls[before]?.message, { timeout: 120_000 }).toBe('Riepiloga.');
+      await send(request);
+      await send('Anzi, restiamo qui.');
+      tutorScript.push({ ...openNode('subquery', 'Apro Subquery.', { learnerRequest: { quote: request } }), when: '' },
+        { ...explain('basi', 'Restiamo su SELECT.'), when: '' });
+    } finally { held.resolve(); }
+    await expect.poll(() => tutorCalls.length, { timeout: 120_000 }).toBeGreaterThan(before + 1);
+    await tutorTurnDone(client, id);
+    const snapshot = await client.getProject(id);
+    expect(snapshot.focus.activationVersion).toBe(version);
+    expect(snapshot.conversation!.entries.at(-1)?.text).toBe('Restiamo su SELECT.');
+    expect(snapshot.conversation!.entries.some((entry) => entry.action === 'open_node')).toBe(false);
+  }, 900_000);
+
+  it('lets a newer message cancel a move still in flight without losing that message', async () => {
+    const id = await approvedProject('Rettifica in arrivo');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const version = (await client.getProject(id)).focus.activationVersion;
+    const request = 'Passiamo alle subquery?';
+    const correction = 'No, restiamo qui.';
+    const held = Promise.withResolvers<void>();
+    const before = tutorCalls.length;
+    tutorScript.push({ ...openNode('subquery', 'Ora le subquery.', { learnerRequest: { quote: request } }), when: request, hold: held.promise },
+      { ...explain('basi', 'Va bene, riprendiamo WHERE.'), when: correction });
+    try {
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: request });
+      await expect.poll(() => tutorCalls[before]?.message, { timeout: 120_000 }).toBe(request);
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: version, text: correction });
+    } finally { held.resolve(); }
+    await tutorTurnDone(client, id);
+    const snapshot = await client.getProject(id);
+    expect(snapshot.focus.activationVersion).toBe(version);
+    expect(snapshot.conversation!.entries.slice(-2)).toMatchObject([
+      { author: 'learner', text: correction, delivery: 'delivered' },
+      { author: 'tutor', text: 'Va bene, riprendiamo WHERE.' },
+    ]);
+    expect(await tutorTexts(id)).not.toContain('Ora le subquery.');
   }, 900_000);
 
   it('takes a request written while the Tutor answered in the next turn, and no request an earlier turn took', async () => {
