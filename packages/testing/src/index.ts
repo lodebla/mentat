@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -533,24 +533,20 @@ async function stopProcesses(processes: readonly ManagedProcess[]): Promise<void
     }
   }
 }
+/**
+ * A free port below the range the system gives to outgoing connections (32768 and up on Linux): a restarted server takes the same
+ * port again, and no connection opened meanwhile can hold it.
+ */
 async function allocatePort(): Promise<number> {
-  const server = createServer();
-  let resolveListening!: () => void;
-  let rejectListening!: (error: Error) => void;
-  const listening = new Promise<void>((resolve, reject) => {
-    resolveListening = resolve;
-    rejectListening = reject;
-  });
-  server.once('error', rejectListening);
-  server.listen(0, '127.0.0.1', resolveListening);
-  await listening;
-  const address = server.address();
-  if (!address || typeof address === 'string') {
-    throw new Error('The test web server did not get a TCP port.');
+  for (;;) {
+    const port = randomInt(20_000, 32_768);
+    const server = createServer();
+    const free = await new Promise<boolean>((resolve, reject) => {
+      server.once('error', (error: NodeJS.ErrnoException) => { if (error.code === 'EADDRINUSE') resolve(false); else reject(error); });
+      server.listen(port, '127.0.0.1', () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve(); }); });
+    return port;
   }
-
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve());
-  });
-  return address.port;
 }
