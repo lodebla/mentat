@@ -8,7 +8,7 @@ import { readProjectMemoryPolicy } from './memory-policies';
 
 type Queryable = Pool | PoolClient;
 type Observations = Awaited<ReturnType<typeof readMemoryObservations>>;
-type Link = { evidence_id: string; target_id: string; target_revision: string; deferred_until: string | null } & (
+type Link = { evidence_id: string; target_id: string; target_revision: string; deferred_until: string | null; deferred_policy: MemorySchedulerPolicy | null } & (
     | { criterion: string; assessed_level: 2 | 3; met: boolean }
     | { criterion: null; assessed_level: null; met: null }
   );
@@ -72,12 +72,12 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
       modes.set(id, prior === undefined || prior === mode ? mode : null);
       samples.push({ ...row, mode });
     }
-    // A card has just one due date. Mixing exercise formats invalidates both the candidate's fit and its use for that card.
-    const homogeneous = samples.filter((row) => modes.get(key(row.targetId, row.targetRevision)) === row.mode);
-    for (const mode of new Set(samples.map((sample) => sample.mode))) fits.set(mode, await fitPersonalMemory(homogeneous, mode, baseline));
+    // The fit excludes mixed histories. The mode map also prevents applying a fit from other cards to a mixed one.
+    const formats = new Set(samples.map((sample) => sample.mode));
+    for (const mode of formats) fits.set(mode, await fitPersonalMemory(samples, mode, baseline));
   }
   const links = (await db.query<Link>(`SELECT c.evidence_id,c.target_id,l.target_revision,l.criterion_id AS criterion,l.assessed_level,c.met,
-      m.memory->>'dueAt' AS deferred_until
+      m.memory->>'dueAt' AS deferred_until,m.policy AS deferred_policy
     FROM study_target_links l JOIN study_credits c ON c.work_id=l.work_id AND c.target_id=l.target_id
     LEFT JOIN target_memory_states m ON $2 AND m.project_id=l.project_id AND m.target_id=l.target_id AND m.target_revision=l.target_revision
       AND m.memory->>'deferralEvidenceId'=c.evidence_id::text
@@ -102,9 +102,9 @@ export async function projectSchedule(db: Queryable, projectId: string, observat
     }
   }
   const policyFor = (id: string) => fits.get(modes.get(id) ?? '')?.policy ?? baseline;
-  function originalForTarget(targetId: string, targetRevision: string) {
+  function originalForTarget(targetId: string, targetRevision: string, saved?: MemorySchedulerPolicy) {
     const id = key(targetId, targetRevision);
-    return reconstructMemory({ targetId, targetRevision, observations: groups.get(id) ?? [] }, policyFor(id));
+    return reconstructMemory({ targetId, targetRevision, observations: groups.get(id) ?? [] }, saved ?? policyFor(id));
   }
   async function forTarget(targetId: string, targetRevision: string) {
     const id = key(targetId, targetRevision);
@@ -175,8 +175,8 @@ export async function studyMemoryReport(db: Queryable, projectId: string,
   const links: StudyCoachView['links'] = [];
   if (!observations.length) return { memory: [], links, deferrals };
   const plan = await projectSchedule(db, projectId, observations, await readProjectMemoryPolicy(db, projectId), true);
-  const memory = Array.from(plan.fits.values(), ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }) =>
-    ({ mode, status, training, validation, targets, baselineLoss, candidateLoss }));
+  const memory = Array.from(plan.fits.values(), ({ mode, status, training, validation, targets, mixedTargets, late, baselineLoss, candidateLoss }) =>
+    ({ mode, status, training, validation, targets, mixedTargets, late, baselineLoss, candidateLoss }));
   if (!plan.byAnswer.size) return { memory, links, deferrals };
   const statements = new Map(targets.map((target) => [key(target.id, target.revision), target.statement]));
   // Only the history is limited to 20 whole answers. A current due date may depend on an older one.
@@ -197,8 +197,9 @@ export async function studyMemoryReport(db: Queryable, projectId: string,
       const common = { exerciseId: source.administrationId, answeredAt: source.answeredAt, sourceTargetId: source.targetId,
         targetId: row.target_id, targetStatement };
       let extensionHours = 0;
-      if (row.deferred_until && Date.parse(row.deferred_until) > now.getTime()) {
-        const { memory: original } = await plan.originalForTarget(row.target_id, row.target_revision);
+      if (row.deferred_until && row.deferred_policy && Date.parse(row.deferred_until) > now.getTime()) {
+        // Both dates must use the weights stored with this card, not the fit a new answer would receive today.
+        const { memory: original } = await plan.originalForTarget(row.target_id, row.target_revision, row.deferred_policy);
         if (original.status === 'scheduled') {
           extensionHours = (Date.parse(row.deferred_until) - Date.parse(original.dueAt)) / HOUR;
           deferrals.push({ ...common, sourceStatement: sourceStatement ?? null, originalDueAt: original.dueAt, dueAt: row.deferred_until });

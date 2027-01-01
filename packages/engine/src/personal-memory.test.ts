@@ -119,17 +119,26 @@ describe('fitPersonalMemory', () => {
     expect(fit.policy).toBe(baseline);
   });
 
+  it('requires the relative improvement even when the absolute gain is enough', async () => {
+    const baseline = await getInitialMemorySchedulerPolicy();
+    const slow = await learner(forgetful);
+    const samples = simulate({ targets: 40, reviews: 8, seed: 4, learnerAt: () => slow });
+    const fit = await fitPersonalMemory(samples, 'recall', baseline);
+    expect(fit.baselineLoss! - fit.candidateLoss!).toBeGreaterThan(0.005);
+    expect(fit.candidateLoss!).toBeGreaterThan(fit.baselineLoss! * 0.98);
+    expect(fit.status).toBe('baseline');
+    expect(fit.policy).toBe(baseline);
+  });
+
   it('accepts a verified improvement and returns a scheduler policy that reconstructMemory applies', async () => {
     const baseline = await getInitialMemorySchedulerPolicy();
     const slow = await learner(forgetful);
-    const samples = simulate({
-      targets: 40, reviews: 8, seed: 4, learnerAt: () => slow, modeOf: (review) => (review % 3 === 2 ? 'choice' : 'recall'),
-    });
+    const samples = simulate({ targets: 80, reviews: 8, seed: 4, learnerAt: () => slow });
 
     const fit = await fitPersonalMemory(samples, 'recall', baseline);
 
     expect(fit.status).toBe('improved');
-    expect(fit.targets).toBe(40);
+    expect(fit.targets).toBe(80);
     expect(fit.training).toBeGreaterThanOrEqual(100);
     expect(fit.validation).toBeGreaterThanOrEqual(25);
     expect(fit.candidateLoss!).toBeLessThan(fit.baselineLoss! * 0.98);
@@ -147,16 +156,53 @@ describe('fitPersonalMemory', () => {
     expect(after.memory.stability!).toBeLessThan(before.memory.stability!);
   });
 
-  it('scores only the requested mode while replaying every mode of the target', async () => {
+  it('leaves mixed cards out without changing the predictions for a clean card of that format', async () => {
     const baseline = await getInitialMemorySchedulerPolicy();
     const slow = await learner(forgetful);
-    const samples = simulate({
-      targets: 40, reviews: 8, seed: 4, learnerAt: () => slow, modeOf: (review) => (review % 3 === 2 ? 'choice' : 'recall'),
-    });
+    const samples = simulate({ targets: 40, reviews: 8, seed: 4, learnerAt: () => slow,
+      modeOf: (review) => review === 0 ? 'choice' : 'recall' });
+    for (const mode of ['recall', 'choice']) {
+      expect(await fitPersonalMemory(samples, mode, baseline)).toMatchObject({
+        status: 'insufficient', mixedTargets: 40, training: 0, validation: 0, policy: baseline,
+      });
+    }
+    const clean = simulate({ targets: 25, reviews: 6, seed: 8, learnerAt: () => slow })
+      .map((row) => ({ ...row, targetId: `other-${row.targetId}` }));
+    const expected = await fitPersonalMemory(clean, 'recall', baseline);
+    expect(await fitPersonalMemory([...clean, ...samples], 'recall', baseline)).toEqual({ ...expected, mixedTargets: 40 });
+  });
 
-    const choice = await fitPersonalMemory(samples, 'choice', baseline);
-    expect(choice.training + choice.validation).toBe(80);
-    expect(choice.status).toBe('insufficient');
-    expect(choice.policy).toBe(baseline);
+  it('does not count revisions or targets first scored in the holdout towards training diversity', async () => {
+    const baseline = await getInitialMemorySchedulerPolicy();
+    const slow = await learner(forgetful);
+    const samples = simulate({ targets: 26, reviews: 6, seed: 4, learnerAt: () => slow, gapDays: () => 12 });
+    const revisions = samples.map((row) => ({ ...row, targetId: 'one', targetRevision: row.targetId }));
+    expect(await fitPersonalMemory(revisions, 'recall', baseline)).toMatchObject({
+      status: 'insufficient', training: 104, validation: 26, targets: 1, policy: baseline,
+    });
+    // The tenth objective has a single prediction, later than all the others.
+    const late = samples.slice(-2).map((row) => ({ ...row, targetId: 'tenth' }));
+    const nine = revisions.slice(0, -6).map((row, i) => ({ ...row, targetId: String(Math.floor(i / 6) % 9) }));
+    expect(await fitPersonalMemory([...nine, ...late], 'recall', baseline)).toMatchObject({
+      status: 'insufficient', training: 101, validation: 25, targets: 9, policy: baseline,
+    });
+  });
+
+  it('freezes the split before dropping late grades, including one hidden by a more recent short review', async () => {
+    const baseline = await getInitialMemorySchedulerPolicy();
+    const slow = await learner(forgetful);
+    const samples = simulate({ targets: 25, reviews: 6, seed: 8, learnerAt: () => slow, gapDays: () => 12 });
+    const lastTraining = samples[4]!;
+    const firstTest = samples[5]!;
+    const boundary = Date.parse(firstTest.answeredAt);
+    const short = { ...lastTraining, id: 'later', sequence: 200, answerSequence: 200,
+      answeredAt: new Date(Date.parse(lastTraining.answeredAt) + 60_000).toISOString(),
+      recordedAt: new Date(Date.parse(lastTraining.answeredAt) + 60_000).toISOString() };
+    const fit = (offset: number) => fitPersonalMemory([short, ...samples.map((row) => row === lastTraining
+      ? { ...row, recordedAt: new Date(boundary + offset).toISOString() } : row)], 'recall', baseline);
+    expect(await fit(-1)).toMatchObject({ training: 100, validation: 25, late: 0 });
+    for (const delay of [0, 1]) {
+      expect(await fit(delay)).toMatchObject({ status: 'insufficient', training: 99, validation: 24, late: 2, policy: baseline });
+    }
   });
 });

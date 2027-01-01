@@ -20,7 +20,11 @@ export type PersonalMemoryFit = {
   readonly training: number;
   /** Scored predictions in the strict holdout. */
   readonly validation: number;
+  /** Distinct objectives used for fitting, not revisions or holdout-only objectives. */
   readonly targets: number;
+  readonly mixedTargets: number;
+  /** Predictions excluded because the required grades were not known in time. */
+  readonly late: number;
   /** Mean bounded log loss on the holdout; null when the sample is too small to measure. */
   readonly baselineLoss: number | null;
   readonly candidateLoss: number | null;
@@ -63,7 +67,8 @@ const SEARCH: readonly { readonly index: number; readonly steps: readonly ((weig
 interface ScoredPrediction {
   readonly sample: RatedSample;
   /** Position in its target timeline: the prediction uses the card after the observation before it. */
-  readonly target: string;
+  readonly timeline: readonly RatedSample[];
+  readonly historyKnown: boolean;
   readonly position: number;
   readonly lagDays: number;
   readonly outcome: 0 | 1;
@@ -107,32 +112,24 @@ function boundedLogLoss(probability: number, outcome: 0 | 1): number {
   return -Math.log(outcome === 1 ? bounded : 1 - bounded);
 }
 
-/** Mean log loss of each slice: every target timeline replayed once, in answer order, with all its eligible history (every mode). */
-function evaluate(
-  scheduler: FsrsScheduler<'FSRS-7'>,
-  timelines: ReadonlyMap<string, readonly RatedSample[]>,
-  scored: readonly ScoredPrediction[],
-  boundary: number,
-): { readonly training: number; readonly validation: number } {
-  const cards = new Map<string, readonly DefaultSchedulerCard<'FSRS-7'>[]>();
-  for (const [target, timeline] of timelines) {
-    const history = timeline.map(({ answeredAt, rating }) => ({ rating, reviewTime: new Date(answeredAt) }));
-    const initialCard = scheduler.newCard({ now: history[0]!.reviewTime, cardId: timeline[0]!.targetId });
-    cards.set(target, scheduler.forward({ initialCard, history }).map(({ card }) => card));
+/** Replay only the prefixes needed for this slice. Each card advances in answer order, never past the next prediction. */
+function evaluate(scheduler: FsrsScheduler<'FSRS-7'>, predictions: readonly ScoredPrediction[]): number {
+  const cards = new Map<readonly RatedSample[], { position: number; card: DefaultSchedulerCard<'FSRS-7'> }>();
+  let loss = 0;
+  for (const { timeline, position, lagDays, outcome } of predictions) {
+    let state = cards.get(timeline);
+    if (!state) {
+      const first = timeline[0]!;
+      state = { position: 0, card: scheduler.newCard({ now: new Date(first.answeredAt), cardId: first.targetId }) };
+      cards.set(timeline, state);
+    }
+    while (state.position < position) {
+      const review = timeline[state.position++]!;
+      state.card = scheduler.review({ card: state.card, grade: review.rating, now: new Date(review.answeredAt) }).card;
+    }
+    loss += boundedLogLoss(scheduler.model.forgettingCurve(state.card, lagDays), outcome);
   }
-  let training = 0;
-  let validation = 0;
-  scored.forEach((prediction, index) => {
-    const card = cards.get(prediction.target)![prediction.position - 1]!;
-    const recall = scheduler.model.forgettingCurve(
-      { stability: card.stability, stabilityFast: card.stabilityFast, difficulty: card.difficulty },
-      prediction.lagDays,
-    );
-    const loss = boundedLogLoss(recall, prediction.outcome);
-    if (index < boundary) training += loss;
-    else validation += loss;
-  });
-  return { training: training / boundary, validation: validation / (scored.length - boundary) };
+  return loss / predictions.length;
 }
 
 /**
@@ -161,13 +158,24 @@ export async function fitPersonalMemory(
   }
 
   const scored: ScoredPrediction[] = [];
-  for (const [target, timeline] of timelines) {
+  const mixed = new Set<string>();
+  for (const timeline of timelines.values()) {
+    if (!timeline.some((row) => row.mode === mode)) continue;
+    if (timeline.some((row) => row.mode !== mode)) {
+      mixed.add(timeline[0]!.targetId);
+      continue;
+    }
     timeline.sort(compareMemoryObservations);
+    let latestGrade = -Infinity;
     for (let position = 1; position < timeline.length; position += 1) {
+      const previous = timeline[position - 1]!;
       const sample = timeline[position]!;
-      const lagDays = (Date.parse(sample.answeredAt) - Date.parse(timeline[position - 1]!.answeredAt)) / DAY_MS;
-      if (sample.mode !== mode || lagDays < MIN_LAG_DAYS) continue;
-      scored.push({ sample, target, position, lagDays, outcome: sample.rating === Rating.Good ? 1 : 0 });
+      const answered = Date.parse(sample.answeredAt);
+      // A late grade can precede several later answers, including unscored same-day repetitions.
+      latestGrade = Math.max(latestGrade, Date.parse(previous.recordedAt));
+      const lagDays = (answered - Date.parse(previous.answeredAt)) / DAY_MS;
+      if (lagDays < MIN_LAG_DAYS) continue;
+      scored.push({ sample, timeline, position, lagDays, historyKnown: latestGrade < answered, outcome: sample.rating === Rating.Good ? 1 : 0 });
     }
   }
   scored.sort((left, right) => compareMemoryObservations(left.sample, right.sample));
@@ -177,15 +185,28 @@ export async function fitPersonalMemory(
   while (boundary > 0 && boundary < scored.length
     && Date.parse(scored[boundary]!.sample.answeredAt) === Date.parse(scored[boundary - 1]!.sample.answeredAt)) boundary += 1;
 
-  const successes = (slice: readonly ScoredPrediction[]) => slice.filter(({ outcome }) => outcome === 1).length;
-  const trainingSlice = scored.slice(0, boundary);
-  const validationSlice = scored.slice(boundary);
+  // Freeze the split before excluding unavailable grades. No later answer can replace a missing training case.
+  const cutoff = boundary < scored.length ? Date.parse(scored[boundary]!.sample.answeredAt) : Infinity;
+  const trainingSlice: ScoredPrediction[] = [];
+  const validationSlice: ScoredPrediction[] = [];
+  const targets = new Set<string>();
+  for (const [index, prediction] of scored.entries()) {
+    if (!prediction.historyKnown) continue;
+    if (index >= boundary) validationSlice.push(prediction);
+    else if (Date.parse(prediction.sample.recordedAt) < cutoff) {
+      trainingSlice.push(prediction);
+      targets.add(prediction.sample.targetId);
+    }
+  }
   const base = {
     mode,
     training: trainingSlice.length,
     validation: validationSlice.length,
-    targets: new Set(scored.map(({ target }) => target)).size,
+    targets: targets.size,
+    mixedTargets: mixed.size,
+    late: scored.length - trainingSlice.length - validationSlice.length,
   };
+  const successes = (slice: readonly ScoredPrediction[]) => slice.reduce((sum, prediction) => sum + prediction.outcome, 0);
   const trainingSuccesses = successes(trainingSlice);
   const validationSuccesses = successes(validationSlice);
   if (base.training < MIN_TRAINING || base.validation < MIN_VALIDATION || base.targets < MIN_TARGETS
@@ -194,8 +215,7 @@ export async function fitPersonalMemory(
     return { status: 'insufficient', ...base, baselineLoss: null, candidateLoss: null, policy: baseline };
   }
 
-  const baselineScore = evaluate(baselineScheduler, timelines, scored, boundary);
-  let best = { weights: [...baseline.configuration.weights], scheduler: baselineScheduler, score: baselineScore };
+  let best = { weights: baseline.configuration.weights, scheduler: baselineScheduler, score: evaluate(baselineScheduler, trainingSlice) };
   for (const { index, steps } of SEARCH) {
     let bestStep = best;
     for (const step of steps) {
@@ -204,18 +224,20 @@ export async function fitPersonalMemory(
       const weights = clipFSRS7Parameters(proposal);
       if (weights.every((weight, position) => weight === best.weights[position])) continue;
       const scheduler = await schedulerWith(baseline, weights);
-      const score = evaluate(scheduler, timelines, scored, boundary);
-      if (score.training < bestStep.score.training - MIN_TRAINING_STEP_GAIN) bestStep = { weights, scheduler, score };
+      const score = evaluate(scheduler, trainingSlice);
+      if (score < bestStep.score - MIN_TRAINING_STEP_GAIN) bestStep = { weights, scheduler, score };
     }
     best = bestStep;
   }
 
+  const baselineLoss = evaluate(baselineScheduler, validationSlice);
   if (best.scheduler === baselineScheduler) {
-    return { status: 'baseline', ...base, baselineLoss: baselineScore.validation, candidateLoss: null, policy: baseline };
+    return { status: 'baseline', ...base, baselineLoss, candidateLoss: null, policy: baseline };
   }
-  const gain = baselineScore.validation - best.score.validation;
-  if (gain < MIN_ABSOLUTE_GAIN || gain < baselineScore.validation * MIN_RELATIVE_GAIN) {
-    return { status: 'baseline', ...base, baselineLoss: baselineScore.validation, candidateLoss: best.score.validation, policy: baseline };
+  const candidateLoss = evaluate(best.scheduler, validationSlice);
+  const gain = baselineLoss - candidateLoss;
+  if (gain < MIN_ABSOLUTE_GAIN || gain < baselineLoss * MIN_RELATIVE_GAIN) {
+    return { status: 'baseline', ...base, baselineLoss, candidateLoss, policy: baseline };
   }
 
   const configuration = copyConfiguration(best.scheduler.config);
@@ -225,8 +247,8 @@ export async function fitPersonalMemory(
   return {
     status: 'improved',
     ...base,
-    baselineLoss: baselineScore.validation,
-    candidateLoss: best.score.validation,
+    baselineLoss,
+    candidateLoss,
     policy: { ...baseline, schedulerPolicyVersion: `${baseline.schedulerPolicyVersion}+personal:${changed.join(',')}`, configuration },
   };
 }
