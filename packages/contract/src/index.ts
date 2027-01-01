@@ -1601,8 +1601,8 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-/** The four forms of «Riformula». «Mostrami il codice» is added with the Repository spec on the same contract. */
-export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed')]);
+/** The code form requires an imported repository copy. */
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed'), Type.Literal('code')]);
 export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
 /** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
 export const RephraseTutorEntryRequestSchema = Type.Object({

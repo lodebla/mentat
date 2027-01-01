@@ -6,7 +6,7 @@ import { EXERCISE_REQUEST_MESSAGE, ModelConfigurationRequestSchema, type ModelCo
 import { administerExerciseInTransaction, appendProjectEvent, buildExerciseView, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, latestUsableSummary, listSessions, moveChatByTutor, probeExerciseAdministration, readConversation, readEntryAttachments, readExplainAgainIntent, readHistory, readPretestOrientations, readProjectReviewNeed, readProjectSessionFocus, readReviewReport, readTargetExerciseStates, searchHistory, recordTutorInterruption, startDeferredExerciseReturn, wasExerciseRequested } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt, type PreparationProjectFacts } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, OPEN_NODE_TUTOR_TOOL, PiAiInvocationError, PREPARATION_CONCEPT_ID, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type OpenNodeArgs, type Presentation, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { newCommandId } from '@mentat/sdk';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
@@ -18,7 +18,7 @@ import { reviewConversationScope } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { ARTIFACT_NOT_REUSABLE, EXERCISE_REFUSALS, exerciseReturnFact, FAILED_EVALUATION_COVERAGE_REFUSAL, NODE_UNAVAILABLE, openNodeRefusal, PREPARATION_ARTIFACT_REFUSAL, PRETEST_READ_SOURCE, PREVIOUS_ANSWER_REFUSAL, REPOSITORY_READ_SOURCES, reviewsAtResumption, tutorContextEntries, tutorConversationContext, tutorNode, tutorPreparationContext, tutorPretestRead, tutorTurnContext, unknownTargetRefusal, type NodeEvidenceRow, type TutorQuestionFact } from './tutor-context';
 import { describeTutorPrompt, simulatedProviderFetch, summarizeArtifactSpec, tutorTraceSteps } from '@mentat/llm';
-import type { ProviderSimulationOutcome } from '@mentat/contract';
+import type { CodeCitation, ProviderSimulationOutcome, RephraseChoice } from '@mentat/contract';
 import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 
 /**
@@ -428,8 +428,12 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
         return ARTIFACT_NOT_REUSABLE;
       }
-      const referenceError = (await repository.resolveReferences(args)).error;
-      if (referenceError) return referenceError;
+      const resolved = await repository.resolveReferences(args);
+      if (resolved.error) return resolved.error;
+      if (rephrase) {
+        const refusal = rephraseRefusal(rephrase.choice, args.presentation, resolved.citations);
+        if (refusal) return refusal;
+      }
       // TUTOR12: the message that answers a failed evaluation only says the learner may retry it: it covers nothing.
       if (returnFact?.tipo === 'valutazione_non_riuscita' && 'targetIds' in args && args.targetIds?.length) return FAILED_EVALUATION_COVERAGE_REFUSAL;
       // TUTOR12: a verdict is on the open question of this chat, once the learner replied to it.
@@ -654,6 +658,16 @@ async function exerciseAnnouncement(client: PoolClient, turn: TutorTurn, turnId:
   return `Obiettivo dell’esercizio: ${result.rows[0].statement}`;
 }
 
+/** Check the requested form against what the learner will see, including when a saved action is recovered. */
+function rephraseRefusal(choice: RephraseChoice, presentation: Presentation, citations: readonly CodeCitation[]): string | undefined {
+  if (choice === 'diagram' && !presentation.artifacts?.some((item) => item.type === 'diagram')) {
+    return 'Inserisci un diagram in presentation.artifacts. Descriverlo a parole non basta.';
+  }
+  if (choice === 'code' && !citations.some((ref) => ref.snapshotId && ref.kind === 'file' && ref.content?.trim())) {
+    return 'Cita in presentation.codeRefs le righe pertinenti di un file della copia del progetto. Una cartella o un allegato non bastano.';
+  }
+}
+
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
@@ -685,6 +699,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       // takes the instance's time; I23: what it decides of the learning (the review available, the next step, an exercise) the account's.
       const now = runtime.clock.now();
       const learnerTime = await accountNow(client, turn.account_id, now);
+      const rephrase = await readRephraseIntent(client, turn.session_id);
+      if (rephrase && (action.action !== 'explain' || action.args.question)) throw new Error('Expected a rephrasing without a question.');
       let entryId: string | undefined;
       if (action.action === 'next') {
         const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, learnerTime);
@@ -711,8 +727,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // Step references are shown inside their step; the message cites only its own references.
         const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' || announcement !== null ? presentation : action.args);
         if (resolved.error) throw new Error(resolved.error);
-        // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
-        const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
+        if (rephrase) {
+          const refusal = rephraseRefusal(rephrase.choice, presentation, resolved.citations);
+          if (refusal) throw new Error(refusal);
+        }
         // TAUGHT: the targets the entry covers, as the Tutor declared them (validated against its node before the action was accepted).
         const covered = 'targetIds' in action.args && action.args.targetIds ? [...new Set(action.args.targetIds)] : [];
         // TUTOR12: the verdict goes on the question a message this turn takes answers, still not solved: the same reading that admitted

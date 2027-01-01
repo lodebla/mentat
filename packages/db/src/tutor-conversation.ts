@@ -9,6 +9,7 @@ import { EXERCISE_REQUEST_MESSAGE, type CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
+import { createRepositoryReader } from './repository-tools';
 import { reviewTrialOpen } from './review-explain-again';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
@@ -27,17 +28,21 @@ interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; reph
 /**
  * The latest message the Tutor has taken in hand, when no Tutor answer has followed it yet. A message queued behind an active turn is
  * not in hand until a turn takes it over, and it is written before the answer of the turn it waited for: it is answered only by an
- * answer of the turn that took it over (or of a later one, a retry), never by that preceding answer. An interrupted attempt answers nothing.
+ * answer of the turn that took it over (or of a later one, a retry), never by that preceding answer. A failed attempt answers nothing. A stop or a move to another section withdraws a rephrasing.
  */
 async function readUnansweredLearnerMessage(client: Queryable, sessionId: string): Promise<LearnerMessageIntents | null> {
-  const latest = await client.query<LearnerMessageIntents & { answered: boolean }>(
+  const latest = await client.query<LearnerMessageIntents & { closed: boolean }>(
     `SELECT message.explain_again, message.rephrase_of, message.rephrase_choice, message.original, EXISTS (
        SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id JOIN tutor_turns taking ON taking.id=message.turn_id
-       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal) AS answered
-     FROM (SELECT e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
+       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal)
+       OR (message.rephrase_of IS NOT NULL AND (
+         EXISTS (SELECT 1 FROM tutor_turns stopped JOIN tutor_turns taking ON taking.id=message.turn_id
+           WHERE stopped.session_id=$1 AND stopped.stopped_by_learner AND stopped.ordinal >= taking.ordinal)
+         OR EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=$1 AND c.seq > message.seq))) AS closed
+     FROM (SELECT e.seq, e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
        WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1) message`, [sessionId]);
   const row = latest.rows[0];
-  if (!row || row.answered) return null;
+  if (!row || row.closed) return null;
   return { explain_again: row.explain_again, rephrase_of: row.rephrase_of, rephrase_choice: row.rephrase_choice, original: row.original };
 }
 
@@ -516,6 +521,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       if (!target.rowCount) return { kind: 'not_found' };
       // ↻ is no path of help during a trial, nor while the Tutor prepares one: it is refused, never held like a message.
       if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };
+      if (rephrase.choice === 'code' && !await createRepositoryReader(scope.client, accountId, projectId).available()) {
+        return { kind: 'conflict', conflictType: 'repository_unavailable', factId: projectId, message: 'Importa un repository per vedere il codice.' };
+      }
     }
     let accepted: readonly AcceptedAttachment[] = [];
     if (attachments.length) {
@@ -578,10 +586,13 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const turnId = randomUUID();
     let entryId: string | undefined;
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
-    await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'queued', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}), ...(selectedOption ? { selectedOption } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
+    }
+    // Retrying a failed variant must not take its successor in hand, even if the successor is ordinary text.
+    if (!retry || !await readRephraseIntent(scope.client, sessionId)) {
+      await takeQueuedMessages(scope.client, sessionId, turnId, !retry);
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -620,6 +631,19 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   return entryId;
 }
 
+/** Take the leading run of ordinary messages or one choice, never both. A return or retry already has its own intent. */
+async function takeQueuedMessages(client: PoolClient, sessionId: string, turnId: string, allowChoice: boolean): Promise<void> {
+  await client.query(
+    `WITH queue AS (
+       SELECT id, seq, rephrase_of FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued'
+     ), boundary AS (
+       SELECT min(seq) AS first_seq, min(seq) FILTER (WHERE rephrase_of IS NOT NULL) AS choice_seq FROM queue
+     )
+     UPDATE tutor_entries e SET turn_id=$2, delivery_status='delivered'
+     FROM queue q, boundary b WHERE e.id=q.id
+       AND (b.choice_seq IS NULL OR q.seq < b.choice_seq OR ($3 AND q.seq=b.first_seq))`, [sessionId, turnId, allowChoice]);
+}
+
 /** Caller holds the project lock; delivery and the following turn are one durable transition. */
 export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
   const session = await client.query<{ project_id: string; account_id: string; activation_version: number }>(
@@ -636,7 +660,7 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
   if (!row) return null;
   const turnId = randomUUID();
   await client.query("INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at) VALUES ($1,$2,$3,$4,$5,'accepted',$6)", [turnId, sessionId, row.project_id, row.account_id, row.activation_version, now]);
-  await client.query("UPDATE tutor_entries SET turn_id=$2,delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
+  await takeQueuedMessages(client, sessionId, turnId, true);
   return turnId;
 }
 
@@ -831,7 +855,7 @@ export async function releaseQueuedAfterUnavailableExercise(client: PoolClient, 
 }
 
 async function publishStartedTurn(client: PoolClient, projectId: string, sessionId: string, turnId: string, now: Date, deliverQueued = true): Promise<void> {
-  if (deliverQueued) await client.query("UPDATE tutor_entries SET turn_id=$2,delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
+  if (deliverQueued) await takeQueuedMessages(client, sessionId, turnId, false);
   await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, refs: { projectId, sessionId, turnId }, data: await readConversation(client, projectId, sessionId) });
   // Delivered to every web instance: the turn is claimed once, so a redelivery cannot comment twice.
   await client.query("SELECT pg_notify('mentat_tutor_turns', $1)", [turnId]);

@@ -231,47 +231,50 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
     } finally { setLoadingOlder(false); }
   }
-  // The sections control: a section not loaded yet is reached by loading the older pages up to its start, then it takes the focus.
-  const [jumpTo, setJumpTo] = useState<number | null>(null);
+  // A section heading or the exact original of a rephrasing, possibly beyond the loaded page.
+  const [jumpTo, setJumpTo] = useState<string | null>(null);
   const [sectionsOpen, setSectionsOpen] = useState(false);
   // On a phone the control lives in the session header (its slot, rendered by the study view), not in the log.
   const phone = useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false);
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeadSlot(document.getElementById(chatNodesSlotId(snapshot.projectId))); }, [snapshot.projectId]);
-  async function showSection(seq: number) {
+  async function showLocation(target: { seq: number } | { entryId: string }) {
     setSectionsOpen(false);
-    if (sessionId && !sectionLoaded(seq) && olderCursor !== undefined) {
+    const present = 'seq' in target ? sectionLoaded(target.seq) : everyEntry.some((entry) => entry.entryId === target.entryId);
+    if (sessionId && !present && olderCursor !== undefined) {
       setLoadingOlder(true);
       setMessage('');
       try {
-        let pages: Conversation['entries'] = [];
+        const pages: Conversation['entries'][] = [];
         let cursor: number | undefined = olderCursor;
-        while (cursor !== undefined && (seq === 0 || (pages[0]?.seq ?? cursor) >= seq)) {
+        while (cursor !== undefined) {
           const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: cursor });
-          pages = [...page.entries, ...pages];
+          pages.push(page.entries);
           cursor = page.olderCursor;
+          if ('seq' in target ? (page.entries[0]?.seq ?? Infinity) < target.seq : page.entries.some((entry) => entry.entryId === target.entryId)) break;
         }
-        setLoaded((current) => ({ sessionId, entries: [...pages, ...(current?.sessionId === sessionId ? current.entries : conversation)], cursor }));
+        pages.reverse();
+        setLoaded((current) => ({ sessionId, entries: [...pages, current?.sessionId === sessionId ? current.entries : conversation].flat(), cursor }));
       } catch {
         setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
         return;
       } finally { setLoadingOlder(false); }
     }
     atEnd.current = false;
-    setJumpTo(seq);
+    setJumpTo('seq' in target ? `tutor-section-${sessionId ?? ''}-${target.seq}` : `tutor-entry-${target.entryId}`);
   }
   useEffect(() => {
     if (jumpTo === null) return;
-    const heading = document.getElementById(`tutor-section-${sessionId ?? ''}-${jumpTo}`);
-    if (!heading) return;
-    heading.scrollIntoView({ block: 'start' });
-    // Under a sticky session header (the page scrolls, as on a phone) the heading stays visible just below it.
-    const header = heading.closest('.roadmap-study-view')?.querySelector('.roadmap-session-header');
-    if (header && header.getBoundingClientRect().bottom > heading.getBoundingClientRect().top) {
-      heading.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 8}px`;
-      heading.scrollIntoView({ block: 'start' });
+    const destination = document.getElementById(jumpTo);
+    if (!destination) return;
+    destination.scrollIntoView({ block: 'start' });
+    // Under a sticky session header (the page scrolls, as on a phone), keep the destination visible.
+    const header = destination.closest('.roadmap-study-view')?.querySelector('.roadmap-session-header');
+    if (header && header.getBoundingClientRect().bottom > destination.getBoundingClientRect().top) {
+      destination.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 8}px`;
+      destination.scrollIntoView({ block: 'start' });
     }
-    heading.focus({ preventScroll: true });
+    destination.focus({ preventScroll: true });
     setJumpTo(null);
   }, [jumpTo, items.length, sessionId]);
   async function send(value: string, optionFor?: string) {
@@ -357,6 +360,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   async function rephrase(entryId: string, choice: RephraseChoice) {
     if (!sessionId || exerciseBlocking) return;
+    atEnd.current = true;
     setMessage('');
     // A failed choice is repeated with the same command until the server has taken it.
     const key = `${sessionId}:${snapshot.focus.activationVersion}:${entryId}:${choice}`;
@@ -429,8 +433,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const resume = exercise?.phase === 'evaluated' && !responding && !shown?.commentingExercise
     && shown?.pausedQuestion?.exerciseId === exercise.exerciseId ? shown.pausedQuestion : undefined;
   const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
-    {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
-      {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}
+    {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} id={`tutor-entry-${entry.entryId}`} tabIndex={-1} className="tutor-entry" data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
+      {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} loading={loadingOlder} onOriginal={() => void showLocation({ entryId: entry.rephraseOf! })} />}
       {entry.author === 'tutor'
         ? <div className="tutor-text"><strong>Tutor:</strong> <TutorMarkdown text={entry.text} /></div>
         : <p className="tutor-text"><strong>Tu:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.replyToEntryId && everyEntry.find((question) => question.entryId === entry.replyToEntryId)?.options?.includes(entry.text)
@@ -440,7 +444,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}
       {entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" className="small" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { draft.cite(entry.entryId); composer.current?.focus(); }}>Rispondi</button></>}</p>}
-      {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
+      {entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} hasRepository={snapshot.repositorySource !== null} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}
     </div>)}
   </div></ArtifactsReadOnly.Provider>;
   // The block moves above the log's end when the first entry after the outcome arrives (often the Tutor's return turn): the key lets React
@@ -485,7 +489,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     <button type="button" className="ghost small tutor-sections-toggle" data-testid="tutor-sections-toggle" aria-label={`Nodi della chat (${sections.length})`} aria-expanded={sectionsOpen} aria-controls={`tutor-sections-${sessionId}`} onClick={() => setSectionsOpen((open) => !open)}><Icon name="map" />Nodi ({sections.length})</button>
     <nav id={`tutor-sections-${sessionId}`} className="tutor-sections-list" data-open={sectionsOpen || undefined} aria-label="Nodi della chat">
       <ol>{sections.map((section) => <li key={section.seq}><button type="button" className="ghost small" data-testid="tutor-section-link"
-        aria-current={section === sections.at(-1) ? 'step' : undefined} disabled={loadingOlder} onClick={() => void showSection(section.seq)}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
+        aria-current={section === sections.at(-1) ? 'step' : undefined} disabled={loadingOlder} onClick={() => void showLocation({ seq: section.seq })}>{nodeTitle(section.nodeId)}</button></li>)}</ol>
     </nav>
   </div> : null;
   return <section className="tutor-conversation" aria-label="Conversazione di studio">

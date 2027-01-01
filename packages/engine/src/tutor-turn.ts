@@ -88,9 +88,9 @@ export type TutorTurnDecision =
       readonly turnFailed: boolean;
     };
 
-/** The four forms of «Riformula», in the words the learner sees and the Tutor reads. */
-export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed';
-export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata' };
+/** The forms of «Riformula», in the words the learner sees and the Tutor reads. */
+export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed' | 'code';
+export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata', code: 'mostrami il codice' };
 
 function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>): { reason: TutorRejectionReason; feedback: string } | undefined {
   if (state.mode === 'clarification') {
@@ -114,9 +114,9 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
       ? undefined
       : { reason: 'blocked_in_preparation', feedback: 'Il progetto è ancora in preparazione: rispondi soltanto con `explain`, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
-  if (state.rephrase && call.action !== 'explain') {
+  if (state.rephrase && (call.action !== 'explain' || call.asksQuestion)) {
     // The learner chose a form of the same explanation: only an `explain` is that.
-    return { reason: 'blocked_in_rephrase', feedback: 'Il learner ha chiesto di riformulare un tuo messaggio: rispondi soltanto con `explain`, nella forma scelta, senza `ask`, `artifact`, `exercise` o `next`.' };
+    return { reason: 'blocked_in_rephrase', feedback: 'Il learner ha chiesto di riformulare un tuo messaggio: rispondi soltanto con `explain`, nella forma scelta, senza `question`, `ask`, `artifact`, `exercise` o `next`.' };
   }
   if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next' || call.action === 'open_node')) {
     return { reason: 'blocked_in_review', feedback: 'Durante una review le prove e l’avanzamento li decide il piano: usa `ask`, `explain` o `artifact`.' };

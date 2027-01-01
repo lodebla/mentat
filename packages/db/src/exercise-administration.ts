@@ -128,9 +128,9 @@ async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: strin
   return help;
 }
 
-/** The exercise button asks to practise. Its words cannot attest prior knowledge or a difficulty preference. */
+/** Button labels are not claims of prior knowledge or difficulty preferences. */
 async function learnerMessagesSince(client: Pool | PoolClient, projectId: string, lastExercise: { sequence: number } | null) {
-  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 AND text <> $3 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0, EXERCISE_REQUEST_MESSAGE]);
+  const rows = await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND rephrase_of IS NULL AND seq > $2 AND text <> $3 ORDER BY seq", [projectId, lastExercise?.sequence ?? 0, EXERCISE_REQUEST_MESSAGE]);
   return rows.rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }));
 }
 
