@@ -145,14 +145,18 @@ export function NotebookCitations({ entryId }: { entryId: string }) {
   return <>{render(links.filter((link) => !link.clipped))}{render(links.filter((link) => link.clipped && notes.sources.get(link.sourceId)?.format !== 'link'))}</>;
 }
 
-function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTMLButtonElement) => Promise<string>; entryId?: string; testId: string; children: ReactNode }) {
+function AppuntiAction({ read, entryId, testId, children, revision }: {
+  read: (button: HTMLButtonElement) => Promise<string>; entryId?: string; testId: string; children: ReactNode; revision?: string;
+}) {
   const notes = useContext(NotebookContext);
   const [status, setStatus] = useState<'pending' | 'done' | 'idle'>('idle');
+  const [submitted, setSubmitted] = useState(revision);
   const [error, setError] = useState('');
   if (!notes) return null;
-  if (status === 'done') return <a role="status" data-testid={`${testId}-saved`} href={`${workspaceHash(notes.projectId, 'notebook')}/appunti`}>Salvato · Apri Appunti</a>;
+  if (status === 'done' && submitted === revision) return <a role="status" data-testid={`${testId}-saved`} href={`${workspaceHash(notes.projectId, 'notebook')}/appunti`}>Salvato · Apri Appunti</a>;
   return <><button type="button" className="small" data-testid={testId} disabled={status === 'pending'} onMouseDown={(event) => event.preventDefault()}
     onClick={async (event) => {
+      setSubmitted(revision);
       setStatus('pending');
       setError('');
       try {
@@ -164,7 +168,8 @@ function AppuntiAction({ read, entryId, testId, children }: { read: (button: HTM
         setError(reason instanceof MentatApiError && reason.status < 500 ? reason.message : 'Manca la conferma. Controlla Appunti.md prima di riprovare.');
         setStatus('idle');
       }
-    }}><Icon name="book" />{children}</button>{error && <span role="alert">{error}</span>}</>;
+    }}><Icon name="book" />{status === 'pending' && revision !== undefined ? 'Salvo…' : children}</button>
+    {error && <span role="alert">{submitted !== revision && 'Scelte precedenti: '}{error}</span>}</>;
 }
 
 export function SaveTutorSelection() {
@@ -227,11 +232,13 @@ export function SaveTutorDrawing() {
   return <AppuntiAction testId="tutor-save-image" read={captureDrawing}>Salva immagine in Appunti</AppuntiAction>;
 }
 
-/** Only the worker's raster preview belongs in Markdown, never the program or an SVG supplied by the generator. */
-export function SaveLabPreview({ preview }: { preview: string }) {
-  return <AppuntiAction testId="tutor-save-lab" read={async () => {
+/** Never take pixels or markup from the frame. The worker's PNG predates every choice. */
+export function SaveLabPreview({ preview, choices }: { preview: string; choices: string }) {
+  return <AppuntiAction testId="tutor-save-lab" revision={choices} read={async () => {
     const png = /<image [^>]*href="(data:image\/png;base64,[a-zA-Z0-9+/]+=*)"\s*\/>/.exec(preview)?.[1];
     if (!png) throw new Error('Anteprima non disponibile');
-    return `![Simulazione, stato iniziale](${png})\n\n— Tutor`;
-  }}>Salva anteprima in Appunti</AppuntiAction>;
+    // Each line starts with a validated field name. Indent as literal Markdown, including learner-entered links.
+    const selected = choices ? `\n\nScelte al salvataggio:\n\n    ${choices.replaceAll('\n', '\n    ')}` : '';
+    return `Immagine iniziale\n\n![Laboratorio, stato iniziale](${png})${selected}\n\n— Tutor`;
+  }}>{choices ? 'Salva immagine iniziale e scelte in Appunti' : 'Salva immagine iniziale in Appunti'}</AppuntiAction>;
 }

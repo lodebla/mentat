@@ -124,7 +124,8 @@ function controlReport(event: Event): [string, Value] | null {
     if (type === 'checkbox') return event.type === 'change' ? [name, input.checked] : null;
     if (type === 'button') return event.type === 'click' ? [name, true] : null;
     if (event.type !== 'input') return null;
-    if (type === 'range' || type === 'number') { const value = Number(input.value); return input.value !== '' && Number.isFinite(value) ? [name, value] : null; }
+    if (type === 'number' && input.value === '' && !input.validity.badInput) return [name, ''];
+    if (type === 'range' || type === 'number') return Number.isFinite(input.valueAsNumber) ? [name, input.valueAsNumber] : null;
     return [name, input.value];
   }
   const name = id ?? group ?? '';

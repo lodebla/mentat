@@ -48,8 +48,10 @@ describe('Avvio del laboratorio', () => {
     const loaded = { type: 'loaded', attempt, program } as const;
     const running = playback(playback(first, loaded), { type: 'ready', attempt });
     expect(running.phase).toBe('ready');
+    expect(playback(first, { type: 'failure', attempt }).opened).toBe(false);
     for (const stage of [first, running]) {
       const stopped = playback(stage, { type: 'stop' });
+      expect(stopped.opened).toBe(stage === running);
       expect(playback(stopped, loaded)).toMatchObject({ phase: 'idle', program: null });
       expect(playback(stopped, enter).phase).toBe('idle');
       expect(playback(stopped, { type: 'start' }).phase).toBe('loading');

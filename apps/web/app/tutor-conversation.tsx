@@ -23,7 +23,7 @@ import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { PrepareCodeQuestion } from './coding-block';
-import { ArtifactSession, ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactsReadOnly, LabSaves } from './artifact-read-only';
 import { CodeCitations } from './code-citations';
 import { CommandPanel, commandOptionId, FailedCommand, RephraseControl, RephrasedFrom } from './rephrase-control';
 import { cancelledDraft, canRephrase, commandDraft, commandTarget, foreignQuestion, isolatedOf, literalTopic, parseDraft, rephraseCommand, STUDY_REQUEST, studyEntry, studyOf, type RephraseCommand, type TutorCommand } from './tutor-commands';
@@ -155,6 +155,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const atEnd = useRef(true);
   const conversationRef = useRef<HTMLElement>(null);
   const opening = useRef(false);
+  const labSaves = useMemo(() => new Set<() => Promise<boolean> | undefined>(), [sessionId]);
+  const [labNotice, setLabNotice] = useState('');
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
@@ -341,6 +343,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     visibleDraft.current = draft;
     setWaitingAfter(null);
     setMessage('');
+    setLabNotice('');
     setFiles([]);
     setConfirmingExercise(false);
     setActiveOption(null);
@@ -421,6 +424,14 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if ('requestSeq' in jumpTo) rephrases.navigate(jumpTo.requestSeq, jumpTo.kind);
     focusPassage(heading);
   }, [jumpTo, sessionId, showReturn, clarification, rephrases]);
+  async function saveLabChoices() {
+    const saves = labSaves.size ? Array.from(labSaves, (flush) => flush()).filter((save) => save !== undefined) : [];
+    if (!saves.length) { setLabNotice(''); return; }
+    setLabNotice('Attendo il salvataggio delle scelte…');
+    const results = await Promise.all(saves);
+    if (visibleDraft.current !== draft) return;
+    setLabNotice(results.every(Boolean) ? '' : 'Alcune scelte non sono confermate. Il Tutor vede solo quelle salvate.');
+  }
   async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim() || (!optionFor && unavailable)) return;
     if (!optionFor && previousQuestion) {
@@ -469,7 +480,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   async function deliver(command: SendTutorMessageRequest, source: 'composer' | 'separate' | UnsentMessage<SendTutorMessageRequest>, selected?: readonly File[]) {
     if (visibleDraft.current === draft) setConfirmingExercise(false);
     try {
-      await draft.deliver(command, source, (request) => client.sendTutorMessage(snapshot.projectId, request));
+      await draft.deliver(command, source, async (request) => {
+        await saveLabChoices();
+        return client.sendTutorMessage(snapshot.projectId, request);
+      });
       if (visibleDraft.current !== draft) return;
       if (selected?.length) setFiles((current) => current === selected ? [] : current);
     } catch (error) {
@@ -488,6 +502,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     setBusy(true);
     setMessage('');
     try {
+      await saveLabChoices();
       const receipt = await client.retryTutor(snapshot.projectId, command);
       setWaitingAfter(receipt.seq);
     } finally { setBusy(false); }
@@ -525,6 +540,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     atEnd.current = true;
     setMessage('');
     try {
+      await saveLabChoices();
       const receipt = await client.rephraseTutorEntry(snapshot.projectId, request);
       rephrases.finish(request.commandId, receipt.seq);
       if (visibleDraft.current === draft) setWaitingAfter(receipt.seq);
@@ -727,7 +743,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     const choice = explanations.get(tag.entryId)?.teachBack;
     return <p className="tutor-note">{roleLabel(tag.role)}{choice && 'strategy' in choice ? ' · scelto da te' : choice ? ' · scelto dal Tutor' : null}</p>;
   }
-  const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null || spontaneous.reading}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
+  const logOf = (shownItems: typeof items) => <ArtifactsReadOnly.Provider value={away !== null || spontaneous.reading}><LabSaves.Provider value={labSaves}><div className="tutor-log" aria-live="polite" aria-relevant="additions text">
     {shownItems.map(({ seq, entry, resumption, section }) => section ? <h3 key={`section:${seq}`} id={`tutor-section-${sessionId ?? ''}-${seq}`} tabIndex={-1} className="tutor-section-heading" data-testid="tutor-section-heading">{nodeTitle(section.nodeId)}</h3> : resumption ? <p key={`resumption:${seq}`} role="separator" className="tutor-separator"><em>Ripresa · in pausa dal {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} id={`tutor-entry-${sessionId ?? ''}-${seq}`} className="tutor-entry" data-entry-id={entry.entryId} tabIndex={-1} data-author={entry.author} data-interrupted={entry.interrupted || undefined} style={entry.interrupted ? { opacity: 0.65 } : undefined}>
       {entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom isolated={isolatedOf(entry)}
         sourceSeq={entry.rephraseSourceSeq} loading={loadingOlder} onOriginal={(seq) => void showLocation({ kind: 'entry', seq })}
@@ -745,9 +761,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
-        <ArtifactSession.Provider value={entry.sessionId}>
-          <EntryArtifacts entry={entry} projectId={snapshot.projectId} revisions={seq < (conversation[0]?.seq ?? Infinity) ? revisions : undefined} />
-        </ArtifactSession.Provider>
+        <EntryArtifacts entry={entry} projectId={snapshot.projectId} revisions={seq < (conversation[0]?.seq ?? Infinity) ? revisions : undefined} />
       </PrepareCodeQuestion.Provider>}
       {entry.pluginCalls?.map((call, index) => <p key={index} className="tutor-note">{pluginNote(call)}</p>)}
       <WebSuggestions entry={entry} />
@@ -766,7 +780,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : foreignQuestion(entry) ? 'Apri l’altro nodo per semplificare questa domanda.' : undefined)}
         onChoose={(command) => void rephrase(entry.entryId, command)} />}
     </div>)}
-  </div></ArtifactsReadOnly.Provider>;
+  </div></LabSaves.Provider></ArtifactsReadOnly.Provider>;
   // The block moves above the log's end when the first entry after the outcome arrives (often the Tutor's return turn): the key lets React
   // move it among the scroller's children instead of remounting it, which would close what the learner opened in it (reference answer,
   // contestation being written).
@@ -888,6 +902,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       </div>
       <div className="tutor-dock">
         {exerciseInFlight && !away && teachBack.refusedGuide && teachBack.trigger}
+        {labNotice && <p role="status" className="tutor-composer-hint">{labNotice}</p>}
         {message && <p role="alert" className="tutor-composer-alert">{message} <a href="/account" data-testid="tutor-error-account">Controlla modelli e provider</a></p>}
         {spontaneous.strip}
         {!exerciseBlocking && <form className="tutor-composer" onSubmit={submit} hidden={spontaneous.reading}><fieldset className="tutor-composer-fields" disabled={away !== null}>

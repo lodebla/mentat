@@ -202,15 +202,19 @@ export function restoreControls(container: Element, initial: Readonly<Record<str
   for (const [name, value] of Object.entries(initial)) {
     if (!NAME.test(name) || !['string', 'number', 'boolean'].includes(typeof value)) continue;
     if (typeof value === 'number' && !Number.isFinite(value)) continue;
-    const byId = container.querySelector(`[id="${name}"]`);
-    const targets = byId ? [byId] : Array.from(container.querySelectorAll(`[name="${name}"]`));
+    // A group is recorded by name, even if a surrounding element has the same id.
+    const group = container.querySelectorAll(`input[type="radio"][name="${name}"]`);
+    const byId = group.length ? null : container.querySelector(`[id="${name}"]`);
+    const targets = group.length ? group : byId ? [byId] : container.querySelectorAll(`[name="${name}"]`);
     for (const target of targets) {
       if (target.localName === 'input') {
         const input = target as HTMLInputElement;
         const type = input.type;
-        if (type === 'checkbox' || (type === 'radio' && byId)) { if (typeof value === 'boolean') input.checked = value; }
-        else if (type === 'radio') input.checked = input.value === String(value);
-        else if (type === 'range' || type === 'number') { if (typeof value === 'number') input.value = String(value); }
+        if (type === 'checkbox') { if (typeof value === 'boolean') input.checked = value; }
+        else if (type === 'radio') input.checked = input.value === value;
+        else if (type === 'range' || type === 'number') {
+          if (typeof value === 'number' || (type === 'number' && value === '')) input.value = String(value);
+        }
         else if (typeof value !== 'boolean') input.value = String(value);
       } else if (target.localName === 'select') {
         const select = target as HTMLSelectElement;
