@@ -32,13 +32,25 @@
 .waiting-practice small { margin-top: .3rem; }
 .waiting-practice [role="status"] small { display: block; font-size: inherit; }
 .waiting-practice p { margin: 0 0 .45rem; }
-.waiting-practice button + button { margin-inline-start: .45rem; }
+.waiting-practice .practice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.waiting-practice button { min-height: 2rem; max-width: 100%; white-space: normal; }
+.waiting-practice label.study-toggle { min-height: 1.5rem; }
+.waiting-practice [tabindex] { scroll-margin-block-start: 1.5rem; }
+.waiting-practice [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-inner); }
+@media (pointer: coarse) {
+  .waiting-practice :is(button, select), .waiting-practice label.study-toggle { min-height: 44px; }
+  .waiting-practice label.study-toggle { align-items: center; }
+  .waiting-practice .study-toggle input { margin-top: 0; }
+}
+/* Let the shortcut hint move below the study controls before it shrinks to one letter per line. */
+.tutor-composer-meta:has(.study-open) { flex-wrap: wrap; row-gap: .2rem; }
+.tutor-composer-meta:has(.study-open) .tutor-composer-hint { flex-basis: 16rem; }
 @media (max-width: 520px) {
   .tutor-composer-meta:has(.study-open) .tutor-composer-hint { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .study-coach { padding-inline: 1rem; }
   .study-coach .activity-choice :is(label, select, button) { width: 100%; }
   .study-coach select, .waiting-practice select { width: 100%; }
-  .tutor-composer-meta:has(.study-open) { gap: .2rem; flex-wrap: wrap; }
+  .tutor-composer-meta:has(.study-open) { column-gap: .2rem; }
   .tutor-composer-meta .study-open { padding-inline: .3rem; }
 }
 .teach-back > label { margin-block: .9rem .3rem; color: var(--fg-strong); font-weight: 600; }
@@ -66,11 +78,11 @@
 .practice-path { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .practice-path p { color: var(--muted); }
 .practice-picker .study-checks-status { color: var(--fg); font-size: 1rem; }
-p.study-checks-status[role]:has(> button), .practice-picker p[role="alert"]:has(> button) {
+p.study-checks-status[role]:has(> button), :is(.practice-picker, .waiting-practice) p[role="alert"]:has(> button) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
 }
-.study-checks-status > button, .practice-picker p[role="alert"] > button { grid-column: 2; justify-self: start; }
+.study-checks-status > button, :is(.practice-picker, .waiting-practice) p[role="alert"] > button { grid-column: 2; justify-self: start; }
 @media (max-width: 380px) {
   .teach-back header { grid-template-columns: 1fr; gap: .2rem; }
   .teach-back header button { justify-self: start; padding-inline: 0; }

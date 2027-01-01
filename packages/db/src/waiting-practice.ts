@@ -56,24 +56,20 @@ async function readTargets(client: Queryable, projectId: string): Promise<Roadma
 interface CurrentQuestion {
   readonly id: string;
   readonly turnId: string;
-  readonly itemId: string;
   readonly ordinal: number;
   readonly status: 'open' | 'checked' | 'skipped' | 'discarded';
   readonly outcome: Outcome | null;
   readonly item: ExerciseItem;
   readonly practiceTarget: { targetId: string; statement: string } | null;
-  readonly showable: boolean;
   /** Still fit to show and score: item not retired, its target revision current and not under review, not in an open graded trial. */
   readonly usable: boolean;
-  /** Its item is in an open graded trial now: no solution is shown. */
-  readonly overlaps: boolean;
 }
 
 /** The session's latest question, which is its current one. */
 async function readCurrent(client: Queryable, projectId: string, sessionId: string): Promise<CurrentQuestion | null> {
-  const found = await client.query<{ id: string; turn_id: string; item_id: string; ordinal: number; status: CurrentQuestion['status']; outcome: Outcome | null;
+  const found = await client.query<{ id: string; turn_id: string; ordinal: number; status: CurrentQuestion['status']; outcome: Outcome | null;
     final_item: ExerciseItem; target_id: string; targeted: boolean; statement: string | null; showable: boolean; overlaps: boolean }>(
-    `SELECT w.id, w.turn_id, w.item_id, w.ordinal, w.status, w.outcome, w.targeted, p.final_item, p.target_id,
+    `SELECT w.id, w.turn_id, w.ordinal, w.status, w.outcome, w.targeted, p.final_item, p.target_id,
        (SELECT t->>'statement' FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') t
         WHERE r.project_id = w.project_id AND r.status = 'approved' AND t->>'id' = p.target_id) AS statement,
        ${practiceShowable('w', 'p')} AS showable,
@@ -82,9 +78,9 @@ async function readCurrent(client: Queryable, projectId: string, sessionId: stri
      WHERE w.session_id = $1 AND w.project_id = $2 ORDER BY w.ordinal DESC LIMIT 1`, [sessionId, projectId]);
   const row = found.rows[0];
   if (!row) return null;
-  return { id: row.id, turnId: row.turn_id, itemId: row.item_id, ordinal: Number(row.ordinal), status: row.status, outcome: row.outcome, item: row.final_item,
+  return { id: row.id, turnId: row.turn_id, ordinal: Number(row.ordinal), status: row.status, outcome: row.outcome, item: row.final_item,
     practiceTarget: row.targeted ? { targetId: row.target_id, statement: row.statement ?? '' } : null,
-    showable: row.showable, usable: row.showable && !row.overlaps, overlaps: row.overlaps };
+    usable: row.showable && !row.overlaps };
 }
 
 /**
@@ -96,9 +92,8 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
   const targets = await readTargets(client, projectId);
   if (targets.length === 0) return null;
   const covered = only ? null : await readCoveredTargetIds(client, projectId, now);
-  const studied = new Map(targets.map((target, index) => [target.id, { target, index }] as const)
-    .filter(([, { target }]) => !covered || covered.has(target.id)));
-  if (studied.size === 0) return null;
+  if (covered?.size === 0) return null;
+  const approved = new Map(targets.map((target, index) => [target.id, { target, index }] as const));
   const pool = await client.query<{ work_id: string; item_id: string; target_id: string; target_revision: string; practice_only: boolean; material: string; final_item: ExerciseItem }>(
     `SELECT p.work_id, p.item_id, p.target_id, p.target_revision, p.final_item,
             practice_material(p.final_item)::text AS material, x.work_id IS NULL AS practice_only
@@ -112,32 +107,34 @@ async function selectQuestion(client: Queryable, projectId: string, sessionId: s
        AND NOT EXISTS (SELECT 1 FROM target_reviews tr WHERE tr.project_id = p.project_id AND tr.target_id = p.target_id AND tr.target_revision = p.target_revision AND tr.level = p.level)
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)
      ORDER BY p.completed_at,p.work_id`,
-    [projectId, [...studied.keys()], SUPPORTED_TYPES, sessionId]);
+    [projectId, [...approved.keys()], SUPPORTED_TYPES, sessionId]);
   if (!pool.rowCount) return null;
-  const shown = await client.query<{ item_id: string; last: number; latest: boolean }>(
-    `SELECT item_id, max(ordinal) AS last, max(ordinal) = (SELECT max(ordinal) FROM waiting_practices WHERE session_id = $1) AS latest
-     FROM waiting_practices WHERE session_id = $1 GROUP BY item_id`, [sessionId]);
-  const lastShown = new Map(shown.rows.map((row) => [row.item_id, Number(row.last)]));
-  const previous = shown.rows.find((row) => row.latest)?.item_id;
+  // A regenerated question can have a new ID and a different order of choices. Use the same identity as assessment_pool.
+  const shown = await client.query<{ material: string; last: number }>(
+    `SELECT practice_material(p.final_item)::text AS material, max(w.ordinal) AS last
+     FROM waiting_practices w JOIN exercise_preparations p ON p.work_id = w.work_id
+     WHERE w.session_id = $1 GROUP BY material ORDER BY last DESC`, [sessionId]);
+  const lastShown = new Map(shown.rows.map((row) => [row.material, Number(row.last)]));
+  const previous = shown.rows[0]?.material;
   const memory = await client.query<{ target_id: string; target_revision: string; status: string | null; due_at: string | null }>(
     `SELECT target_id, target_revision, memory->>'status' AS status, memory->>'dueAt' AS due_at FROM target_memory_states WHERE project_id = $1`, [projectId]);
   const dueAt = new Map(memory.rows.filter((row) => row.status === 'scheduled' && row.due_at).map((row) => [`${row.target_id}\u0000${row.target_revision}`, Date.parse(row.due_at!)]));
-  // Protect all copies of the first assessable question for each target, even on a different target.
+  // Reserve before filtering by coverage: a copy may be the only assessment left on an unstudied target.
   const reserved = new Map<string, string>();
   const current = pool.rows.filter((row) => {
-    const entry = studied.get(row.target_id);
+    const entry = approved.get(row.target_id);
     if (!entry || String(entry.target.revision) !== row.target_revision || row.final_item.level !== 1) return false;
     if (!row.practice_only && !reserved.has(row.target_id)) reserved.set(row.target_id, row.material);
-    return true;
+    return covered ? covered.has(row.target_id) : row.target_id === only?.id;
   });
   const protectedMaterial = new Set(reserved.values());
   const candidates = current
     .filter((row) => {
-      if (protectedMaterial.has(row.material) || (only && row.target_id !== only.id)) return false;
+      if (protectedMaterial.has(row.material)) return false;
       return (row.final_item.type !== 'completion' || row.final_item.spaces.every((space) => space.options && space.options.length > 0))
-        && row.item_id !== previous && !(only && lastShown.has(row.item_id));
+        && row.material !== previous && !(only && lastShown.has(row.material));
     })
-    .map((row) => ({ row, shown: lastShown.get(row.item_id) ?? 0, due: dueAt.get(`${row.target_id}\u0000${row.target_revision}`) ?? Number.POSITIVE_INFINITY, order: studied.get(row.target_id)!.index }));
+    .map((row) => ({ row, shown: lastShown.get(row.material) ?? 0, due: dueAt.get(`${row.target_id}\u0000${row.target_revision}`) ?? Number.POSITIVE_INFINITY, order: approved.get(row.target_id)!.index }));
   candidates.sort((a, b) => a.due - b.due || a.shown - b.shown || a.order - b.order
     || (a.row.item_id < b.row.item_id ? -1 : a.row.item_id > b.row.item_id ? 1 : 0));
   const chosen = candidates[0]?.row;
@@ -170,8 +167,8 @@ function shownItem(item: ExerciseItem, practiceId: string): LearnerExerciseItem 
 const OUTCOME_TEXT: Record<Outcome, string> = { pass: 'Corretto.', partial: 'In parte corretto.', fail: 'Non corretto.' };
 
 /** The short feedback of a checked question, from the item and the outcome only (the answer is not kept). No solution while its item is in a graded trial. */
-function feedback(item: ExerciseItem, outcome: Outcome, revealSolution: boolean): string {
-  if (outcome === 'pass' || !revealSolution) return OUTCOME_TEXT[outcome];
+function feedback(item: ExerciseItem, outcome: Outcome): string {
+  if (outcome === 'pass') return OUTCOME_TEXT[outcome];
   const quoted = (text: string) => `«${text}»`;
   switch (item.type) {
     case 'multiple_choice':
@@ -205,9 +202,9 @@ export async function readWaitingPractice(pool: Pool, input: { accountId: string
   const named = current?.practiceTarget ? { practiceTarget: current.practiceTarget } : {};
   if (current?.status === 'open' && current.usable) return { state: 'question', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id), ...named };
   const available = await canOpen(pool, input.projectId, input.sessionId, context, input.turnId, await accountNow(pool, input.accountId, instanceClock().now()));
-  if (current?.status === 'checked' && current.outcome && (!current.practiceTarget || current.showable) && current.turnId === (input.turnId ?? context.waitingTurnId)) {
+  if (current?.status === 'checked' && current.outcome && current.usable && current.turnId === (input.turnId ?? context.waitingTurnId)) {
     return { state: 'checked', practiceId: current.id, turnId: current.turnId, item: shownItem(current.item, current.id), ...named, outcome: current.outcome,
-      explanation: feedback(current.item, current.outcome, !current.overlaps), available };
+      explanation: feedback(current.item, current.outcome), available };
   }
   return { state: 'idle', available };
 }

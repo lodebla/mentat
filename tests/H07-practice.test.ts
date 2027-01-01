@@ -46,9 +46,9 @@ it('allena un obiettivo trattato scelto, senza voto né riuso nella prova, e rif
     const { projectId, sessionId, send } = await project('Aree');
     await send('Partiamo dal quadrato.', teach('Conta i quadratini.'));
     const items = {
-      a1: [await admit(db, projectId, 'a1', 'reserve'), await admit(db, projectId, 'a1')],
+      a1: [await admit(db, projectId, 'a1', 'reserve'), await admit(db, projectId, 'a1', 'matching')],
       a2: [await admit(db, projectId, 'a2', 'reserve'), await admit(db, projectId, 'a2', 'binary'), await admit(db, projectId, 'a2')],
-      b1: [await admit(db, projectId, 'b1', 'reserve'), await admit(db, projectId, 'b1', 'binary')],
+      b1: [await admit(db, projectId, 'b1', 'reserve'), await admit(db, projectId, 'b1', 'completion')],
     };
     const old = (await client.getProject(projectId)).conversation!.turnId!;
     await send('E il rettangolo?', teach('Base per altezza.'));
@@ -120,6 +120,7 @@ it('allena un obiettivo trattato scelto, senza voto né riuso nella prova, e rif
     await expect(client.waitingPractice(projectId, { ...answer, commandId: newCommandId() })).rejects.toMatchObject({ status: 409 });
     const corrected = await view(current.turnId);
     expect(corrected).toMatchObject({ state: 'checked', outcome: 'fail', practiceTarget: { targetId: 'a2' }, explanation: expect.stringMatching(/Vero|Nove/) });
+    await admit(db, projectId, 'a2', 'binary'); // A new ID for a question already shown is not a new practice opportunity.
     await expect(practice('a2', current)).rejects.toMatchObject(refusal('waiting_practice_exhausted'));
     expect(await view(current.turnId)).toEqual(corrected);
     expect(await rows()).toBe(2);

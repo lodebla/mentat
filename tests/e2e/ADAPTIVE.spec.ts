@@ -37,6 +37,7 @@ test('la scelta di studio resta personale e si può finire la domanda anche dopo
     await editor.press('Enter');
     const panel = chat.getByRole('region', { name: 'Allenamento facoltativo' });
     await panel.getByRole('button', { name: 'Allenati mentre aspetti' }).click();
+    await expect(panel.getByRole('paragraph').filter({ hasText: 'Allenamento senza voto' })).toBeFocused();
     const choice = panel.getByLabel('Nove');
     await choice.check();
     await shot('allenamento');
@@ -44,13 +45,17 @@ test('la scelta di studio resta personale e si può finire la domanda anche dopo
     await expect(chat.getByText('Il risultato è venticinque.')).toBeVisible();
     await expect(panel.getByText('Il Tutor ha risposto. Puoi finire o saltare.')).toBeVisible();
     await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(choice).toBeChecked();
     await shot('arrivo');
     await panel.getByRole('button', { name: 'Controlla' }).click();
-    await expect(panel.getByText('Corretto.')).toBeVisible();
+    await expect(panel.getByText(/area di un quadrato di lato 3/)).toBeVisible();
+    await expect(panel.getByRole('status')).toHaveText('Corretto.');
+    await expect(panel.getByRole('status')).toBeFocused();
     await expect(panel.getByRole('button', { name: 'Un’altra domanda' })).toHaveCount(0);
-    await panel.getByRole('button', { name: 'Chiudi allenamento' }).click();
+    await panel.getByRole('button', { name: 'Torna alla risposta del Tutor' }).click();
+    await expect(chat.locator('.tutor-entry').filter({ hasText: 'Il risultato è venticinque.' })).toBeFocused();
     await open.click();
     await expect(dialog.getByLabel('Tempo per sessione')).toHaveValue('5');
     await dialog.getByLabel('Proponi allenamenti', { exact: false }).uncheck();
