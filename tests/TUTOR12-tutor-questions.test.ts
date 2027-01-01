@@ -444,6 +444,32 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(after!.context.domandeRisolte).toEqual([{ seq: asked.seq, domanda: ordina }]);
   }, 900_000);
 
+  it('T02: citing an older question asks for help without closing it or unlocking practice, even without a summary', async () => {
+    const id = await approvedProject('Due domande, una richiesta di aiuto');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const filter = 'Come selezioni i clienti di Roma?';
+    const order = 'Come li ordini?';
+    await say(id, sessionId, 'Proviamo.', [ask('basi', filter, { targetIds: ['b1'] })]);
+    await say(id, sessionId, 'Puoi darmi un indizio?', [ask('basi', order, { question: order, targetIds: ['b2'] })]);
+    const entries = async () => (await client.getProject(id)).conversation!.entries;
+    const first = (await entries()).find((entry) => entry.text === filter)!;
+    const cite = { replyToEntryId: first.entryId };
+    const hint = 'Vorrei un esempio, non la soluzione.';
+    const [request] = await say(id, sessionId, hint, [explain('basi', 'Prova a individuare la colonna.')], cite);
+    expect.soft(request!.context.domandaAperta).toEqual({ seq: first.seq, domanda: filter, rispostaOra: true });
+    expect((await entries()).find((entry) => entry.text === hint)).toMatchObject(cite);
+    expect.soft((await client.getProject(id)).coveredTargets).toEqual([]);
+    expect((await entries()).filter((entry) => entry.open).map((entry) => entry.text)).toEqual([filter, order]);
+
+    const [reply] = await say(id, sessionId, "WHERE citta = 'Roma'", [explain('basi', 'Esatto.', { previousAnswer: 'correct' })], cite);
+    expect(reply!.context.domandaAperta).toEqual({ seq: first.seq, domanda: filter, rispostaOra: true });
+    expect((await entries()).filter((entry) => entry.open).map((entry) => entry.text)).toEqual([order]);
+    expect((await client.getProject(id)).coveredTargets).toEqual(['b1']);
+    const [next] = await say(id, sessionId, 'Riprendiamo.');
+    expect(next!.context.domandeRisolte).toEqual([{ seq: first.seq, domanda: filter }]);
+  }, 900_000);
+
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {
     const id = await approvedProject('Restare sul nodo');
     const sessionId = await choose(id, 'basi');

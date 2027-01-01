@@ -171,11 +171,22 @@ test('an open question loaded from an older page closes when it is answered else
     const citation = chat.getByLabel('Domanda a cui rispondi');
     await expect(citation).toContainText(`Rispondi a: «${forgotten.text}»`);
 
+    const composer = chat.getByLabel('Messaggio al Tutor');
+    await composer.fill('La mia risposta rimane per questa domanda');
+
     // Another tab answers it: this one, with no reload, no longer offers it.
     await api.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: snapshot.sessionId!, expectedActivationVersion: focus.activationVersion, text: 'Rispondo da un altro schermo', replyToEntryId: forgotten.entryId });
     await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')?.replyToEntryId).toBe(forgotten.entryId);
     await expect(reply).toHaveCount(0);
     await expect(citation).toHaveCount(0);
+
+    // Do not turn the draft into a reply to the newest question, even with the keyboard shortcut.
+    await expect(chat.getByRole('button', { name: 'Invia', exact: true })).toBeDisabled();
+    await composer.press('Control+Enter');
+    await expect(composer).toHaveValue('La mia risposta rimane per questa domanda');
+    await chat.getByRole('button', { name: 'Scrivi senza citazione' }).click();
+    await expect(chat.getByRole('button', { name: 'Invia', exact: true })).toBeEnabled();
+    await expect(composer).toHaveValue('La mia risposta rimane per questa domanda');
 
     // More than a page of conversation goes by: the answer leaves the latest page, and the question it closed stays closed.
     const answer = (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')!;
