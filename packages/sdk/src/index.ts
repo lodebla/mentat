@@ -1117,10 +1117,10 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
-  async getArtifactVersion(projectId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
+  async getArtifactVersion(projectId: string, artifactId: string, version: number, signal?: AbortSignal): Promise<ArtifactVersion> {
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`,
-      { method: 'GET' },
+      { method: 'GET', signal },
       ArtifactVersionSchema,
     );
   }

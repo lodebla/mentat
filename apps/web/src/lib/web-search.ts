@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { WebResource } from '@mentat/contract';
 import { approveUrl, egressRequest, testEgressBoundary, type EgressResponse, type HostPolicy } from '@mentat/egress';
-import { opaqueSearchToken } from './public-search-terms';
 import { rankSearchResults, safeResultHost, type WebContentType, type WebSearchLevel } from './web-search-ranking';
 import { hasPrivateNumber, opaqueSearchToken } from './public-search-terms';
 
