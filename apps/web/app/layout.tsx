@@ -15,6 +15,7 @@ import './styles/lab-display.css';
 import './styles/code-editor.css';
 import './styles/study-coach.css';
 import './styles/artifact-library.css';
+import { AccountBoundary } from './account-boundary';
 import { AccountNotices } from './account-notices';
 import { AppShell, type ShellAccount, type ShellProject } from './app-shell';
 import type { ThemeChoice } from './theme-switch';
@@ -71,10 +72,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="it" data-theme={theme === 'system' ? undefined : theme} className={mona.variable}>
       <body data-lab-origin={process.env.MENTAT_LAB_ORIGIN || undefined}>
-        <AccountNotices />
-        {shell
-          ? <AppShell account={shell.account} projects={shell.projects} theme={theme}>{children}</AppShell>
-          : <div className="auth-shell"><p className="auth-wordmark"><Icon name="mark" size={20} />Mentat</p>{children}</div>}
+        <AccountBoundary>
+          <AccountNotices />
+          {shell
+            ? <AppShell account={shell.account} projects={shell.projects} theme={theme}>{children}</AppShell>
+            : <div className="auth-shell"><p className="auth-wordmark"><Icon name="mark" size={20} />Mentat</p>{children}</div>}
+        </AccountBoundary>
       </body>
     </html>
   );

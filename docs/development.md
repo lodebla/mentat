@@ -2,6 +2,7 @@
 title: Sviluppo
 lastUpdated: 2026-12-30
 lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 knowledge:
   - intent
   - observed
@@ -75,8 +76,15 @@ sources:
   - "apps/web/src/lib/project-events.ts | ecbf9595845c994c10128f65824150079e566adb"
   - "apps/web/src/lib/runtime.ts | 684fb4311b0ee6d69544bb43a241cc2e9c26156a"
   - "apps/web/app/page.tsx | 3b43fe614a94ab70ae8e8f5efb060cec120e93a7"
-  - "apps/web/app/project-dashboard.tsx | dc1d34243493c35482e2ca5211be503efcf5a3cc"
-  - "apps/web/app/api/projects/route.ts | b8a5d2acd909d79e9f7bfa0e0012e1676b9ada6a"
+  - "apps/web/app/project-dashboard.tsx | 2072408cdf942cc639065cbddce1b65e22ede3fc"
+  - "apps/web/app/api/projects/route.ts | fdd24121d8517cb58ef066eeec663fe3a587bb82"
+  - "apps/web/app/preparation-draft.ts | 7fb0cb19341ac57d9e341617893ce57972cad816"
+  - "apps/web/app/performance-editor.tsx | 93176c1da63a31448ea8dba67f26f2ad3d344d5a"
+  - "apps/web/app/roadmap-review.tsx | c765b4f27c869dee4218572f8871067373ea0c83"
+  - "apps/web/app/account-boundary.tsx | f02c3013ecc6d4b539dc99fc2edd89886687f43c"
+  - "tests/e2e/M01-project-account.spec.ts | 04ff3201409ff87a70f2b2a354263929ad48dd46"
+  - "tests/e2e/M01-performance-draft.spec.ts | 02c1c8cd50f0c4d9c21e6a04b30b45d0a5689d53"
+  - "apps/web/app/styles/panels.css | 637e80c3bcb3ce44440b06215ca9d5ac5f230e5a"
   - "apps/web/app/api/projects/[projectId]/route.ts | 8943c87ff3d48a87c2ed2e5246d2569849080d1f"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 81dab12bd5d7409338a82508fc01edf1f4ef9813"
   - "apps/web/app/api/projects/[projectId]/events/history/route.ts | f0565ba6ce540d7037689b832392bb00766c2412"
@@ -356,12 +364,24 @@ Perché questo controllo e non un ORM: [decisione «SQL scritto a mano, controll
 
 `create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
 
+La pagina «Inizia un progetto» conserva l’argomento e le due risposte non inviate nella scheda del browser, per account. Ricaricare non crea il progetto. Se manca la ricevuta, «Riprova creazione» ripete il comando con lo stesso identificativo.
+
+Quando legge l’elenco o crea un progetto, la pagina indica l’account iniziale con `X-Mentat-Account`. La sessione resta l’unica fonte dei permessi. Se gli account non coincidono, `GET` e `POST /api/projects` rispondono `403` con `X-Mentat-Account-Changed: 1` prima di leggere l’elenco o creare il progetto. Con questo segnale o con `401`, la pagina nasconde la vista precedente e offre solo la ricarica. Il controllo aggiuntivo richiede l’intestazione: un client che non la invia opera con la sessione corrente.
+
 `propose_performances` avvia una proposta del Tutor a partire dagli obiettivi e dalle eventuali risposte diagnostiche; il risultato o l'errore arriva come fatto e nello snapshot, non nella ricevuta. `confirm_performances` salva la selezione con `expectedVersion`: lo stesso comando è idempotente e una versione superata richiede il riallineamento. Il vincolo di due–cinque riguarda esclusivamente la proposta, non la selezione del learner. Diagnosi e punto di partenza stimato sono contesto della generazione, non evidenza o progresso.
 I controlli delle prestazioni restano disabilitati finché il progetto non è `ready`; la vista annuncia la preparazione, senza inviare comandi destinati al conflitto `project_not_ready`.
 
+Prima della generazione, «Competenze» distingue le proposte del Tutor dalla bozza della scheda e dall’elenco confermato per il progetto. La scheda conserva le modifiche, anche una lista svuotata, e l’esperienza iniziale. Il ripristino non invia la risposta al Tutor. Se il browser non consente il salvataggio, copia il testo prima di uscire. La bozza non si sincronizza con altri dispositivi.
+
+Se la versione confermata altrove differisce dalla bozza, «Usa le competenze confermate» scarta la selezione locale. La pagina mostra entrambi gli elenchi per intero prima dei pulsanti di scelta. «Continua con la mia bozza» non la invia: serve ancora «Conferma competenze». Se l’esito è incerto, un nuovo tentativo con lo stesso elenco riusa il comando. Finché restano modifiche alla selezione, la pagina non avvia né approva la roadmap. Se la proposta usa le competenze precedenti, occorre aggiornarla con «Richiedi modifica».
 
 `generate_roadmap` acquisisce la versione delle prestazioni confermate e avvia il generatore configurato per `roadmap_generator`. La proposta e i suoi avvisi arrivano da snapshot e SSE; una richiesta di modifica avvia una nuova generazione sulla proposta precedente. `approve_roadmap` richiede la versione corrente, rivalida la struttura e conferma atomicamente proposta, prestazioni e avvisi. Le correzioni sono limitate a tre per ciclo; `roadmapRestarts` abilita al massimo una ripartenza con budget proprio. Gli output ricevuti e i contatori sopravvivono alla riconsegna, senza generare esercizi.
 `request_roadmap_patch` richiede una modifica a una roadmap approvata con la versione di base; una revisione indica anche la versione della patch corrente. Il lavoro usa lo stesso recupero e budget del generatore roadmap. Snapshot e fatti riportano le operazioni, gli effetti e la struttura risultante calcolati dall'engine: la richiesta non applica la patch e non modifica la roadmap approvata.
+
+Nella conversazione apri «Esercizi» per chiedere una modifica. Se un obiettivo cambia più volte, leggi ogni passaggio rispetto a quello precedente. Una revisione conserva le prove nello storico e richiede una nuova verifica. Un obiettivo diverso parte senza le prove del precedente. «Conferma» approva la proposta intera, non assegna progressi.
+
+Se cade la connessione, riapri la proposta nella stessa scheda. Puoi ritentare la conferma solo finché è valida per la roadmap e la proposta che hai esaminato. Una proposta successiva richiede una nuova decisione. Se resta un impedimento, chiedi una correzione. Prima di ritentare un invio controlla il testo indicato: una bozza scritta nel frattempo non verrà spedita al suo posto. Se il browser non può salvare il tentativo, riprova prima di chiudere il pannello.
+
 `set_search_exclusion` salva la preferenza del progetto «Escludi dalla ricerca dagli altri progetti»; snapshot e fatto `project_search_exclusion_changed` riportano `excludeFromOtherProjectsSearch`. Il filtro è responsabilità del consumatore Tutor, non della persistenza Roadmap.
 
 **Ricerca web del Tutor.** Per offrire l’opzione, imposta `MENTAT_WEB_SEARCH_ORIGIN` sull’origine HTTPS pubblica di un’istanza [SearXNG](https://docs.searxng.org/dev/search_api.html) con `json` tra i formati di ricerca abilitati. Non aggiungere `/search`, porte non standard o credenziali. Il Tutor non cerca nulla per impostazione iniziale. Il learner autorizza il motore indicato nella roadmap del singolo progetto. La preferenza non vale per un’altra origine; il ripristino di un backup richiede un nuovo consenso.

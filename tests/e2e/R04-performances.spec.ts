@@ -46,6 +46,20 @@ test('the learner reviews, changes and recovers target performances', async ({ p
     await editor.getByRole('button', { name: 'Chiedi nuove proposte' }).click();
     await expect(editor.getByLabel('Competenza 1')).not.toHaveAttribute('data-testid', firstProposal);
     await expect(editor.getByLabel('Competenza 1')).toHaveValue('Spiegare una join');
+    await editor.getByRole('button', { name: 'Rimuovi competenza 2' }).click();
+    await editor.getByRole('button', { name: 'Rimuovi competenza 1' }).click();
+    const offered = editor.getByRole('button', { name: 'Aggiungi questa competenza' });
+    const previous = await offered.first().getAttribute('data-testid');
+    await editor.getByRole('button', { name: 'Chiedi nuove proposte' }).click();
+    await expect(offered.first()).not.toHaveAttribute('data-testid', previous!);
+    await expect(offered).toHaveCount(2);
+    await page.reload();
+    await expect(editor.getByRole('button', { name: 'Conferma competenze' })).toBeDisabled();
+    await expect(editor.getByLabel('Competenza 1')).toHaveCount(0);
+    await offered.first().click();
+    await offered.first().click();
+    await editor.getByLabel('Competenza 1').fill('   ');
+    await expect(editor.getByRole('button', { name: 'Conferma competenze' })).toBeDisabled();
     await editor.getByLabel('Competenza 1').fill('Spiegare una join esterna');
     // A proposal taken off the list stays offered under it.
     await editor.getByRole('button', { name: 'Rimuovi competenza 2' }).click();

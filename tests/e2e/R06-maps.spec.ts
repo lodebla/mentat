@@ -2,6 +2,8 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from './support/audited-test';
 
+test.use({ hasTouch: true });
+
 test('map navigation preserves the complete graph on desktop and phone', async ({ page }) => {
   let performanceId = '';
   const provider = createServer((_request, response) => {
@@ -40,8 +42,8 @@ test('map navigation preserves the complete graph on desktop and phone', async (
       return [credentialResponse.status, model.status, account.status];
     }, `http://127.0.0.1:${address.port}/v1`);
     expect(setup).toEqual([200, 201, 201]);
+    await page.context().clearCookies();
     await page.evaluate(async () => {
-      await fetch('/api/auth/logout', { method: 'POST' });
       const response = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'learner-r06-map@example.test', password: 'a-learner-r06-password' }) });
       if (!response.ok) throw new Error(`Login failed: ${response.status}`);
     });
@@ -73,6 +75,18 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await expect(map.getByTestId('hidden-edge')).toHaveCount(0);
     await map.getByLabel('Mostra archi nascosti').check();
     await expect(map.getByTestId('hidden-edge')).toHaveCount(1);
+    const crossesBeta = await map.evaluate((element) => {
+      const beta = element.querySelector('[data-node="b"]')!.getBoundingClientRect();
+      const edge = element.querySelector<SVGGeometryElement>('[data-testid="hidden-edge"]')!;
+      const screen = edge.getScreenCTM()!;
+      const length = edge.getTotalLength();
+      for (let distance = 0; distance <= length; distance++) {
+        const point = edge.getPointAtLength(distance).matrixTransform(screen);
+        if (point.x > beta.left && point.x < beta.right && point.y > beta.top && point.y < beta.bottom) return true;
+      }
+      return false;
+    });
+    expect(crossesBeta).toBe(false);
     // Keyboard order: the switch, the zoom group («−», «Adatta», «+»), the map area, then the nodes.
     await map.getByLabel('Mostra archi nascosti').focus();
     await page.keyboard.press('Tab');
@@ -99,6 +113,28 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await page.getByRole('button', { name: 'Sezioni', exact: true }).click();
     await page.getByRole('button', { name: 'Mappa', exact: true }).click();
     await expect(map).toBeVisible();
+    // A quick drag must not consume the next tap. Synthetic pointer events bypass Chromium's gesture handling.
+    const area = map.getByTestId('roadmap-map-viewport');
+    const fit = map.getByTestId('roadmap-zoom-fit');
+    const top = () => area.evaluate((element) => element.scrollTop);
+    await fit.tap();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    const origin = await top();
+    const box = (await area.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    for (const distance of [0, 5, 50, 100]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: distance === 0 ? 'touchStart' : 'touchMove',
+        touchPoints: [{ x: box.x + 20, y: box.y + box.height - 30 - distance, id: 1 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await expect.poll(top).toBeGreaterThan(origin);
+    await expect(fit).toHaveAttribute('aria-pressed', 'false');
+    await fit.tap();
+    await expect.poll(top).toBe(origin);
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
     await page.goBack();
     await page.getByRole('button', { name: 'Sezioni', exact: true }).click();
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();

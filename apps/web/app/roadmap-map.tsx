@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { EndSessionRequest, ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView, SessionClosure } from '@mentat/contract';
 import { isRecommendedNode, layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceScreenUrl, type WorkspaceTab } from './workspace-nav';
 import { RoadmapPatchCard } from './roadmap-patch';
+import { patchDecision } from './roadmap-patch-state';
 import { learnedObjectives } from './project-state';
 import { chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
 import { chatExercise } from './practice-request';
@@ -107,7 +108,15 @@ export const AVAILABILITY_TONE: Record<NodeState['availability'], Tone> = {
 
 const stateTone = (value: string): Tone | undefined => value === 'consolidata' ? 'success' : value === 'da riconfermare' || value === 'da ripassare' ? 'warning' : undefined;
 
-const clampZoom = (value: number) => Math.min(1.6, Math.max(0.4, Math.round(value * 100) / 100));
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 1.6;
+
+export function nextMapZoom(scale: number, factor: number) {
+  if (factor === 1) return scale;
+  const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(scale * factor * 100) / 100));
+  return factor < 1 ? Math.min(scale, next) : Math.max(scale, next);
+}
+
 /** Below this scale the node titles are too small to read: the map opens no smaller than this; «Adatta» and the learner's own zoom may go further out. */
 const READABLE_ZOOM = 0.7;
 
@@ -120,15 +129,18 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
   const levelHeight = compact ? 240 : 188;
   const height = Math.max(220, ...graph.nodes.map((node) => node.level * levelHeight + 220));
   // The full map opens at the scale that fits the graph in its area, never above 1 and never below the scale at which the titles
-  // still read (a taller or wider graph is then panned, centred on the selected node). «Adatta» fits the whole graph, down to the
-  // smallest zoom; the learner's own zoom replaces both.
+  // still read (a taller or wider graph is then panned, centred on the selected node). «Adatta» fits every node, even below MIN_ZOOM.
   // The reduced map beside the conversation keeps its size and stays centred on the node in study.
   const [fit, setFit] = useState({ opening: 1, whole: 1, x: 0, y: 0 });
   // Fit is a pan as well as a zoom. A fresh request recentres the canvas even after a manual drag at the same scale.
   const [zoom, setZoom] = useState<number | { fitAt: typeof center }>();
-  const fitAll = () => setZoom({ fitAt: center });
+  const [aligned, setAligned] = useState(true);
+  const fitAll = () => {
+    setAligned(true);
+    setZoom({ fitAt: center });
+  };
   const scale = compact ? 1 : typeof zoom === 'object' ? fit.whole : zoom ?? fit.opening;
-  const fitted = typeof zoom === 'object' ? zoom.fitAt === center : zoom === undefined && !center && fit.opening === fit.whole;
+  const fitRequested = typeof zoom === 'object' ? zoom.fitAt === center : zoom === undefined && !center && fit.opening === fit.whole;
   const scaleNow = useRef(scale);
   scaleNow.current = scale;
   useLayoutEffect(() => {
@@ -150,7 +162,10 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
     observer.observe(element);
     return () => observer.disconnect();
   }, [compact, width, height]);
-  const zoomBy = (factor: number) => setZoom(clampZoom(scaleNow.current * factor));
+  const zoomBy = useCallback((factor: number, start = scaleNow.current) => {
+    const next = nextMapZoom(start, factor);
+    if (next !== scaleNow.current) setZoom(next);
+  }, []);
   // Ctrl+wheel (and the pinch of a trackpad, which arrives as Ctrl+wheel) zooms the map instead of the page.
   useEffect(() => {
     const element = viewport.current;
@@ -158,22 +173,33 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      setZoom(clampZoom(scaleNow.current * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      if (event.deltaY !== 0) zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+    };
+    // Without cancelling the native fling, Chromium can consume the first tap after our pointer-driven pan.
+    const onTouchMove = (event: TouchEvent) => {
+      if ((drag.current || pinch.current) && event.cancelable) event.preventDefault();
     };
     element.addEventListener('wheel', onWheel, { passive: false });
-    return () => element.removeEventListener('wheel', onWheel);
-  }, [compact]);
+    element.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      element.removeEventListener('wheel', onWheel);
+      element.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [compact, zoomBy]);
   // Two fingers on the map zoom it; one drags it. While they zoom, the point of the map between them stays between them.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; scale: number; x: number; y: number; mapX: number; mapY: number } | null>(null);
   const spread = () => { const [first, second] = [...pointers.current.values()]; return first && second ? Math.hypot(first.x - second.x, first.y - second.y) : 0; };
+  const positions = useMemo(() => new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, top: node.level * levelHeight + 20 }])), [graph, levelHeight]);
+  const anchorId = center?.id ?? selected;
+  const { x: anchorX, top: anchorTop } = positions.get(anchorId) ?? {};
+  const anchorButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const element = viewport.current;
     if (!element) return;
     if (pinch.current) { element.scrollLeft = fit.x + pinch.current.mapX * scale - pinch.current.x; element.scrollTop = fit.y + pinch.current.mapY * scale - pinch.current.y; return; }
     if (!compact) {
-      const target = fitted ? element.querySelector('.roadmap-canvas') :
-        [...element.querySelectorAll<HTMLElement>('.roadmap-node')].find((item) => item.dataset.node === (center?.id ?? selected));
+      const target = fitRequested ? element.querySelector('.roadmap-canvas') : anchorButton.current;
       if (!target) return;
       const card = target.getBoundingClientRect();
       const frame = element.getBoundingClientRect();
@@ -181,22 +207,28 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
         card.top + card.height / 2 - frame.top - fit.y - element.clientTop);
       return;
     }
-    const node = graph.nodes.find((item) => item.id === selected);
-    if (node) { element.scrollLeft = (node.row * 230 + 100) * scale - element.clientWidth / 2; element.scrollTop = (node.level * 240 + 90) * scale - element.clientHeight / 2; }
-  }, [compact, center, fit, fitted, graph, selected, scale, zoom]);
-  const positions = new Map(graph.nodes.map((node) => [node.id, { x: node.row * 230 + 110, y: node.level * levelHeight + 100 }]));
+    if (anchorX !== undefined && anchorTop !== undefined) {
+      element.scrollLeft = (anchorX - 10) * scale - element.clientWidth / 2;
+      element.scrollTop = (anchorTop + 70) * scale - element.clientHeight / 2;
+    }
+  }, [compact, center, fit, fitRequested, anchorId, anchorX, anchorTop, width, height, scale, zoom]);
   return <section className={compact ? 'roadmap-graph roadmap-graph-compact' : 'roadmap-graph'} aria-label={compact ? 'Mappa ridotta' : 'Mappa della roadmap'}>
     <div className="roadmap-graph-bar">
       {!compact && <label className="roadmap-hidden-toggle"><input type="checkbox" className="switch" data-testid="roadmap-show-hidden-edges" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} aria-label="Mostra archi nascosti" /><span className="toggle-long">Mostra archi nascosti</span><span className="toggle-short">Archi nascosti</span></label>}
       {!compact && <div className="roadmap-zoom" role="group" aria-label="Zoom della mappa">
-        <button type="button" className="icon-button" data-testid="roadmap-zoom-out" aria-label="Riduci la mappa" disabled={scale <= 0.4} onClick={() => zoomBy(1 / 1.25)}>−</button>
-        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={fitted} onClick={fitAll}>Adatta</button>
-        <button type="button" className="icon-button" data-testid="roadmap-zoom-in" aria-label="Ingrandisci la mappa" disabled={scale >= 1.6} onClick={() => zoomBy(1.25)}><Icon name="plus" /></button>
+        <button type="button" className="icon-button" data-testid="roadmap-zoom-out" aria-label="Riduci la mappa" disabled={scale <= MIN_ZOOM} onClick={() => zoomBy(1 / 1.25)}>−</button>
+        <button type="button" className="small" data-testid="roadmap-zoom-fit" aria-pressed={fitRequested && aligned} onClick={fitAll}>Adatta</button>
+        <button type="button" className="icon-button" data-testid="roadmap-zoom-in" aria-label="Ingrandisci la mappa" disabled={scale >= MAX_ZOOM} onClick={() => zoomBy(1.25)}><Icon name="plus" /></button>
         <output className="roadmap-zoom-value" aria-label="Scala della mappa">{Math.round(scale * 100)}%</output>
       </div>}
       <p className="roadmap-graph-hint">Trascina la mappa per esplorare; usa Tab per scegliere un nodo{compact ? '' : ', + e − per lo zoom'}.</p>
     </div>
     <div className="roadmap-viewport" data-testid={compact ? 'roadmap-mini-viewport' : 'roadmap-map-viewport'} ref={viewport} tabIndex={0} aria-label="Area navigabile della mappa" style={compact ? { maxHeight: height + 2 } : undefined}
+      onScroll={(event) => {
+        if (compact || !fitRequested) return;
+        const { scrollLeft, scrollTop } = event.currentTarget;
+        setAligned(Math.abs(scrollLeft - width * scale / 2) <= 1 && Math.abs(scrollTop - height * scale / 2) <= 1);
+      }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         const offsets: Record<string, [number, number]> = { ArrowLeft: [-100, 0], ArrowRight: [100, 0], ArrowUp: [0, -100], ArrowDown: [0, 100] };
@@ -225,7 +257,7 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
       }}
       onPointerMove={(event) => {
         if (pointers.current.has(event.pointerId)) pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        if (pinch.current) { if (pinch.current.distance > 0) setZoom(clampZoom(pinch.current.scale * spread() / pinch.current.distance)); return; }
+        if (pinch.current) { if (pinch.current.distance > 0) zoomBy(spread() / pinch.current.distance, pinch.current.scale); return; }
         if (drag.current) { event.currentTarget.scrollLeft = drag.current.left - event.clientX + drag.current.x; event.currentTarget.scrollTop = drag.current.top - event.clientY + drag.current.y; }
       }}
       onPointerUp={(event) => { pointers.current.delete(event.pointerId); pinch.current = null; drag.current = null; }}
@@ -235,14 +267,26 @@ export function Graph({ proposal, selected, onSelect, highlight, onHighlight, ce
           <svg aria-hidden="true" width={width} height={height} style={{ position: 'absolute', inset: 0 }}>
             <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
             {/* A card is as tall as its content (70–160 px): each line starts inside its card, at half the smallest height, and the opaque card above it hides the part inside, so the arrow leaves from the card's real lower edge. */}
-            {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y - 45} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeWidth="1.25" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
+            {graph.edges.map(({ from, to, hidden }) => {
+              if (hidden && !showHidden) return null;
+              const source = positions.get(from)!;
+              const target = positions.get(to)!;
+              const key = `${from}-${to}`;
+              if (!hidden) return <line key={key} data-testid="edge" x1={source.x} y1={source.top + 35} x2={target.x} y2={target.top}
+                stroke="currentColor" strokeWidth="1.25" markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />;
+              const gutter = source.x + 108;
+              const gap = target.top - 14;
+              return <path key={key} data-testid="hidden-edge"
+                d={`M${source.x} ${source.top + 35} H${gutter} V${gap} H${target.x + 60} V${target.top}`}
+                stroke="var(--accent)" strokeWidth="2" strokeDasharray="5 4" fill="none" markerEnd="url(#arrow-full)" />;
+            })}
           </svg>
           {graph.nodes.map((node) => {
             const concept = proposal.concepts.find((item) => item.id === node.id)!;
             const state = states[node.id]!;
             const change = changes?.[node.id];
             const outcome = change ? 0 : outcomes?.[node.id] ?? 0;
-            return <button type="button" key={node.id} data-testid={`${compact ? 'roadmap-mini-node' : 'roadmap-map-node'}-${node.id}`} className="roadmap-node" data-availability={state.availability} data-progress={state.progress} data-change={change}
+            return <button type="button" key={node.id} ref={node.id === anchorId ? anchorButton : undefined} data-testid={`${compact ? 'roadmap-mini-node' : 'roadmap-map-node'}-${node.id}`} className="roadmap-node" data-availability={state.availability} data-progress={state.progress} data-change={change}
               data-node={node.id} data-highlight={highlight === node.id || undefined}
               onMouseEnter={() => onHighlight?.(node.id)} onMouseLeave={() => onHighlight?.()}
               aria-pressed={selected === node.id} aria-label={`${concept.title}. ${change ? `Anteprima: ${change}.` : describeMapState(state)}${outcome ? ` ${outcomesWords(outcome)}.` : ''}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * levelHeight + 20 }}>
@@ -511,7 +555,9 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     else window.history.pushState({ mentatTrail: [...trail, screenOnView] }, '', url);
   }, [hasProposal, screenOnView, snapshot.projectId]);
   if (!proposal) return null;
-  const preview = snapshot.roadmapPatch?.status === 'proposed' ? snapshot.roadmapPatch.preview : null;
+  const decision = patchDecision(snapshot.roadmap, snapshot.roadmapPatch);
+  const pendingPatch = decision === 'applied' ? undefined : snapshot.roadmapPatch;
+  const preview = pendingPatch?.status === 'proposed' && decision !== 'stale' ? pendingPatch.preview : null;
   const changes: Record<string, string> = {};
   if (preview) {
     for (const item of preview.concepts) {
@@ -744,7 +790,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
         {inNextChoice && <button type="button" onClick={() => setView('next')}>Torna alla scelta</button>}
         {/* The overview carries the one primary action («Studia ora» / «Riprendi»): these are the quieter ways in. */}
         <button type="button" data-testid={`roadmap-open-conversation-${snapshot.projectId}`} onClick={() => inNextChoice ? leaveNextChoice() : setView('study')}><Icon name="chat" />Apri conversazione</button>
-        {snapshot.roadmapPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>}
+        {pendingPatch && <button type="button" className="roadmap-patch-open" data-testid={`roadmap-open-patch-${snapshot.projectId}`} onClick={() => { chooseSide(true); setView('study'); }}><Icon name="bell" />Modifica della roadmap in attesa — apri la proposta {pendingPatch.version}</button>}
       </div>
       <ul className="roadmap-node-list" aria-label="Nodi della roadmap">{displayed.concepts.map((item) => {
         const state = states[item.id]!;
@@ -771,9 +817,13 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           {(Object.keys(AVAILABILITY_TONE) as NodeState['availability'][]).map((availability) => <li key={availability}><span className="node-dot" data-availability={availability} aria-hidden="true" />{availability}</li>)}
           <li><span className="node-tag" data-tone="accent">Consigliato</span> nodo consigliato</li>
           <li><span className="node-tag" data-tone="info">esiti</span> esiti da vedere</li>
-          <li><svg className="roadmap-legend-edge" aria-hidden="true" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" strokeWidth="1.25" strokeDasharray="5 4" /></svg> arco nascosto</li>
+          <li><svg className="roadmap-legend-edge" aria-hidden="true" width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="var(--accent)" strokeWidth="1.25" strokeDasharray="5 4" /></svg> arco nascosto</li>
         </ul>
-        <Disclosure summary="Come leggere la mappa"><p>Il pallino colorato e il bordo indicano la disponibilità; il testo distingue progresso storico e stato attuale. L’etichetta «Consigliato» segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. L’etichetta «esiti da vedere» segnala valutazioni concluse su una sessione in pausa: le trovi riprendendo il nodo.</p></Disclosure>
+        <Disclosure summary="Come leggere la mappa">
+          <p>La freccia va dal prerequisito al nodo che lo richiede. Se c’è anche un percorso a tappe, la mappa nasconde la freccia diretta. Attiva «Mostra archi nascosti» per vederla tratteggiata.</p>
+          <p>Prima di aprire un nodo, prova a spiegare quali passaggi servono e perché. Poi confronta la tua risposta con «Prerequisiti effettivi». L’elenco comprende anche i collegamenti nascosti.</p>
+          <p>Il pallino e il bordo indicano la disponibilità. Il testo distingue il progresso storico dallo stato attuale. «Esiti da vedere» indica valutazioni concluse durante una pausa: le trovi quando riprendi il nodo.</p>
+        </Disclosure>
       </section>
       {resumable.length > 0 && <section className="roadmap-entry-section" aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable)}</section>}
       {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section className="roadmap-entry-section roadmap-archived" aria-label="Archiviati"><h3>Archiviati</h3><p className="muted">Nodi tolti dalla roadmap attiva: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul className="list-rows">{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><div className="row-main"><span className="row-title"><strong>{entry.concept.title}</strong> <span className="row-meta">(archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})</span></span><ul className="roadmap-archived-targets">{entry.targetIds.map((targetId) => {
@@ -852,11 +902,15 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 setView('project');
                 onReview({ projectId: snapshot.projectId, plan });
               }} />}
-              {!sideShown && snapshot.roadmapPatch && snapshot.roadmapPatch.status !== 'applied' && <section className="thread-card" data-level="proposal" aria-label="Modifica della roadmap in attesa" data-testid="study-patch-card">
+              {!sideShown && pendingPatch && <section className="thread-card" data-level="proposal" aria-label="Modifica della roadmap in attesa" data-testid="study-patch-card">
                 <span className="thread-card-icon" aria-hidden="true"><Icon name="bell" /></span>
                 <div className="thread-card-body">
-                  <p className="thread-card-title">Modifica della roadmap (proposta {snapshot.roadmapPatch.version})</p>
-                  <p className="thread-card-text">{snapshot.roadmapPatch.status === 'proposed' ? 'Da confermare: nulla cambia finché non la confermi.' : snapshot.roadmapPatch.status === 'pending' ? 'In preparazione.' : 'Non riuscita: puoi chiederne un’altra.'}</p>
+                  <p className="thread-card-title">Modifica della roadmap (proposta {pendingPatch.version})</p>
+                  <p className="thread-card-text">{decision === 'blocked' ? 'Da correggere: controlla gli impedimenti.'
+                    : decision === 'stale' ? 'La roadmap è cambiata. Chiedi una nuova modifica.'
+                    : decision === 'pending' ? 'In preparazione.'
+                    : decision === 'failed' ? 'Non riuscita: puoi chiederne un’altra.'
+                    : 'Da confermare: nulla cambia finché non la confermi.'}</p>
                 </div>
                 <button type="button" data-testid={`study-patch-open-${snapshot.projectId}`} onClick={() => chooseSide(true)}>Apri la proposta</button>
               </section>}
@@ -878,7 +932,7 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           <div className="roadmap-study-side">
             <StudyPractice practice={practice} snapshot={snapshot} conceptId={active} client={client} onReload={onReload} disabled={away !== null || !!openExercise} />
             <AttachmentsView snapshot={snapshot} client={client} />
-            <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
+            <RoadmapPatchCard key={snapshot.projectId} snapshot={snapshot} client={client} onReload={onReload} />
           </div>
         </aside>}
         </div>

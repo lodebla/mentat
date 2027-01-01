@@ -87,6 +87,10 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await expect(page.getByRole('region', { name: 'Mappa della roadmap' }).getByRole('button', { name: /Vecchio nodo.*nodo archiviato/ })).toBeVisible();
     await page.goBack();
     await page.getByRole('button', { name: 'Esercizi', exact: true }).click();
+    await page.route('**/commands/confirm_roadmap_patch', (route) => route.abort('internetdisconnected'), { times: 1 });
+    await card.getByRole('button', { name: 'Conferma', exact: true }).click();
+    const retry = card.getByRole('button', { name: 'Riprova la conferma' });
+    await expect(retry).toBeEnabled();
     await card.getByLabel('Chiedi una modifica').fill('Mostra più esempi e crea un ciclo');
     await card.getByLabel('Chiedi una modifica').focus();
     await page.keyboard.press('Tab');
@@ -94,12 +98,14 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await card.getByRole('button', { name: 'Richiedi modifica' }).click();
     await expect(card.getByText('(proposta 2)', { exact: false })).toBeVisible();
     await expect(card.getByText('Impedimento:', { exact: false })).toBeVisible();
+    await expect(retry).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
     // The reload opens the study again: the conversation says a proposal waits, and opens it; from the project page the pending change
     // is one click away too.
     await page.reload();
     await page.getByRole('region', { name: 'Modifica della roadmap in attesa' }).getByRole('button', { name: 'Apri la proposta' }).click();
     await expect(page.getByRole('region', { name: 'Modifica della roadmap', exact: true }).getByText('(proposta 2)', { exact: false })).toBeVisible();
+    await expect(retry).toHaveCount(0);
     await page.getByRole('button', { name: 'Roadmap', exact: true }).click();
     await page.getByRole('button', { name: /Modifica della roadmap in attesa — apri la proposta 2/ }).click();
     await expect(page.getByRole('region', { name: 'Modifica della roadmap', exact: true }).getByText('(proposta 2)', { exact: false })).toBeVisible();

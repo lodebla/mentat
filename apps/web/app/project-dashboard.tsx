@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
+import { CloseAccountView } from './account-boundary';
 import { CapstoneAccount, pruneCapstoneDrafts } from './capstone-storage';
-import { PerformanceEditor } from './performance-editor';
+import { GoalDraftSchema, readTabDraft, saveTabDraft } from './preparation-draft';
+import { PreparationSteps } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { PreparationConversation } from './preparation-conversation';
@@ -112,12 +114,13 @@ function isPendingCommand(value: unknown): value is PendingCommand {
     && typeof values.expectedCapabilities === 'string';
 }
 
-function restorePendingCommand(storageKey: string): PendingCommand | null {
+function restorePendingCommand(storageKey: string, recoverOtherTab: boolean): PendingCommand | null {
   try {
     // Keep a durable copy per command. A reload prefers this tab's command; a reopened browser can still recover one.
     const own = sessionStorage.getItem(storageKey);
-    const key = own && localStorage.getItem(`${storageKey}.${own}`) !== null ? `${storageKey}.${own}`
-      : Object.keys(localStorage).find((candidate) => candidate.startsWith(`${storageKey}.`)) ?? storageKey;
+    const ownKey = own && localStorage.getItem(`${storageKey}.${own}`) !== null ? `${storageKey}.${own}` : null;
+    if (!recoverOtherTab && !ownKey) return null;
+    const key = ownKey ?? Object.keys(localStorage).find((candidate) => candidate.startsWith(`${storageKey}.`)) ?? storageKey;
     const stored = localStorage.getItem(key);
     if (!stored) return null;
     const value: unknown = JSON.parse(stored);
@@ -188,7 +191,15 @@ function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | nul
 }
 
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled, testerViewEnabled }: ProjectDashboardProps) {
-  const client = useMemo(() => new MentatClient(), []);
+  const closeAccountView = useContext(CloseAccountView)!;
+  const client = useMemo(() => new MentatClient({ async fetch(input, init) {
+    if (typeof input !== 'string' || (input !== '/api/projects' && !input.startsWith('/api/projects?'))) return fetch(input, init);
+    const headers = new Headers(init?.headers);
+    headers.set('x-mentat-account', account.accountId);
+    const response = await fetch(input, { ...init, headers });
+    if (response.status === 401 || response.headers.get('x-mentat-account-changed') === '1') closeAccountView();
+    return response;
+  } }), [account.accountId, closeAccountView]);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   useEffect(() => { announceProjects(projects); }, [projects]);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
@@ -218,9 +229,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
   // I11: «vai al nodo» of the personal dashboard is `#nodo/<projectId>/<nodeId>`: the roadmap of that project opens the node by its id.
   const [nodeRequest, setNodeRequest] = useState<{ projectId: string; nodeId: string } | null>(null);
-  const [topic, setTopic] = useState('');
-  const [expectedKnowledge, setExpectedKnowledge] = useState('');
-  const [expectedCapabilities, setExpectedCapabilities] = useState('');
+  const goalKey = `mentat.project-draft.${account.accountId}`;
+  const [goals, setGoals] = useState({ topic: '', expectedKnowledge: '', expectedCapabilities: '' });
+  const [goalsSaved, setGoalsSaved] = useState(true);
+  const { topic, expectedKnowledge, expectedCapabilities } = goals;
+  function editGoals(next: typeof goals) {
+    setGoals(next);
+    setGoalsSaved(saveTabDraft(goalKey, next.topic || next.expectedKnowledge || next.expectedCapabilities ? next : null));
+  }
   const [nodeIds, setNodeIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [message, setMessage] = useState('');
@@ -294,16 +310,15 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, []);
 
   useEffect(() => {
-    const restored = restorePendingCommand(pendingStorageKey);
+    const draft = readTabDraft(goalKey, GoalDraftSchema);
+    const restored = restorePendingCommand(pendingStorageKey, !draft);
     if (restored) {
       setPending(restored);
-      setTopic(restored.topic);
-      setExpectedKnowledge(restored.goal.expectedKnowledge);
-      setExpectedCapabilities(restored.goal.expectedCapabilities);
+      setGoals({ topic: restored.topic, ...restored.goal });
       setMessage('Il comando precedente non è stato confermato. Puoi riprenderlo con lo stesso identificatore.');
-    }
+    } else if (draft) setGoals(draft);
     setHydrated(true);
-  }, [pendingStorageKey]);
+  }, [goalKey, pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     for (const attachment of snapshot.attachments ?? []) knownAttachments.current.add(attachment.attachmentId);
@@ -493,10 +508,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
       } else if (event.type === 'repository_reference_refresh_failed') {
         setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
-      } else if (event.type === 'performances_confirmed') {
-        setMessage('Competenze confermate.');
-      } else if (event.type === 'roadmap_approved') {
-        // The page changes from preparation to study: what the line said about a step of the preparation is no longer the news.
+      } else if (event.type === 'performances_confirmed' || event.type === 'roadmap_approved' || event.type === 'roadmap_patch_applied') {
         setMessage('');
       } else if (event.type === 'performance_proposal_accepted' || event.type === 'performance_proposal_completed'
         || event.type === 'roadmap_generation_accepted' || event.type === 'roadmap_generation_completed') {
@@ -915,9 +927,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const receipt = await client.createProject(command);
       clearPendingCommand(pendingStorageKey, command.commandId);
       setPending(null);
-      setTopic('');
-      setExpectedKnowledge('');
-      setExpectedCapabilities('');
+      editGoals({ topic: '', expectedKnowledge: '', expectedCapabilities: '' });
       // The emptied fields are not mistakes: the reset clears their «already touched» validity.
       form.reset();
       setMessage('Comando accettato. Creazione del progetto in corso.');
@@ -1196,7 +1206,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               data-testid="project-topic"
               name="topic"
               value={pending?.topic ?? topic}
-              onChange={(event) => setTopic(event.target.value)}
+              onChange={(event) => editGoals({ ...goals, topic: event.target.value })}
               onFocus={() => setComposerOpen(true)}
               disabled={!hydrated || busy || pending !== null}
               required
@@ -1215,20 +1225,20 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   data-testid="expected-knowledge"
                   name="expectedKnowledge"
                   value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
-                  onChange={(event) => setExpectedKnowledge(event.target.value)}
+                  onChange={(event) => editGoals({ ...goals, expectedKnowledge: event.target.value })}
                   aria-describedby="expected-knowledge-hint"
                   required
                   maxLength={5000}
                 />
               </Field>
               <Field id="expected-capabilities" label="Cosa ti aspetti di saper fare?" count={(pending?.goal.expectedCapabilities ?? expectedCapabilities).length} max={5000}
-                hint="Compiti concreti che vuoi saper svolgere da solo.">
+                hint="Un compito da svolgere da solo. Per esempio, confrontare due soluzioni e spiegare quale scegliere.">
                 <textarea
                   id="expected-capabilities"
                   data-testid="expected-capabilities"
                   name="expectedCapabilities"
                   value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
-                  onChange={(event) => setExpectedCapabilities(event.target.value)}
+                  onChange={(event) => editGoals({ ...goals, expectedCapabilities: event.target.value })}
                   aria-describedby="expected-capabilities-hint"
                   required
                   maxLength={5000}
@@ -1236,6 +1246,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               </Field>
             </fieldset>
           )}
+          {!goalsSaved && <p role="alert">Il browser non può salvare la bozza. Copia le risposte prima di uscire.</p>}
+          {goalsSaved && pending === null && (topic || expectedKnowledge || expectedCapabilities) && <p className="setup-meta">Bozza salvata in questa scheda. Non ancora inviata.</p>}
           <div className="button-row composer-actions">
             {/* With projects open the composer is a side door: its submit stays quiet until a topic is typed, so the project's own next step is the one primary. */}
             <button type="submit" data-testid="create-project" disabled={!hydrated || busy} aria-busy={busy || undefined}
@@ -1372,13 +1384,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <p className="goal-turn" data-author="mentat"><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
                       <p className="goal-turn" data-author="learner"><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
-                    <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <PreparationSteps accountId={account.accountId} snapshot={snapshot} client={client} onReload={applySnapshot} />
                     </div>
                     )}
                     {tab === 'percorso' && (
                     <div className="project-group" data-group="percorso" data-setup={setup || undefined}>
                     {/* While the roadmap is being made it leads; once approved, the nodes to study come first and the roadmap follows as reference. */}
-                    {setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
                         opened before the approval (possible on a test account) ends that conversation. */}
                     {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}

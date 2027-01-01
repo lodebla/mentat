@@ -270,7 +270,7 @@ a.kpi:focus-visible, .kpi-chip:focus-visible { outline: 2px solid var(--accent);
 /* Locked by the approved roadmap: a plain read-only list, and the one way to change it beside the inactive confirm. */
 .setup-locked { display: grid; gap: 0.6rem; margin: 0; }
 .setup-locked-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--r-inner); counter-reset: performance; }
-.setup-locked-list > li { counter-increment: performance; display: flex; gap: 0.6rem; margin: 0; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--border); color: var(--fg-strong); overflow-wrap: anywhere; }
+.setup-locked-list > li { counter-increment: performance; display: flex; gap: 0.6rem; margin: 0; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--border); color: var(--fg-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .setup-locked-list > li:last-child { border-bottom: 0; }
 .setup-locked-list > li::before { content: counter(performance); flex: none; min-inline-size: 1.2rem; color: var(--muted); font-size: 0.86rem; font-variant-numeric: tabular-nums; }
 .setup-locked-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
@@ -341,7 +341,13 @@ p[role="status"].setup-progress:not(:empty)::before { content: none; }
 .patch-card { margin-top: 1rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--r-inner); background: var(--surface); }
 .patch-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; margin-bottom: 0.6rem; }
 .patch-head > h3 { margin: 0; font-size: 0.96rem; }
-.patch-kv { margin-bottom: 0.75rem; font-size: 0.9rem; }
+.patch-card .patch-kv { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; margin-bottom: 0.75rem; font-size: 0.9rem; }
+.patch-kv > dd + dt { margin-top: 0.4rem; }
+.patch-list, .patch-request { overflow-wrap: anywhere; }
+.patch-before, .patch-consequence { display: block; }
+.patch-before { margin-block: 0.6rem 0.15rem; color: var(--muted); }
+.patch-consequence { margin-top: 0.2rem; font-size: 0.875rem; }
+.patch-card button { min-height: 44px; }
 .patch-kv > dd { margin: 0; overflow-wrap: anywhere; }
 .patch-list { margin: 0 0 0.6rem; padding-inline-start: 1.2rem; font-size: 0.93rem; }
 .patch-list > li { margin-block: 0.2rem; }
@@ -433,7 +439,5 @@ p[role="status"].setup-progress:not(:empty)::before { content: none; }
   .today[data-compact] > .today-return-plan { max-width: none; flex-basis: 100%; }
   .comparison-form { grid-template-columns: minmax(0, 1fr); }
   .cost-group { padding: 0.75rem; }
-  .patch-kv { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
-  .patch-kv > dd + dt { margin-top: 0.4rem; }
   .search-exclusion-hint { padding-inline-start: 0; }
 }
