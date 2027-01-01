@@ -15,7 +15,8 @@ test('dopo un cambio di versione si può riprendere da tastiera senza perdere l�
   const db = createDatabase(process.env.DATABASE_URL!).pool;
   try {
     const chat = await openStudy(page, provider, { email: 'h05-ripresa@example.test', topic: 'Replica' });
-    await expect(chat.getByText('Seguiamo una scrittura.')).toBeVisible();
+    // «Riformula» appears on the delivered entry. The streamed text comes first, when a command is still refused.
+    await expect(chat.getByRole('button', { name: 'Riformula' })).toBeVisible();
     const editor = chat.getByLabel('Messaggio al Tutor');
     await editor.fill('/example');
     await editor.press('Enter');
