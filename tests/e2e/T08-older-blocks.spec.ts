@@ -15,6 +15,7 @@ test('una pagina precedente in ritardo rispetta il passo già salvato e la previ
   const provider = await startProvider(() => answers.shift() ?? explainAnswer('Ricevuto.'));
   const other = await page.context().newPage();
   const release = Promise.withResolvers<void>();
+  const displays = Promise.withResolvers<void>();
   try {
     const chat = await openStudy(page, provider, { email: 't08-history@example.test', topic: 'Scritture e repliche' });
     const steps = chat.getByRole('figure', { name: 'Spiegazione a passi' });
@@ -35,6 +36,11 @@ test('una pagina precedente in ritardo rispetta il passo già salvato e la previ
     await openOnlyProject(other);
     await other.getByRole('button', { name: 'Apri conversazione' }).click();
     const reader = other.getByRole('region', { name: 'Conversazione di studio' });
+    // A later display receipt must not hide a change missed while the older page was in flight.
+    await other.route('**/commands/record_artifact_interaction', async (route) => {
+      if (route.request().postDataJSON().kind === 'displayed') await displays.promise;
+      await route.continue();
+    });
     const captured = Promise.withResolvers<void>();
     await other.route(/\/conversation\?/, async (route) => {
       const response = await route.fetch();
@@ -50,11 +56,12 @@ test('una pagina precedente in ritardo rispetta il passo già salvato e la previ
     release.resolve();
     await expect(reader.getByRole('radio', { name: 'Il nuovo' })).toBeVisible();
     await expect(reader.getByText(result)).toHaveCount(0);
+    await expect(reader.getByRole('figure', { name: 'Spiegazione a passi' })).toContainText('Passo 2 di 3');
+    displays.resolve();
     await reader.getByRole('radio', { name: 'Il nuovo' }).check();
     await chat.getByRole('radio', { name: 'Il precedente' }).check();
     await chat.getByRole('button', { name: 'Conferma la previsione' }).click();
     await expect(chat.getByText(result, { exact: true })).toBeVisible();
-    await expect.soft(reader.getByRole('figure', { name: 'Spiegazione a passi' })).toContainText('Passo 2 di 3');
     await expect(reader.getByRole('region', { name: 'Risultato' })).toContainText(result);
     const choice = reader.getByRole('radio', { name: 'Il precedente' });
     await expect(choice).toBeChecked();
@@ -69,6 +76,7 @@ test('una pagina precedente in ritardo rispetta il passo già salvato e la previ
     await expect(choice).toBeDisabled();
   } finally {
     release.resolve();
+    displays.resolve();
     await other.close();
     await provider.close();
   }

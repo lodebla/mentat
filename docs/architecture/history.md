@@ -88,6 +88,11 @@ Quando lo spazio è ridotto, i comandi passano sotto il campo.
 `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente.
 Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
+Se in un’altra scheda cambi passo o confermi una previsione, anche i messaggi precedenti già aperti si aggiornano, inclusi quelli ancora in caricamento.
+La scelta mostrata con il risultato è quella registrata nella chat, non una selezione provvisoria di questa scheda.
+Se la lettura fallisce, «Rileggi il risultato» non invia una nuova scelta.
+In una chat rimasta aperta in sola lettura puoi sfogliare i passi senza modificare quello salvato. Nei confronti il criterio di ogni riga resta visibile quando scorri verso le ultime alternative.
+
 Con TAUGHT il contesto del Tutor porta anche `exercises`: per ogni target del nodo se è coperto, il livello successivo, se c'è un item pronto, il livello più alto superato, l'ultimo esito e la sua origine (`targetExerciseStates`, `packages/engine/src/coverage.ts`).
 La conversazione porta `commentingExercise: true` mentre il turno di ritorno dopo l'esito di un esercizio è in corso.
 Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta confermata dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id` con `reply_confirmed`): confermata all'invio dai controlli espliciti, dal verdetto del Tutor (`question_outcome`) per il testo libero.

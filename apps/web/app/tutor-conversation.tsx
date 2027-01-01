@@ -1,7 +1,7 @@
 'use client';
 
 import { useComposer } from './use-composer';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { draftKeys } from './draft-keys';
 import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, type Conversation, type ProjectSnapshot, type ProviderDisclosure, type RephraseChoice, type SendTutorMessageRequest, type StartTutorRequest, type StopTutorRequest, type TutorPluginCall } from '@mentat/contract';
@@ -177,6 +177,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
   const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
+  // A change can arrive after the server read a previous page but before we mounted its blocks.
+  // Remember it here, across both kinds of page load. Only older blocks need a separate read.
+  const [revisions, setRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const onArtifact = useEffectEvent((event: Event) => {
+    const change = (event as CustomEvent<{ projectId: string; sessionId: string; artifactId: string; seq: number }>).detail;
+    if (change.projectId !== snapshot.projectId || change.sessionId !== sessionId) return;
+    if (!loadingOlder && !loadedBefore.some((entry) => entry.artifacts?.some((block) => block.artifactId === change.artifactId))) return;
+    setRevisions((current) => new Map(current).set(change.artifactId, change.seq));
+  });
+  useEffect(() => {
+    const receive = (event: Event) => onArtifact(event);
+    window.addEventListener('mentat:older-artifact', receive);
+    return () => window.removeEventListener('mentat:older-artifact', receive);
+  }, []);
   // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab, and stays closed
   // when the answer scrolls out of the latest page: the answers are read from everything loaded, not from the latest page alone.
   const answered = new Set([...(loaded?.sessionId === sessionId ? loaded.entries : []), ...conversation].flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
@@ -505,7 +519,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.delivery === 'queued' && <p className="tutor-note">{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
-        <EntryArtifacts entry={entry} projectId={snapshot.projectId} />
+        <EntryArtifacts entry={entry} projectId={snapshot.projectId} revisions={seq < (conversation[0]?.seq ?? Infinity) ? revisions : undefined} />
       </PrepareCodeQuestion.Provider>}
       {entry.pluginCalls?.map((call, index) => <p key={index} className="tutor-note">{pluginNote(call)}</p>)}
       <WebSuggestions entry={entry} />

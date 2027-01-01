@@ -370,6 +370,16 @@ html:has(.roadmap-screen[open]) { overflow: hidden; }
 .tutor-markdown-table { max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
 .tutor-markdown-table > table { width: auto; min-width: min(100%, 24rem); margin: 0; font-size: 0.88rem; }
 .tutor-markdown-table:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tutor-comparison { container-type: inline-size; scroll-snap-type: x proximity; }
+.tutor-comparison > table { overflow: visible; }
+.tutor-comparison caption { position: sticky; inset-inline-start: 0; max-width: 100cqi; }
+.tutor-comparison :is(th, td) { padding-inline: 0.5rem; min-width: 7.5rem; overflow-wrap: anywhere; }
+.tutor-comparison th + th { scroll-snap-align: end; }
+@container (max-width: 24rem) {
+  .tutor-comparison > table { border-inline: 0; }
+  .tutor-comparison :is(th, td) { min-width: 50cqi; max-width: 50cqi; }
+}
+.tutor-comparison th:first-child { position: sticky; inset-inline-start: 0; border-inline-end: 1px solid var(--border); }
 /* The «sta rispondendo» line reads as a typing indicator, not as a tinted notice. */
 p[role="status"].tutor-typing:not(:empty) { display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0; background: transparent; color: var(--muted); font-weight: 450; font-size: 0.86rem; }
 p[role="status"].tutor-typing:not(:empty)::before { content: none; }

@@ -522,6 +522,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (event.type === 'conversation_updated') {
       if (event.data.sessionId !== null) {
         const sessionId = event.data.sessionId;
+        if (event.data.olderCursor !== undefined && event.refs.artifactId) {
+          window.dispatchEvent(new CustomEvent('mentat:older-artifact', {
+            detail: { projectId: event.projectId, sessionId, artifactId: event.refs.artifactId, seq: event.seq },
+          }));
+        }
         setAway((current) => {
           const shown = current.get(event.projectId);
           return shown?.sessionId === sessionId ? new Map(current).set(event.projectId, { ...shown, conversation: event.data }) : current;
