@@ -308,6 +308,8 @@ test('a disputed pretest answer gets a reply without opening study or counting a
   await expect.poll(async () => (await client.getProject(id)).pretest?.selectedConceptId).toBe('subqueries');
   const selected = await client.getProject(id);
   expect(selected.focus.activeSessionId).toBeTruthy();
+  // The chosen node opens its study by itself; the doubts are on the project page.
+  await page.getByTestId(`study-back-${id}`).click();
   await page.getByTestId('contestation-history').getByRole('button').press('Enter');
   const past = page.getByRole('dialog', { name: 'Vista della roadmap' });
   await expect(past.getByTestId('exercise-contest-reply')).toContainText('Le righe non spariscono?');
