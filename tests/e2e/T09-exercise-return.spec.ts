@@ -37,7 +37,7 @@ test('a message written while the Tutor introduces an exercise waits «arriverà
           args = { conceptId: 'joins', knowledgeTarget: 't1', intent: 'Verificare senza aiuti', presentation: { message: 'Facciamo una prova.' } };
         } else if (tutorBodies.length === 4) {
           name = 'explain';
-          args = { conceptId: 'joins', intent: 'Collegare', presentation: { message: 'Esatto. La INNER JOIN invece scarta le righe senza corrispondenza.' }, targetIds: ['t2'] };
+          args = { conceptId: 'joins', intent: 'Collegare', presentation: { message: 'Esatto. La INNER JOIN invece scarta le righe senza corrispondenza.' }, previousAnswer: 'correct', targetIds: ['t2'] };
         } else if (tutorBodies.length === 5) {
           name = 'exercise';
           args = { conceptId: 'joins', knowledgeTarget: 't2', intent: 'Verificare', presentation: { message: 'Proviamo la INNER JOIN.' } };

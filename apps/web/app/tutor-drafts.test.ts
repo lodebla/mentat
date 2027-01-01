@@ -55,6 +55,53 @@ describe('Tutor drafts', () => {
     expect(draft.snapshot()).toEqual({ text: 'Una terza ipotesi', unsent: [], sending: 0 });
   });
 
+  it('keeps the selected question with the text if a reply fails, even when the new draft has identical words', async () => {
+    const draft = new TutorDrafts().study(sessionId, 'sql');
+    const first = { ...question(), replyToEntryId: newCommandId() };
+    const second = { ...question(), replyToEntryId: newCommandId() };
+    draft.cite(first.replyToEntryId);
+    draft.edit(first.text);
+    const server = Promise.withResolvers<void>();
+    const delivery = draft.deliver(first, 'composer', () => server.promise);
+    draft.cite(second.replyToEntryId);
+    draft.edit(second.text);
+    server.reject(stale);
+    await expect(delivery).rejects.toBe(stale);
+    const [recover] = draft.snapshot().unsent;
+    expect(recover?.command).toEqual(first);
+    const delivered: string[] = [];
+    await draft.deliver(retryMessage(recover!, 2), recover!, async (command) => delivered.push(command.replyToEntryId!));
+    expect(delivered).toEqual([first.replyToEntryId]);
+    expect(draft.snapshot()).toMatchObject({ text: second.text, replyToEntryId: second.replyToEntryId, unsent: [] });
+    const refusal = draft.deliver(second, 'composer', () => Promise.reject(stale));
+    await expect(refusal).rejects.toBe(stale);
+    expect(draft.snapshot()).toMatchObject({ text: second.text, replyToEntryId: second.replyToEntryId });
+    draft.cite();
+    expect(draft.snapshot().replyToEntryId).toBeUndefined();
+    expect(draft.snapshot().text).toBe(second.text);
+  });
+
+  it('recovers a definitively refused reply only when the new draft is free, even if it just has a citation', async () => {
+    const draft = new TutorDrafts().study(sessionId, 'sql:join');
+    const first = { ...question(), replyToEntryId: newCommandId() };
+    const second = newCommandId();
+    draft.cite(first.replyToEntryId);
+    draft.edit(first.text);
+    const conflict = new MentatApiError('Closed', 409, 'conflict', {
+      error: 'conflict', message: 'Closed', conflictType: 'question_not_open', factId: first.replyToEntryId,
+    });
+    const result = draft.deliver(first, 'composer', () => Promise.reject(conflict));
+    draft.cite(second);
+    await expect(result).rejects.toBe(conflict);
+    const [refused] = draft.snapshot().unsent;
+    expect(refused).toMatchObject({ retryable: false, questionClosed: true });
+    draft.recover(refused!);
+    expect(draft.snapshot()).toMatchObject({ text: '', replyToEntryId: second, unsent: [refused] });
+    draft.cite();
+    draft.recover(refused!);
+    expect(draft.snapshot()).toMatchObject({ text: first.text, replyToEntryId: first.replyToEntryId, unsent: [] });
+  });
+
   it('never restores an unacknowledged preparation message after approval or under a second project', async () => {
     const drafts = new TutorDrafts();
     const first = newCommandId();

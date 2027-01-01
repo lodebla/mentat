@@ -348,16 +348,17 @@ describe('TAUGHT: covered targets, the gate of study exercises, the return turn 
     await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Parliamo di subquery.') && view.conversation?.status === 'idle', 'The other session did not answer.');
     expect((await client.getProject(id)).coveredTargets).toEqual(['t2']);
 
-    // Back in the question's session, the learner's reply covers t1: the gate, the snapshot and the Tutor's context read it.
+    // Back in this session, the Tutor still sees t1 as uncovered until its verdict confirms the cited text.
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'joins', sessionId });
     await eventually(async () => (await database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE session_id = $1 AND trigger_key LIKE 'resume:%'", [sessionId])).rows,
       (turns) => turns.some(({ status }) => status === 'completed'), 'The session did not resume.');
     const resumed = await client.getProject(id);
     const before = tutorRequests.length;
     const question = asked.conversation!.entries.find((entry) => entry.text === 'Quale join usi?')!;
+    tutorScript.push({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message: 'Bene.' }, previousAnswer: 'correct' } });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: resumed.focus.activationVersion, text: 'Uso la LEFT JOIN.', replyToEntryId: question.entryId });
     await expect.poll(() => tutorRequests.length - before, { timeout: 90_000 }).toBe(1);
-    expect(coveredInContext(tutorRequests.at(-1)!)).toBe(true);
+    expect(coveredInContext(tutorRequests.at(-1)!)).toBe(false);
     const replied = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'idle', 'The reply was not answered.');
     expect([...replied.coveredTargets ?? []].sort()).toEqual(['t1', 't2']);
     expect(await administeredExerciseId(client, id, { commandId: newCommandId(), targetId: 't1' })).toBeTruthy();

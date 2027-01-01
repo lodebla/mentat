@@ -470,6 +470,36 @@ describe('TUTOR12: the Tutor’s questions, its stay on the node, the map of eve
     expect(next!.context.domandeRisolte).toEqual([{ seq: first.seq, domanda: filter }]);
   }, 900_000);
 
+  it('T02: only an actual choice on this question counts immediately, not the same words typed or a forged option', async () => {
+    const id = await approvedProject('Una scelta o una citazione');
+    const sessionId = await choose(id, 'basi');
+    await openSection(id, sessionId);
+    const prompt = 'Con quale clausola ordini i clienti?';
+    const options = ['ORDER BY', 'GROUP BY'];
+    await say(id, sessionId, 'Una domanda a scelta.', [ask('basi', prompt, { question: prompt, response: { kind: 'choice', options }, targetIds: ['b2'] })]);
+    const view = await client.getProject(id);
+    const question = view.conversation!.entries.find((entry) => entry.text === prompt)!;
+    const base = { sessionId, expectedActivationVersion: view.focus.activationVersion, replyToEntryId: question.entryId };
+    const choice = { ...base, selectedOption: true as const, text: 'ORDER BY' };
+    await expect(client.sendTutorMessage(id, { ...choice, commandId: newCommandId(), text: 'Aiutami' })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(client.sendTutorMessage(id, { ...choice, commandId: newCommandId(), attachments: [{ name: 'file.txt', contentBase64: 'ZGF0aQ==' }] }))
+      .rejects.toMatchObject({ status: 400 });
+    await say(id, sessionId, 'Che cosa significa la prima opzione?');
+    await say(id, sessionId, choice.text, [], { replyToEntryId: question.entryId });
+    expect((await client.getProject(id)).coveredTargets).toEqual([]);
+    await expect(client.sendTutorMessage(id, { ...choice, commandId: newCommandId(), text: 'HAVING' })).rejects.toMatchObject({ code: 'conflict' });
+    const commandId = newCommandId();
+    await client.sendTutorMessage(id, { ...choice, commandId });
+    await expect(client.sendTutorMessage(id, { ...base, commandId, text: choice.text })).rejects.toMatchObject({ code: 'command_id_reused' });
+    expect((await client.getProject(id)).coveredTargets).toEqual(['b2']);
+    await tutorTurnDone(client, id);
+    const answered = (await client.getProject(id)).conversation!.entries;
+    expect(answered.find((entry) => entry.entryId === question.entryId)?.open).toBeFalsy();
+    expect(answered.filter((entry) => entry.author === 'learner').map((entry) => entry.text))
+      .toEqual(['Una domanda a scelta.', 'Che cosa significa la prima opzione?', choice.text, choice.text]);
+    await expect(client.sendTutorMessage(id, { ...choice, commandId: newCommandId() })).rejects.toMatchObject({ code: 'conflict' });
+  }, 900_000);
+
   it('opens another node while the active one is not learned only on the learner’s request, quoted from their message', async () => {
     const id = await approvedProject('Restare sul nodo');
     const sessionId = await choose(id, 'basi');

@@ -74,12 +74,13 @@ type TutorQuestions = { solved: TutorQuestionFact[]; open: (TutorQuestionFact & 
  */
 async function readTutorQuestions(db: Pool | PoolClient, turn: TutorTurn, taken: readonly TakenMessage[]): Promise<TutorQuestions> {
   const solved = await db.query<{ seq: number; question: string; question_node_id: string }>(
-    `SELECT seq, question, question_node_id FROM tutor_entries WHERE project_id=$1 AND question_node_id=$2 AND author='tutor' AND NOT interrupted AND question_outcome='correct' ORDER BY seq`,
+    `SELECT seq, COALESCE(question, text) AS question, COALESCE(question_node_id, node_id) AS question_node_id FROM tutor_entries
+     WHERE project_id=$1 AND COALESCE(question_node_id, node_id)=$2 AND author='tutor' AND NOT interrupted AND question_outcome='correct' ORDER BY seq`,
     [turn.project_id, turn.node_id]);
-  // The chat's questions, the latest first, and where its sections start.
+  // An ask is a question even when the Tutor omitted its optional summary, including in an older chat.
   const questions = (await db.query<{ id: string; seq: number; question: string; question_node_id: string | null; question_outcome: 'correct' | 'incorrect' | null }>(
-    `SELECT id, seq, question, question_node_id, question_outcome FROM tutor_entries
-     WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND question IS NOT NULL ORDER BY seq DESC`, [turn.session_id])).rows;
+    `SELECT id, seq, COALESCE(question, text) AS question, COALESCE(question_node_id, node_id) AS question_node_id, question_outcome FROM tutor_entries
+     WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted AND (action = 'ask' OR question IS NOT NULL) ORDER BY seq DESC`, [turn.session_id])).rows;
   const sectionStarts = (await db.query<{ seq: number }>('SELECT seq FROM tutor_node_changes WHERE session_id = $1', [turn.session_id])).rows.map((row) => Number(row.seq));
   const answeredBy = (reply: TakenMessage) => {
     if (reply.reply_to_entry_id !== null) return questions.find((question) => question.id === reply.reply_to_entry_id);

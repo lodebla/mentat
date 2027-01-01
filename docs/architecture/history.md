@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-11-23
+lastUpdated: 2027-01-01
 knowledge:
   - observed
 ---
@@ -42,8 +42,9 @@ La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai
 Nella chat di studio, `InlineMarkdown` mostra la formattazione delle opzioni sia nei pulsanti sia nella risposta collegata quando il testo coincide con una delle opzioni della domanda caricata.
 Il testo salvato rimane invariato e i messaggi liberi restano testo semplice.
 In preparazione e nello studio il campo cresce da una a otto righe, poi scorre.
-Il testo da inviare rimane nella scheda anche dopo una ricarica, se il browser consente il salvataggio. In preparazione la bozza è del progetto: all’approvazione della roadmap viene eliminata, non entra nella prima chat di studio.
-Se un invio fallisce mentre scrivi altro, trovi il messaggio precedente sotto il campo e puoi scegliere «Reinvia» senza perdere quello nuovo. I messaggi in quell’elenco e i file restano solo in memoria, non sopravvivono a una ricarica.
+Il testo da inviare rimane nella scheda anche dopo una ricarica, se il browser consente il salvataggio.
+Nello studio la bozza appartiene alla chat e al nodo. Se scegli «Rispondi», con il testo si salva solo l’identificativo della domanda, non una copia dello storico. «Annulla» toglie la citazione e lascia il testo. Se la domanda non è più aperta, l’invio si ferma finché scegli un’altra domanda o «Scrivi senza citazione». In preparazione la bozza è del progetto: all’approvazione della roadmap viene eliminata, non entra nella prima chat di studio.
+Se un invio fallisce mentre scrivi altro, trovi il messaggio precedente sotto il campo e puoi scegliere «Reinvia» senza perdere quello nuovo. Se nel frattempo la domanda si è chiusa, il reinvio non è possibile. Libera il campo e usa «Recupera testo», poi scegli come proseguire. Ricontrolla i file prima di inviare. I messaggi in quell’elenco e i file restano solo in memoria, non sopravvivono a una ricarica.
 Quando lo spazio è ridotto, i comandi passano sotto il campo.
 
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`.
@@ -52,12 +53,13 @@ Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
 Con TAUGHT il contesto del Tutor porta anche `exercises`: per ogni target del nodo se è coperto, il livello successivo, se c'è un item pronto, il livello più alto superato, l'ultimo esito e la sua origine (`targetExerciseStates`, `packages/engine/src/coverage.ts`).
 La conversazione porta `commentingExercise: true` mentre il turno di ritorno dopo l'esito di un esercizio è in corso.
-Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta confermata dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id` con `reply_confirmed`): confermata all'invio dai controlli espliciti, dal verdetto del Tutor (`question_outcome`) per il testo libero.
+Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta confermata dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id` con `reply_confirmed`): confermata all’invio per un’opzione valida, dal verdetto del Tutor (`question_outcome`) per il testo libero, anche citato.
 
-Una domanda del Tutor è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva.
+Una domanda del Tutor è aperta (`open: true` sulla voce) se non ha ricevuto una risposta confermata e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva.
 Vale per `ask` e per una domanda lasciata in una spiegazione o in un blocco.
-Un messaggio ordinario si collega da solo all’ultima domanda senza risposta.
-«Rispondi» e i pulsanti delle opzioni inviano `replyToEntryId`; il server accetta una domanda aperta della sessione attiva o un’opzione valida della domanda corrente.
+Un messaggio ordinario può collegarsi all’ultima domanda della sezione. Il collegamento non equivale alla conferma.
+«Rispondi» e i pulsanti delle opzioni inviano `replyToEntryId`. Una scelta invia anche `selectedOption: true` e nessun allegato. Il server verifica che il testo sia una delle opzioni della domanda corrente o di una domanda ancora aperta nella sessione attiva.
+Per le domande aperte anteriori alla pagina corrente, `earlierOpenQuestions` riporta il riferimento e la domanda. Una richiesta di aiuto non fa sparire «Rispondi» dalla pagina precedente.
 Una scelta non è un comando di cambio nodo, anche se il testo coincide.
 Nessun promemoria né contatore.
 
@@ -82,11 +84,12 @@ Il codice non limita più le spiegazioni di fila (`tutor-rules-v3`).
 
 **Domande del Tutor (TUTOR12).**
 `ask`, `explain`, `artifact` ed `exercise` hanno `previousAnswer` («correct» o «incorrect»), il giudizio del Tutor sulla risposta che il learner ha appena dato in chat alla domanda aperta; `ask`, `explain` e `artifact` hanno anche `question`, la domanda o il problema che il messaggio lascia al learner.
+Per una `ask` senza `question`, il Tutor ritrova il testo del messaggio e il nodo della voce.
 Il codice salva la domanda sulla voce (`tutor_entries.question`) con il nodo dell'azione (`tutor_entries.question_node_id`, che per una domanda di richiamo fatta nella chat di un altro nodo è il nodo richiamato) e il giudizio sulla domanda a cui si riferisce (`tutor_entries.question_outcome`, migrazione `0137_TUTOR12`).
 I messaggi del learner presi da un turno sono quelli consegnati a quel turno (`tutor_entries.turn_id`, anche se messi in coda mentre il turno precedente era in corso) e quelli di un turno fallito che nessun turno completato e nessun cambio di nodo hanno seguito, perché il turno successivo li riprende.
 I turni si confrontano nell'ordine in cui hanno preso i loro messaggi (`tutor_turns.ordinal`), non con il `seq` del messaggio, che un messaggio in coda conserva da quando è stato scritto; un cambio di nodo segue il turno fallito quando viene dopo il suo ultimo evento, il guasto.
 La domanda a cui risponde l'ultimo di questi messaggi è quella collegata con `reply_to_entry_id` («Rispondi», anche su una domanda più vecchia), altrimenti l'ultima domanda della chat prima del messaggio nella stessa sezione.
-Un messaggio senza «Rispondi» viene collegato all'ultima domanda posta nella chat, un'`ask` o un messaggio che ne ha lasciata una in `question`, se nessun'altra risposta del learner, cambio di nodo o fine dell'attività l'ha seguita.
+Un messaggio senza «Rispondi» viene collegato all'ultima domanda posta nella chat, un'`ask` o un messaggio che ne ha lasciata una in `question`, se nessuna risposta confermata, cambio di nodo o fine dell'attività l'ha seguita.
 «Riformula», «Spiegami di nuovo questo», «Chiedi un esercizio» e le richieste di cambiare sessione non rispondono a una domanda e lasciano libero il collegamento per la risposta successiva.
 Per rispondere a una domanda di un’altra sezione serve «Rispondi».
 Il giudizio è accettato solo se il turno prende un messaggio che risponde a una domanda non risolta, altrimenti l'azione torna al Tutor; una risposta giudicata in un turno precedente non autorizza un giudizio nei turni dopo.
@@ -164,7 +167,7 @@ Il pannello «Esercizi» lascia il posto alla domanda appena arriva la prova e �
 Quando la finestra consente di affiancare il pannello alla chat, resta visibile finché lo studente non lo chiude.
 Il focus e `list_sessions` danno `nodes`, i nodi toccati in ordine, per una chat che ha cambiato nodo; «Sessioni» li mostra.
 L'esportazione dei dati del learner porta `nodeId` sulle voci e `sections` nelle conversazioni strutturate; il Markdown della sessione ha un'intestazione «Nodo» per ogni sezione.
-La bozza del composer è della chat e del nodo (`mentat-tutor-draft:<sessione>:<nodo>`); la vecchia chiave per sessione è letta una volta e spostata sul nodo della chat.
+La bozza è della chat e del nodo. Anche le bozze precedenti, salvate come testo semplice per chat o per nodo, si possono riprendere.
 Scorrere fino a una sezione precedente non cambia dove scrivi. Al cambio di nodo ritrovi il testo e gli eventuali messaggi non inviati di quel nodo nella stessa chat. Seleziona di nuovo i file da allegare alla bozza.
 Un rifiuto tardivo restituisce il messaggio alla chat e al nodo da cui è partito. Una conferma non toglie i file che hai selezionato nel frattempo.
 

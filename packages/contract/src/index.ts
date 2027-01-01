@@ -1541,8 +1541,10 @@ export const SendTutorMessageRequestSchema = Type.Object({
   attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
   /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
   explainAgain: Type.Optional(ExplainAgainOfferSchema),
-  /** The open question this message answers («Rispondi»): an `ask` of this session that nobody answered and the conversation went past. */
+  /** A citation identifies the question. It is not a verdict on the message. */
   replyToEntryId: Type.Optional(UuidSchema),
+  /** The learner pressed an option. The server checks its text against this question's options. */
+  selectedOption: Type.Optional(Type.Literal(true)),
 }, { additionalProperties: false });
 /**
  * Identity of anything that comes from an attachment. The original file has `derivation: 'original'`;
@@ -1779,7 +1781,7 @@ export const ConversationEntrySchema = Type.Object({
   /** A learner message held behind an exercise the Tutor started. */
   deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
-  /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
+  /** A Tutor question with no confirmed answer which the conversation went past. Shown plainly, never counted or repeated. */
   open: Type.Optional(Type.Literal(true)),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
@@ -1794,6 +1796,8 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   turnId: Type.Optional(UuidSchema),
+  /** Open questions outside the latest page: the composer can resume a citation without copying the Tutor's words to disk. */
+  earlierOpenQuestions: Type.Optional(Type.Array(Type.Object({ entryId: UuidSchema, text: Type.String() }, { additionalProperties: false }))),
   pausedQuestion: Type.Optional(Type.Object({
     entryId: UuidSchema, exerciseId: UuidSchema, text: Type.String(), options: Type.Optional(Type.Array(Type.String())),
   }, { additionalProperties: false })),
