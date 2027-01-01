@@ -100,6 +100,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
 
   const textRef = useRef<HTMLTextAreaElement>(null);
   const terminalRef = useRef<HTMLPreElement>(null);
+  const formRef = useRef(form);
   const workspaceRef = useRef(workspace);
   const planRef = useRef(plan);
   const liveRef = useRef(true);
@@ -107,6 +108,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
   const readOnlyRef = useRef(readOnly);
   const pendingSelectionRef = useRef<[number, number] | null>(null);
   const selectionRef = useRef<{ path: string; start: number; end: number } | null>(null);
+  formRef.current = form;
   workspaceRef.current = workspace;
   readOnlyRef.current = readOnly;
   planRef.current = plan;
@@ -148,6 +150,8 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     const nextProblem = codingFilesProblem(next.files, next.entry);
     if (nextProblem && !codingFilesProblem(base.files, base.entry)) { setProblem(nextProblem); return false; }
     setProblem(null);
+    setNotice(null);
+    if (form?.kind === 'restore' || form?.kind === 'delete') setForm(null);
     const updated = { version: base.version, files: next.files, entry: next.entry, stage: next.stage };
     workspaceRef.current = updated;
     onChange(updated);
@@ -311,16 +315,20 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
     busyRef.current = true;
     setImporting(true);
     setProblem(null);
+    setNotice(null);
     const startPlan = planRef.current;
-    const startVersion = workspaceRef.current.version;
+    const startWorkspace = workspaceRef.current;
     let file: CodeFile | null = null;
     let error = '';
     try { file = await onImport(path); } catch (caught) { error = failure(caught); } finally { busyRef.current = false; }
     if (!liveRef.current) return;
     setImporting(false);
     const now = workspaceRef.current;
-    if (!file) { setProblem(`Copia non riuscita: ${error}. Controlla il percorso e riprova.`); return; }
-    if (planRef.current !== startPlan || now.version !== startVersion) { setProblem('L\'esercizio è cambiato durante la copia: il file non è stato aggiunto. Riprova.'); return; }
+    if (planRef.current !== startPlan || now !== startWorkspace || formRef.current !== form) {
+      setProblem('Hai cambiato il file, il percorso o il codice. Non ho aggiunto la copia. Riprova se ti serve ancora.');
+      return;
+    }
+    if (!file) { setProblem(`Copia non riuscita. ${error}`); return; }
     if (now.files.some((existing) => existing.path === file.path)) { setProblem(`Esiste già un file «${file.path}» nell'esercizio: rinominalo o eliminalo, poi riprova.`); return; }
     if (commit({ ...now, files: [...now.files, { ...file, repositoryPath: file.path }] })) {
       setActivePath(file.path);
@@ -427,6 +435,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
                 <label htmlFor={`${id}-path`}>{formTitle}</label>
                 <div>
                   <input id={`${id}-path`} value={form.value} autoFocus spellCheck={false} autoComplete="off" maxLength={200} data-testid="code-editor-path"
+                    aria-describedby={problem ? `${id}-path-problem` : undefined}
                     placeholder={form.kind === 'import' ? 'percorso/nel/repository.js' : 'src/util.js'} onChange={(event) => setForm({ ...form, value: event.target.value })} />
                   <button type="submit" className="primary small" data-testid="code-editor-form-submit" disabled={busy || !form.value.trim()} aria-busy={importing}>
                     {form.kind === 'import' ? 'Copia' : form.kind === 'new' ? 'Crea' : 'Rinomina'}
@@ -436,6 +445,7 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
                 {form.kind === 'import' && <small>Il file viene copiato nell&apos;esercizio; il repository resta com&apos;è.</small>}
               </form>
             )}
+            {problem && <p id={`${id}-path-problem`} role="alert" className="code-problem" data-testid="code-editor-problem">{problem}</p>}
             <textarea id={`${id}-source`} ref={textRef} className="code-source" data-testid="code-editor-source" value={active.content} readOnly={readOnly}
               spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off" wrap="off" aria-describedby={`${id}-keys`}
               onChange={(event) => { setContent(active.path, event.target.value); trackCursor(event.target); }}
@@ -446,7 +456,6 @@ export function CodeEditor({ plan, workspace, readOnly, onChange, onRun, onFeedb
             </p>
           </>
         ) : <p className="code-empty">Nessun file nell&apos;esercizio.</p>}
-        {problem && <p role="alert" className="code-problem" data-testid="code-editor-problem">{problem}</p>}
         {notice && <p role="status" data-testid="code-editor-notice">{notice}</p>}
       </div>
 
