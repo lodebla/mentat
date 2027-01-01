@@ -33,8 +33,11 @@ test('H09: /recall con un ricordo scaduto e uno futuro non tocca piano, memoria 
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
         answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 'formula', value: 'lato per lato' }] } } });
-      await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
-      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+      // Only the first of the two exercises asks for the difficulty.
+      if (targetId === 'a1') {
+        await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
+        await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+      }
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
       const evaluated = await client.getExercise(projectId, exerciseId);
       if (evaluated.phase !== 'evaluated') throw new Error(evaluated.phase);

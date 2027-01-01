@@ -75,7 +75,9 @@ async function pool(learner: Learner): Promise<void> {
 /** The evaluation of an administered exercise, as the worker records it. */
 async function grade(learner: Learner, exerciseId: string, outcome: 'pass' | 'partial' | 'fail'): Promise<void> {
   const answeredAt = tick();
-  await database.pool.query(`UPDATE exercise_administrations SET evaluation_status = 'evaluated', answer = '{"kind":"answer"}'::jsonb, answered_at = $2, answer_event_id = $3 WHERE id = $1`,
+  await database.pool.query(`UPDATE exercise_administrations SET evaluation_status = 'evaluated', answer = '{"kind":"answer"}'::jsonb, answered_at = $2, answer_event_id = $3,
+      difficulty_status = 'skipped', difficulty_skip_reason = CASE selection_decision->>'selfAssessment' WHEN 'confidence' THEN 'not_asked' ELSE 'skip' END,
+      difficulty_reported_at = $2, confidence_missing = 'not_asked' WHERE id = $1`,
     [exerciseId, answeredAt, randomUUID()]);
   const workId = randomUUID();
   const runId = randomUUID();

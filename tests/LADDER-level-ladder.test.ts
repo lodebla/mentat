@@ -70,7 +70,9 @@ async function study(learner: Learner, targetId: string): Promise<Served> {
 async function grade(learner: Learner, served: Served, outcome: 'pass' | 'partial' | 'fail'): Promise<void> {
   if (!('exerciseId' in served)) throw new Error(`Nothing was administered: ${JSON.stringify(served)}`);
   const answeredAt = tick();
-  await database.pool.query(`UPDATE exercise_administrations SET evaluation_status = 'evaluated', answer = '{"kind":"answer"}'::jsonb, answered_at = $2, answer_event_id = $3 WHERE id = $1`,
+  await database.pool.query(`UPDATE exercise_administrations SET evaluation_status = 'evaluated', answer = '{"kind":"answer"}'::jsonb, answered_at = $2, answer_event_id = $3,
+      difficulty_status = 'skipped', difficulty_skip_reason = CASE selection_decision->>'selfAssessment' WHEN 'confidence' THEN 'not_asked' ELSE 'skip' END,
+      difficulty_reported_at = $2, confidence_missing = 'not_asked' WHERE id = $1`,
     [served.exerciseId, answeredAt, randomUUID()]);
   const workId = randomUUID();
   const runId = randomUUID();
