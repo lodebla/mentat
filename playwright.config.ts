@@ -12,7 +12,8 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: process.env.MENTAT_BASE_URL,
-    trace: 'retain-on-failure',
+    // MENTAT_TEST_EVIDENCE=1 keeps the trace of a passing run too: the proof `.agents/skills/verify-mentat` asks for.
+    trace: process.env.MENTAT_TEST_EVIDENCE === '1' ? 'on' : 'retain-on-failure',
     // Empty unless MENTAT_LAYOUT_AUDIT is set (docs/development.md, «Audit del layout»).
     ...layoutAuditUse,
   },

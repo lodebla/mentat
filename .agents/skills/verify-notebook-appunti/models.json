@@ -1,0 +1,19 @@
+[
+  {
+    "model": "Appunti",
+    "broken": [
+      {
+        "name": "confronto di versione in save",
+        "replace": "    /\\ opened[owner].version = page.version\n    /\\ Prepare(\"save\"",
+        "with": "    /\\ Prepare(\"save\"",
+        "violates": "Invariant NoStaleWrite is violated"
+      },
+      {
+        "name": "confronto di versione in remove",
+        "replace": "    /\\ opened[owner].version = page.version\n    /\\ Prepare(\"remove\"",
+        "with": "    /\\ Prepare(\"remove\"",
+        "violates": "Invariant NoStaleWrite is violated"
+      }
+    ]
+  }
+]

@@ -51,6 +51,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm test --project unit
       - run: pnpm sql:check
+      - run: pnpm verify:models
       - run: pnpm --filter @mentat/web build
         env:
           NEXT_DIST_DIR: .next-test-build-ci
