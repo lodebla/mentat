@@ -446,6 +446,14 @@ export function observeCommands(observer: (exchange: CommandExchange) => void): 
   return () => { commandObservers.delete(observer); };
 }
 
+const archiveObservers = new Set<(projectId: string) => void>();
+
+/** A command by any client on this page established that its project is archived, even if the stream missed it. */
+export function observeProjectArchiveConflicts(observer: (projectId: string) => void): () => void {
+  archiveObservers.add(observer);
+  return () => { archiveObservers.delete(observer); };
+}
+
 const COMMAND_PATH = /^\/api\/(?:projects\/([^/]+)\/)?commands\/([a-z_]+)$/;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -1722,6 +1730,12 @@ export class MentatClient {
     }
     if (!response.ok) {
       const errorPayload = Value.Check(CommandErrorSchema, payload) ? payload : null;
+      if (response.status === 409 && errorPayload?.error === 'conflict' && receiptField(errorPayload, 'conflictType') === 'project_archived') {
+        const projectId = COMMAND_PATH.exec(path)?.[1];
+        if (projectId && projectId === receiptField(errorPayload, 'factId')) {
+          for (const observer of archiveObservers) observer(projectId);
+        }
+      }
       throw new MentatApiError(
         errorPayload?.message ?? 'Mentat request failed.',
         response.status,

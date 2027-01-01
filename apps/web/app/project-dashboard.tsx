@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PROVIDER_ROLE_NAMES, type NextNodeRequest, type ProjectEvent, type ProjectGoal, type ProjectSnapshot, type ProjectSummary, type ProvisionalProjectEvent, type ProviderDisclosure, type RepositoryImportReportView, type ReviewPlanView, type Session, type SessionClosure, type TesterViewState } from '@mentat/contract';
-import { MentatApiError, MentatClient, newCommandId, type ProjectsSubscription } from '@mentat/sdk';
+import { MentatApiError, MentatClient, newCommandId, observeProjectArchiveConflicts, type ProjectsSubscription } from '@mentat/sdk';
 import { CloseAccountView } from './account-boundary';
 import { CapstoneAccount, pruneCapstoneDrafts } from './capstone-storage';
 import { GoalDraftSchema, readTabDraft, saveTabDraft } from './preparation-draft';
@@ -34,7 +34,7 @@ import { PersonalDashboardPanel } from './personal-dashboard';
 import { CostsPanel } from './costs-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
-import { refreshesSnapshot, type DashboardSnapshot } from './dashboard-events';
+import { projectListChanges, refreshesSnapshot, type DashboardSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
 import { nextStudyStep, suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
@@ -201,6 +201,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return response;
   } }), [account.accountId, closeAccountView]);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
+  const projectsRef = useRef(projects);
+  projectsRef.current = projects;
   useEffect(() => { announceProjects(projects); }, [projects]);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const qa = useQaLog(testerView?.active === true);
@@ -341,7 +343,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
 
   // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
   const startedFromToday = useCallback(async (projectId: string) => {
-    applySnapshot(await client.getProject(projectId));
+    const snapshot = await client.getProject(projectId);
+    if (archivedProjects.current.has(projectId)) return;
+    applySnapshot(snapshot);
     openWorkspace(projectId, 'ripasso');
     // The review section renders once the snapshot is applied and its tab is shown: the focus waits for it, for a few frames.
     let frames = 0;
@@ -358,9 +362,16 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setPoolRevisions((current) => nextPoolRevisions(current, signal));
   }, []);
 
-  // An archived project leaves the active views at once, whether this tab archived it or the event arrived from another one.
+  // The receipt, a stream fact, a rejected command and a fresh list can all report the same archiving.
   const forgetArchivedProject = useCallback((projectId: string) => {
+    if (archivedProjects.current.has(projectId)) return;
     archivedProjects.current.add(projectId);
+    pendingFocusCommands.current.delete(projectId);
+    setLeaving((current) => current?.projectId === projectId ? null : current);
+    setStudyRequest((current) => current?.projectId === projectId ? null : current);
+    setResumeRequest((current) => current?.projectId === projectId ? null : current);
+    setNodeRequest((current) => current?.projectId === projectId ? null : current);
+    setReviewFocus((current) => current?.projectId === projectId ? undefined : current);
     streams.current?.unfollow(projectId);
     setProjects((current) => current.filter((project) => project.projectId !== projectId));
     setProjectSnapshots((current) => {
@@ -375,8 +386,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return next;
     });
     setArchiveRevision((current) => current + 1);
-    setView((current) => (current.projectId === projectId ? { projectId: null, tab: 'percorso' } : current));
-    setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
+    const target = parseWorkspaceHash(window.location.hash);
+    if (target !== null && target !== 'new-project' && target.projectId === projectId) {
+      window.history.replaceState(null, '', '#today');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
+    }
   }, []);
 
   // One read of a project at a time: events arriving meanwhile ask for one more read after it, never a pile of parallel reads
@@ -395,9 +410,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           // for (the coverage an explanation added, a preparation's end) would wait for an unrelated refresh.
           if (snapshot.asOfSeq < (snapshotsRef.current.get(projectId)?.asOfSeq ?? 0)) state.again = true;
           applySnapshot(snapshot);
-        }, () => { if (active.current) setMessage(state.failure); })
+        }, () => { if (active.current && !archivedProjects.current.has(projectId)) setMessage(state.failure); })
         .finally(() => {
-          if (state.again && active.current) { state.again = false; read(); } else refreshing.current.delete(projectId);
+          if (state.again && active.current && !archivedProjects.current.has(projectId)) { state.again = false; read(); } else refreshing.current.delete(projectId);
         });
     };
     read();
@@ -704,7 +719,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     void client.getProject(projectId).then((snapshot) => {
       if (active.current) applySnapshot(snapshot);
     }).catch(() => {
-      if (active.current) setMessage('Non è stato possibile recuperare gli obiettivi del progetto. Ricarica la pagina.');
+      if (active.current && !archivedProjects.current.has(projectId)) setMessage('Non è stato possibile recuperare gli obiettivi del progetto. Ricarica la pagina.');
     });
   }, [applySnapshot, client]);
 
@@ -743,7 +758,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           reloadTesterReadings({ kind: 'resync', projectId });
           subscribeProject(projectId, snapshot.asOfSeq);
         }).catch(() => {
-          if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
+          if (active.current && !archivedProjects.current.has(projectId)) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
         });
       },
       onClientOutdated: () => {
@@ -756,26 +771,27 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onError: markStreamReconnecting,
     });
     streams.current = subscription;
+    const stopObserving = observeProjectArchiveConflicts(forgetArchivedProject);
     // Oldest first (the list is newest first): beyond the stream's cap the projects followed earliest leave it, so the newest stay.
     void pruneCapstoneDrafts(account.accountId, { client, projects: initialProjects });
     for (const project of initialProjects.toReversed()) {
+      if (archivedProjects.current.has(project.projectId)) continue;
       subscribeProject(project.projectId, project.asOfSeq);
       loadSnapshot(project.projectId);
     }
+    let generation = 0;
     const refreshProjects = () => {
       if (document.visibilityState !== 'visible') return;
+      const request = ++generation;
       void refreshTesterView();
-      void client.listProjects().then((listed) => {
-        if (!active.current) return;
+      // Beyond the stream cap the list may be the first evidence of archiving. Absence alone is not evidence.
+      void client.listProjects({ includeArchived: true }).then((listed) => {
+        if (!active.current || request !== generation) return;
         void pruneCapstoneDrafts(account.accountId, { client, projects: listed });
-        setProjects((current) => {
-          const currentById = new Map(current.map((project) => [project.projectId, project]));
-          return listed.map((project) => {
-            const currentProject = currentById.get(project.projectId);
-            return currentProject && currentProject.asOfSeq > project.asOfSeq ? currentProject : project;
-          });
-        });
-        for (const project of listed.toReversed()) {
+        const changes = projectListChanges(listed, projectsRef.current, archivedProjects.current);
+        for (const projectId of changes.withdrawn) forgetArchivedProject(projectId);
+        setProjects(changes.active);
+        for (const project of changes.active.toReversed()) {
           subscribeProject(project.projectId, project.asOfSeq);
           loadSnapshot(project.projectId);
         }
@@ -784,6 +800,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     document.addEventListener('visibilitychange', refreshProjects);
     return () => {
       active.current = false;
+      generation++;
+      stopObserving();
       document.removeEventListener('visibilitychange', refreshProjects);
       subscription.close();
       streams.current = null;
@@ -814,7 +832,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number, onConfirmation?: (message: string) => void, newChat?: true): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
-    if (!snapshot || !destinationNodeId) return '';
+    if (!snapshot || !destinationNodeId || archivedProjects.current.has(projectId)) return '';
     const version = expectedActivationVersion ?? snapshot.focus.activationVersion;
     staleFocusProjects.current.delete(projectId);
     let outcome = '';
@@ -850,10 +868,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (!attempt.confirmed) report(`Attivazione di «${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === destinationNodeId)?.title ?? destinationNodeId}»…`);
     try {
       await client.activateSession(projectId, command);
+      if (archivedProjects.current.has(projectId)) return '';
       pendingFocusCommands.current.delete(projectId);
       report(attempt.confirmation);
       attempt.onConfirmation?.(attempt.confirmation);
     } catch (error) {
+      if (archivedProjects.current.has(projectId)) return '';
       if (attempt.confirmed) {
         report(attempt.confirmation);
       } else if (error instanceof MentatApiError && error.code === 'stale') {
@@ -864,7 +884,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         try {
           applySnapshot(await client.getProject(projectId));
         } catch {
-          report('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
+          if (!archivedProjects.current.has(projectId)) report('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
         }
       } else if (error instanceof MentatApiError && error.code === 'conflict') {
         pendingFocusCommands.current.delete(projectId);

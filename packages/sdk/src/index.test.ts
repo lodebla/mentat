@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { MentatClient, observeCommands, type CommandExchange, type ProjectSubscriptionHandlers, type ProjectsSubscriptionHandlers } from './index';
+import { MentatClient, observeCommands, observeProjectArchiveConflicts, type CommandExchange, type ProjectSubscriptionHandlers, type ProjectsSubscriptionHandlers } from './index';
 
 class ControlledEventSource extends EventTarget {
   static instances: ControlledEventSource[] = [];
@@ -239,5 +239,37 @@ describe('command observation', () => {
     stop();
     await client.sendTutorMessage(projectId, { commandId, sessionId, expectedActivationVersion: 1, text: 'altro' }).catch(() => undefined);
     expect(exchanges).toHaveLength(2);
+  });
+});
+
+describe('project archive conflicts', () => {
+  const command = { commandId: '01900000-0000-7000-8000-000000000001', excludeFromOtherProjectsSearch: true };
+  const archived = { error: 'conflict', message: 'A project is archived.', conflictType: 'project_archived', factId: projectId };
+
+  it('reports the affected project even without a stream, still rejects the command, and stops observing on cleanup', async () => {
+    const client = new MentatClient({ fetch: async () => Response.json(archived, { status: 409 }) });
+    const notify = vi.fn();
+    const stop = observeProjectArchiveConflicts(notify);
+    try {
+      await expect(client.setSearchExclusion(projectId, command)).rejects.toMatchObject({ status: 409, details: archived });
+      expect(notify.mock.calls).toEqual([[projectId]]);
+    } finally { stop(); }
+    await expect(client.setSearchExclusion(projectId, command)).rejects.toMatchObject({ status: 409 });
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [409, { ...archived, conflictType: 'exercise_answer_required' }],
+    [409, { ...archived, factId: workId }],
+    [409, { ...archived, message: null }],
+    [404, archived],
+  ] as const)('does not withdraw a project on an unrelated or invalid refusal (%i, %o)', async (status, payload) => {
+    const client = new MentatClient({ fetch: async () => Response.json(payload, { status }) });
+    const notify = vi.fn();
+    const stop = observeProjectArchiveConflicts(notify);
+    try {
+      await expect(client.setSearchExclusion(projectId, command)).rejects.toMatchObject({ status });
+      expect(notify).not.toHaveBeenCalled();
+    } finally { stop(); }
   });
 });
