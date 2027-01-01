@@ -35,6 +35,12 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse(example, [action('explain')])).toMatchObject({ decision: 'confirm_action', action: 'explain' });
     expect(judgeTutorResponse(example, [action('artifact')])).toMatchObject({ decision: 'confirm_action', action: 'artifact' });
     expect(judgeTutorResponse(recall, [action('artifact')])).toMatchObject({ decision: 'reject', reason: 'blocked_in_activity' });
+    // A prediction is the one attempt a block can ask for: any other block would show the answer.
+    const prediction = { ...study, mode: { activity: 'prediction' as const } };
+    const predict = { kind: 'pedagogical', action: 'artifact', predicts: true } as const;
+    expect(judgeTutorResponse(prediction, [predict])).not.toMatchObject({ decision: 'reject' });
+    expect(judgeTutorResponse(prediction, [action('artifact')])).toMatchObject({ decision: 'reject', reason: 'blocked_in_activity' });
+    expect(judgeTutorResponse(recall, [predict])).toMatchObject({ decision: 'reject', reason: 'blocked_in_activity' });
   });
 
   it('refuses a response without a call, with several calls, with an unknown tool or with invalid arguments', () => {

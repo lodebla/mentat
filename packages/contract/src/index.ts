@@ -1912,6 +1912,8 @@ export const TutorBlockSchema = Type.Union([
     libraryCopy: Type.Optional(Type.Literal(true)),
     question: Type.String(),
     options: Type.Array(Type.String(), { minItems: 2, maxItems: 5 }),
+    /** The result was available in another chat before this choice. It does not say whether anyone read it. */
+    previouslyRevealed: Type.Optional(Type.Literal(true)),
     /** The option chosen, counted from 1, and the version of the `ArtifactEvent` that holds it: present once the choice is stored. */
     choice: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
     version: Type.Optional(Type.Integer({ minimum: 1 })),

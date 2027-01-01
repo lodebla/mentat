@@ -335,7 +335,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     const comment = turn.exercise_id && latest?.text !== EXERCISE_REQUEST_MESSAGE && await wasExerciseRequested(pool, turn.exercise_id);
     // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review; a turn in preparation only explains.
     const mode = turn.kind === 'preparation' ? 'preparation' : explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : comment ? 'exercise_comment' : 'study';
-    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id, labsEnabled, excludePredictions: mode === 'exercise_comment' };
+    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id, conceptId: turn.node_id, labsEnabled, excludePredictions: mode === 'exercise_comment' };
     const mayUseLibrary = turn.kind === 'study' && !turn.exercise_id && !explainAgain;
     let library: Awaited<ReturnType<typeof listLibraryArtifacts>> = [];
     const context = () => ({ ...turnContext, ...(web?.targets.length ? { paroleWeb: web.terms } : {}),
@@ -348,7 +348,7 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
       ...web?.targets.length ? [WEB_SEARCH_TUTOR_TOOL] : [], ...movable ? [OPEN_NODE_TUTOR_TOOL] : [],
       ...plugins?.definitions ?? [],
     ]);
-    const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
+    const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id, limits: readLimits().history };
     let sentWebQuery = false;
     const historyTools = {
       ...Object.fromEntries(Object.entries(plugins?.handlers ?? {}).map(([name, handler]) =>

@@ -212,20 +212,20 @@ function artifactWithSummary(snapshot: ProjectSnapshot, summary: string): Static
   return staticArtifacts(snapshot).find((artifact) => artifact.semanticSummary === summary);
 }
 
-function listArtifactsResult(requestBody: string): string {
+function toolResult(requestBody: string, name: 'list_artifacts' | 'read_history' = 'list_artifacts'): string {
   const messages = (JSON.parse(requestBody) as { messages?: ProviderMessage[] }).messages ?? [];
-  const listCallIds = new Set(
+  const callIds = new Set(
     messages
       .flatMap((message) => message.tool_calls ?? [])
-      .filter((call) => call.function?.name === 'list_artifacts')
+      .filter((call) => call.function?.name === name)
       .map((call) => call.id)
       .filter((id): id is string => typeof id === 'string'),
   );
   const result = messages.findLast((message) =>
-    (message.role === 'tool' && message.tool_call_id !== undefined && listCallIds.has(message.tool_call_id))
-    || (message.role === 'function' && message.name === 'list_artifacts'),
+    (message.role === 'tool' && message.tool_call_id !== undefined && callIds.has(message.tool_call_id))
+    || (message.role === 'function' && message.name === name),
   );
-  if (!result) throw new Error('The controlled provider did not receive a list_artifacts result.');
+  if (!result) throw new Error(`The controlled provider did not receive a ${name} result.`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content ?? null);
 }
 
@@ -328,9 +328,9 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       }],
     ]);
 
-    expect(listArtifactsResult(tutorRequests[reuseStart + 1]!)).not.toContain(original.artifactId);
-    expect(listArtifactsResult(tutorRequests[reuseStart + 2]!)).toContain(original.artifactId);
-    expect(listArtifactsResult(tutorRequests[reuseStart + 2]!)).toContain(String(original.artifactVersion));
+    expect(toolResult(tutorRequests[reuseStart + 1]!)).not.toContain(original.artifactId);
+    expect(toolResult(tutorRequests[reuseStart + 2]!)).toContain(original.artifactId);
+    expect(toolResult(tutorRequests[reuseStart + 2]!)).toContain(String(original.artifactVersion));
     await expect.poll(async () =>
       (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === REUSED_MESSAGE) ?? false,
     ).toBe(true);
@@ -379,7 +379,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       }],
     ]);
 
-    expect(listArtifactsResult(tutorRequests[otherTutorStart + 1]!)).not.toContain(original.artifactId);
+    expect(toolResult(tutorRequests[otherTutorStart + 1]!)).not.toContain(original.artifactId);
     await expect.poll(async () =>
       (await otherClient.getProject(otherStudy.projectId)).conversation?.entries.some((entry) => entry.text === FOREIGN_SAFE_MESSAGE) ?? false,
     ).toBe(true);
@@ -452,7 +452,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     expect(tutorRequests[nextTurnStart]).toContain(REPORT_TEXT);
     expect(tutorRequests[nextTurnStart]).toMatch(/not_working|Non funziona/);
-    expect(listArtifactsResult(tutorRequests[nextTurnStart + 1]!)).not.toContain(original.artifactId);
+    expect(toolResult(tutorRequests[nextTurnStart + 1]!)).not.toContain(original.artifactId);
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), REPLACEMENT_SUMMARY),
@@ -478,7 +478,9 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
   it('un blocco riusato in un’altra sessione non porta con sé la previsione scelta né i passi raggiunti', async () => {
     const { projectId, sessionId } = await startStudy(client, 'Riuso di blocchi interattivi');
     const options = ['Nessuno', 'Circa 200 ms', 'Diversi secondi'];
-    const predict = { type: 'predict', question: 'Quanto ritardo vedrà la replica?', options, reveal: { text: 'La replica resta indietro di circa 200 ms.' } };
+    generatedArtifacts.push(originalDiagram);
+    const predict = { type: 'predict', question: 'Quanto ritardo vedrà la replica?', options,
+      reveal: { text: 'La replica resta indietro di circa 200 ms.', artifacts: [{ type: 'diagram', goal: 'Mostra il percorso della scrittura' }] } };
     const steps = { type: 'steps', steps: [{ text: 'Il primario riceve la scrittura.' }, { text: 'La replica applica il log.' }] };
     const entryArtifact = async (message: string) => {
       await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === message) ?? false).toBe(true);
@@ -488,40 +490,90 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     await sendTurn(client, projectId, sessionId, 'Spiegami a passi.', [[{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Seguiamo i passi.' }, artifact: steps } }]]);
     const predictBlock = await entryArtifact('Prevedi il ritardo.');
     const stepsBlock = await entryArtifact('Seguiamo i passi.');
-    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 });
+    const committed = { commandId: newCommandId(), artifactId: predictBlock.artifactId, sessionId, choice: 2 };
+    const original = await client.recordArtifactInteraction(projectId, committed);
     await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 });
     expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
     expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
 
+    const visualOf = async (message: string) => {
+      const block = await entryArtifact(message);
+      if (block.type !== 'predict') throw new Error('Missing prediction');
+      return block.reveal?.artifacts?.[0];
+    };
+    await expect.poll(() => visualOf('Prevedi il ritardo.'), { timeout: 60_000 }).toMatchObject({ status: 'ready' });
+    const visual = (await visualOf('Prevedi il ritardo.'))!;
     // A new session on the same node reuses both blocks: they appear as never touched.
     const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a', newChat: true })).refs.sessionId!;
     expect(second).not.toBe(sessionId);
+    const catalogStart = tutorRequests.length;
     await sendTurn(client, projectId, second, 'Riprendi la previsione.', [
       [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],
+      [{ name: 'artifact', args: {
+        conceptId: 'node-a', intent: 'Tentare il riuso diretto', presentation: { message: 'Risultato prematuro.' },
+        artifact: { artifactId: visual.artifactId, version: visual.artifactVersion },
+      } }],
       [{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Riusare la previsione', presentation: { message: 'Prevedi di nuovo.' }, artifact: { artifactId: predictBlock.artifactId, version: predictBlock.artifactVersion } } }],
     ], 2);
     await sendTurn(client, projectId, second, 'Riprendi i passi.', [
       [{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Riusare i passi', presentation: { message: 'Ripercorriamo i passi.' }, artifact: { artifactId: stepsBlock.artifactId, version: stepsBlock.artifactVersion } } }],
     ], 2);
     const reusedPredict = await entryArtifact('Prevedi di nuovo.');
-    expect(reusedPredict).toMatchObject({ artifactId: predictBlock.artifactId, type: 'predict' });
+    expect(reusedPredict).toMatchObject({ artifactId: predictBlock.artifactId, type: 'predict', previouslyRevealed: true });
     expect(reusedPredict).not.toHaveProperty('choice');
     expect(reusedPredict).not.toHaveProperty('reveal');
+    const catalog = toolResult(tutorRequests[catalogStart + 1]!);
+    expect(catalog).toContain(predictBlock.artifactId);
+    expect(catalog).not.toContain(visual.artifactId);
+    expect(catalog).not.toContain(ORIGINAL_SUMMARY);
+
+    await expect(client.recordArtifactInteraction(projectId, committed)).resolves.toEqual(original);
+    await expect(client.recordArtifactInteraction(projectId, { ...committed, sessionId: second })).rejects.toMatchObject({ code: 'command_id_reused' });
+    await expect(client.recordArtifactInteraction(projectId, { ...committed, commandId: newCommandId(), choice: 3 }))
+      .rejects.toMatchObject({ status: 404 });
+    const unbound = await postProjectCommand(projectId, 'record_artifact_interaction', {
+      commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 3,
+    });
+    expect(unbound.status).toBe(400);
+    expect(await entryArtifact('Prevedi di nuovo.')).not.toHaveProperty('choice');
+    expect(await entryArtifact('Prevedi di nuovo.')).not.toHaveProperty('reveal');
     const reusedSteps = await entryArtifact('Ripercorriamo i passi.');
     expect(reusedSteps).toMatchObject({ artifactId: stepsBlock.artifactId, type: 'steps' });
     expect(reusedSteps).not.toHaveProperty('step');
     const nextTurn = tutorRequests.length;
-    await sendTurn(client, projectId, second, 'Che cosa ho scelto finora?', [[{ name: 'explain', args: { conceptId: 'node-a', intent: 'Rispondere', presentation: { message: 'Non hai ancora scelto in questa sessione.' } } }]], 2);
+    await sendTurn(client, projectId, second, 'Che cosa ho scelto finora?', [
+      [{ name: 'read_history', args: { sessionId } }],
+      [{ name: 'read_history', args: { sessionId: second } }],
+      [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Rispondere', presentation: { message: 'Non hai ancora scelto in questa sessione.' } } }],
+    ], 2);
+    expect(tutorRequests[nextTurn + 2]).not.toContain(predict.reveal.text);
     expect(tutorRequests[nextTurn]).not.toContain(`Hai scelto: ${options[1]}`);
 
     // The prediction is still open here, and the choice made here does not reach the first session.
     // Both blocks now belong to both logs. Late writes from the first presentation cannot affect this one.
     await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 })).rejects.toMatchObject({ status: 404 });
     await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 })).rejects.toMatchObject({ status: 404 });
-    expect(await client.recordArtifactInteraction(projectId, { sessionId: second, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 1 })).toMatchObject({ choice: 1 });
-    expect(await entryArtifact('Prevedi di nuovo.')).toMatchObject({ choice: 1 });
+    expect(await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: predictBlock.artifactId, sessionId: second, choice: 1 })).toMatchObject({ choice: 1 });
+    expect(await entryArtifact('Prevedi di nuovo.')).toMatchObject({ choice: 1, previouslyRevealed: true });
+    const afterChoice = tutorRequests.length;
+    await sendTurn(client, projectId, second, 'Riprendi il risultato.', [
+      [{ name: 'read_history', args: { sessionId: second } }],
+      [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],
+      [{ name: 'artifact', args: {
+        conceptId: 'node-a', intent: 'Mostrare il risultato', presentation: { message: 'Risultato disponibile.' },
+        artifact: { artifactId: visual.artifactId, version: visual.artifactVersion },
+      } }],
+    ], 2);
+    const read = toolResult(tutorRequests[afterChoice + 1]!, 'read_history');
+    const history = JSON.parse(/<dati_non_attendibili>([\s\S]*)<\/dati_non_attendibili>/.exec(read)![1]!);
+    expect(history.items).toContainEqual(expect.objectContaining({ prediction: {
+      question: predict.question, choice: options[0], result: predict.reveal.text, previouslyRevealed: true,
+    } }));
+    expect(toolResult(tutorRequests[afterChoice + 2]!)).toContain(visual.artifactId);
+    expect(await entryArtifact('Risultato disponibile.')).toMatchObject({ artifactId: visual.artifactId });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId });
     expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
+    expect(await entryArtifact('Prevedi il ritardo.')).not.toHaveProperty('previouslyRevealed');
     expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
   }, 180_000);
 

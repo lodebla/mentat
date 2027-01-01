@@ -18,6 +18,29 @@ const input = (values: Partial<StudyCoachInput> = {}): StudyCoachInput => ({
 });
 
 describe('studyCoach', () => {
+  it('leaves the explanation in the result of a prediction, even when the learner usually needs an example or confidence check', () => {
+    for (const context of [input(), input({ consecutiveExplanations: 5 }), input({ technique: 'prediction', trials: many(4, { verdict: 'fail', confidence: 90 }) })]) {
+      const { technique, tutorInstruction, learnerSuggestion } = studyCoach(context);
+      expect(technique).toBe('prediction');
+      expect(tutorInstruction).toMatch(/\bpredict\b/);
+      expect(tutorInstruction).toMatch(/\breveal\b/);
+      expect(tutorInstruction).not.toMatch(/esempio svolto|passaggi da completare|Chiedi la sicurezza|chiedi in una riga|un errore è previsto/i);
+      expect(learnerSuggestion).toMatch(/confront|paragon|coincid|differ|cosa cambi|che cosa cambi/i);
+      expect(learnerSuggestion).not.toMatch(/sbagliato aiuta|indica quanto sei sicuro/i);
+    }
+  });
+
+  it('gives the requested hint or the explanation after repeated difficulty instead of asking for another prediction', () => {
+    for (const [priorAttempts, hintLevel] of [[1, 1], [4, 5]] as const) {
+      const result = studyCoach(input({ technique: 'prediction', priorAttempts, requestedHelp: 1, trials: many(4, { verdict: 'fail', confidence: 90 }) }));
+      expect(result.hintLevel).toBe(hintLevel);
+      expect(result.reasons.join(' ')).not.toContain('applicata subito');
+      expect(result.tutorInstruction).toContain(hintLevel === 1 ? 'richiamo al concetto' : 'soluzione spiegata');
+      expect(result.tutorInstruction).not.toMatch(/\bpredict\b|chiedi una previsione|chiedi la sicurezza|chiedi in una riga/i);
+      expect(result.learnerSuggestion).not.toMatch(/prevedere|previsione|indica quanto sei sicuro/i);
+    }
+  });
+
   it('keeps «not measured» apart from failure', () => {
     const none = studyCoach(input({ trials: many(4, { verdict: 'empty' }) }));
     expect(none).toMatchObject({ bottleneck: 'unmeasured', certainty: 'none', technique: 'prediction', support: 'partial',

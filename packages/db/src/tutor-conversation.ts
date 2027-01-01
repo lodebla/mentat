@@ -314,11 +314,14 @@ export async function readConversation(client: Queryable, projectId: string, req
     };
   };
   // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
-  const blocks = sessionId ? await client.query<{ id: string; copied: boolean; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
+  const blocks = sessionId ? await client.query<{ id: string; copied: boolean; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean; previously_revealed: boolean }>(
     `SELECT b.id, b.entry_id, b.type, b.copied_from_hash IS NOT NULL AS copied,
             CASE WHEN b.type='coding' THEN jsonb_build_object('objective', b.content->>'objective', 'stageCount', jsonb_array_length(b.content->'stages'))
               ELSE b.content END AS content, b.semantic_summary, e.value, e.version,
-            EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
+            EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported,
+            b.type='predict' AND EXISTS (SELECT 1 FROM artifact_events prior WHERE prior.artifact_id=b.id
+              AND prior.kind='prediction_chosen' AND prior.presentation_session_id<>$1
+              AND (e.version IS NULL OR prior.version<e.version)) AS previously_revealed
      FROM tutor_blocks b
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen')
        AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
@@ -340,8 +343,9 @@ export async function readConversation(client: Queryable, projectId: string, req
     const { question, options, reveal } = block.content as { question: string; options: string[]; reveal: { text: string } };
     const choice = block.value && 'choice' in block.value ? block.value.choice : undefined;
     // The result, and the visuals prepared for it, leave the server only after the first choice.
-    if (choice === undefined) return { ...base, question, options };
-    return { ...base, question, options, choice, version: block.version,
+    const prediction = { ...base, question, options, ...(block.previously_revealed ? { previouslyRevealed: true as const } : {}) };
+    if (choice === undefined || block.reported) return prediction;
+    return { ...prediction, choice, version: block.version,
       semanticSummary: predictionSummary(block.semantic_summary, options[choice - 1], reveal.text),
       reveal: { text: reveal.text, ...(belonging.length ? { artifacts: belonging.map(view) } : {}) } };
   };

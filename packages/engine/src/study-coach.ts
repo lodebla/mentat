@@ -38,7 +38,7 @@ export const STUDY_STRATEGIES: Record<Technique, Strategy> = {
     label: 'Previsione prima della spiegazione', strength: 'conditional',
     condition: 'Fai una previsione. Quando leggi la spiegazione, cerca il passaggio che la conferma o la smentisce.',
     source: 'Richland, Kornell & Kao 2009; spec §15.8.4',
-    instruction: 'Prima di spiegare, chiedi una previsione o un tentativo su una domanda mirata al target: un errore qui è previsto e non conta come esito, la spiegazione parte da lì.',
+    instruction: 'Usa un blocco predict su un caso mirato. Prima della conferma mostra solo domanda e opzioni. In reveal scrivi il risultato e il passaggio che lo spiega. Non dare un voto e non dedurre la comprensione dalla scelta.',
   },
   example: {
     label: 'Esempio svolto', strength: 'conditional', demonstration: true,
@@ -357,8 +357,10 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
   // Tutor instruction: one bounded action, built from the registry and the counters only.
   const strategy = STUDY_STRATEGIES[technique];
   const relatedId = confusion && /^[a-zA-Z0-9_.-]{1,64}$/.test(confusion) ? confusion : null;
+  // Help the learner asked for, or an exhausted effort budget, comes before a prediction: the suggestion must not ask for one.
+  const prediction = technique !== 'prediction' ? null : input.activity ? 'predict' : persistent ? 'solution' : input.requestedHelp > 0 ? 'help' : 'predict';
   const lines: string[] = [];
-  if (!input.requestedHelp || input.activity) {
+  if (prediction ? prediction === 'predict' : !input.requestedHelp || input.activity) {
     if (input.activity) lines.push(`Per questa sola attività la richiesta esplicita è ${label(technique)}. Prevale su partenza, grado di guida e messaggiSenzaProva.`);
     lines.push(strategy.instruction);
     if (technique === 'contrast' || technique === 'interleaving') {
@@ -368,11 +370,12 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
   if (input.activity) {
     lines.push(strategy.demonstration
       ? 'Usa explain o artifact. Scegli dati diversi da quelli della domanda aperta, senza risolverla.'
+      : prediction ? 'Usa artifact con predict, oppure ask se non si possono scrivere opzioni distinte. Attendi la scelta. Non anticipare la risposta o la soluzione.'
       : 'Usa ask e attendi il tentativo. Non anticipare la risposta o la soluzione.');
     lines.push('Non valutare messaggi precedenti. Resta sul nodo attivo, senza esercizi valutati.');
   } else {
-    if (!input.requestedHelp && !persistent) {
-      if (technique !== 'retrieval' && technique !== 'prediction' && intakeRemaining > 0) lines.push({
+    if (!prediction && !input.requestedHelp && !persistent) {
+      if (technique !== 'retrieval' && intakeRemaining > 0) lines.push({
         worked: 'Dai un esempio svolto completo prima di chiedere un tentativo.',
         partial: 'Dai un esempio con alcuni passaggi da completare.',
         guided: 'Proponi un problema con una domanda guida, senza svolgerlo.',
@@ -383,8 +386,8 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
     }
     if (persistent) lines.push('Il budget di fatica è esaurito: smetti di aumentare lo sforzo e passa alla soluzione spiegata.');
     else if (input.requestedHelp > 0) lines.push(`Dai solo l'aiuto di livello ${hintLevel} su 5 (${['nessuno', 'richiamo al concetto', 'domanda guida', 'suggerimento esplicito', 'passo intermedio', 'soluzione spiegata'][hintLevel]}).`);
-    if (measured[0] && measured[0].verdict !== 'pass') lines.push("Tratta l'ultimo errore come informazione: chiedi in una riga se è mancato il concetto, un passaggio o l'attenzione, senza giudizi.");
-    if (bottleneck === 'calibration') lines.push('Chiedi la sicurezza da 0 a 100 prima del riscontro.');
+    if (!prediction && measured[0] && measured[0].verdict !== 'pass') lines.push("Tratta l'ultimo errore come informazione: chiedi in una riga se è mancato il concetto, un passaggio o l'attenzione, senza giudizi.");
+    if (!prediction && bottleneck === 'calibration') lines.push('Chiedi la sicurezza da 0 a 100 prima del riscontro.');
   }
   lines.push('Una sola azione alla volta. Gli aiuti valgono solo per le domande della chat: negli esercizi valutati non dare indizi né la soluzione.');
 
@@ -394,19 +397,19 @@ export function studyCoach(input: StudyCoachInput): TechniqueChoice & {
     spacing: 'Fermati qui con un richiamo breve e riprendi il punto in una prossima sessione.',
     self_explanation: 'Spiega con parole tue perché funziona e a cosa si collega.',
     contrast: relatedId ? 'Confronta i due concetti su un caso concreto. Qual è la differenza decisiva?' : 'Confronta due casi dello stesso concetto. Qual è la differenza decisiva?',
-    prediction: 'Prima della spiegazione, prova a prevedere la risposta: un tentativo sbagliato qui non conta come esito e mostra da dove partire.',
+    prediction: 'Scegli e conferma la tua previsione. Poi confrontala con il risultato. Non è un voto.',
     example: 'Segui un esempio svolto, poi completa da solo un caso simile.',
     analogy: "Usa un'analogia familiare e cerca dove smette di funzionare.",
     diagram: 'Disegna le relazioni principali in uno schema minimo.',
     application: 'Prova il concetto su un problema nuovo, in un contesto diverso.',
     interleaving: 'Alterna tipi di problemi simili. Prima di risolverli, scegli quale regola applicare.',
   };
-  const suggestion = [action[technique]];
-  if (alternative) suggestion.push(`In base ai tuoi risultati potresti provare anche: ${STUDY_STRATEGIES[alternative].label.toLowerCase()}.`);
-  if (bottleneck === 'calibration' && signedGap !== null && Math.abs(signedGap) >= CALIBRATION_GAP) {
+  const suggestion = [prediction === 'help' ? 'Usa l\'aiuto che hai chiesto, un passaggio alla volta.' : prediction === 'solution' ? 'Segui la soluzione spiegata, un passaggio alla volta.' : action[technique]];
+  if (!prediction && alternative) suggestion.push(`In base ai tuoi risultati potresti provare anche: ${STUDY_STRATEGIES[alternative].label.toLowerCase()}.`);
+  if (!prediction && bottleneck === 'calibration' && signedGap !== null && Math.abs(signedGap) >= CALIBRATION_GAP) {
     suggestion.push(signedGap > 0 ? 'Prima dell\'esito indica quanto sei sicuro: finora la sicurezza ha superato i risultati.' : 'Finora i risultati hanno superato la sicurezza indicata: continua a indicarla prima dell\'esito per vedere se la distanza resta.');
   }
-  if (struggling && !persistent && !strategy.demonstration) suggestion.push('Prova prima tu. È una domanda della chat, non una prova valutata.');
+  if (!prediction && struggling && !persistent && !strategy.demonstration) suggestion.push('Prova prima tu. È una domanda della chat, non una prova valutata.');
   if (input.interruptions >= 2 || bottleneck === 'retrieval') suggestion.push('Obiettivo di ritorno: domani 5 minuti per un richiamo su questo punto.');
   else suggestion.push(`Obiettivo per questa sessione: ${input.minutes === 5 ? 'una domanda' : input.minutes === 15 ? 'due o tre domande' : 'un problema completo'} su questo punto.`);
   if (input.reflection === 'uncertain') suggestion.push('Scrivi quale passaggio non è chiaro: si riparte da lì.');

@@ -103,7 +103,7 @@ export async function confirmSummary(client: Queryable, summary: StoredSummary |
   return result.rowCount ? summary : null;
 }
 
-/** What the Tutor wrote in a block, as the learner can read it: a prediction's result only once a choice was made. */
+/** What the Tutor wrote in a block, as the learner can read it: a prediction's result only in the chat that confirmed it. */
 function blockText(block: { type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }): string {
   if (block.type === 'coding') return `[esercizio di codice: ${block.semantic_summary}]`;
   const { content } = block;
@@ -148,8 +148,8 @@ export async function readSummarySources(client: Queryable, input: { projectId: 
   const blocks = ids.length === 0 ? [] : (await client.query<{ entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }>(
     `SELECT b.entry_id, b.type, b.content, b.semantic_summary, e.value FROM tutor_blocks b
      LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen'
-       AND presentation_session_id = b.session_id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids])).rows;
+       AND presentation_session_id = $2 AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report')) e ON true
+     WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids, input.sessionId])).rows;
   return entries.rows.map((row) => {
     const own = attachments.get(row.id) ?? [];
     const reached = cited.filter((attachment) => citedAttachmentIds(row.citations).includes(attachment.attachmentId) && !own.some((item) => item.attachmentId === attachment.attachmentId));

@@ -36,7 +36,7 @@ export async function studyTrials(db: Pool | PoolClient, projectId: string, road
           g.technique, g.experiment_id
         FROM presented first_seen JOIN exercise_administrations p ON p.id=first_seen.id
         JOIN exercise_evidences evidence ON evidence.exercise_id=p.id LEFT JOIN LATERAL (
-          SELECT s.technique, s.experiment_id FROM study_guidance s JOIN tutor_entries e ON e.id=s.entry_id
+          SELECT s.technique, s.experiment_id, e.id AS entry_id, e.seq FROM study_guidance s JOIN tutor_entries e ON e.id=s.entry_id
           JOIN project_roadmaps r ON r.project_id=s.project_id AND r.status='approved'
           WHERE s.project_id=$1 AND s.session_id=p.session_id AND s.suggested_at BETWEEN p.shown_at-interval '2 hours' AND p.shown_at
             AND e.seq < first_seen.seq AND NOT e.interrupted
@@ -44,7 +44,15 @@ export async function studyTrials(db: Pool | PoolClient, projectId: string, road
             AND NOT EXISTS (SELECT 1 FROM tutor_node_changes c WHERE c.session_id=p.session_id AND c.seq BETWEEN e.seq AND first_seen.seq)
             AND NOT EXISTS (SELECT 1 FROM project_events a WHERE a.session_id=p.session_id AND a.event_type='exercise_administered' AND a.seq>e.seq AND a.seq<first_seen.seq)
           ORDER BY e.seq DESC LIMIT 1
-        ) g ON true`, [projectId]);
+        ) g ON g.technique<>'prediction' OR EXISTS (
+          -- A suggestion alone is not a prediction. Only the first confirmation before the exercise counts.
+          SELECT 1 FROM tutor_blocks b JOIN LATERAL (
+            SELECT a.session_id, a.seq FROM project_events a
+            WHERE a.project_id=$1 AND a.event_type='study_activity_recorded' AND a.refs->>'artifactId'=b.id::text
+              AND a.seq<first_seen.seq ORDER BY a.seq LIMIT 1
+          ) first_choice ON first_choice.session_id=p.session_id AND first_choice.seq>g.seq
+          WHERE b.project_id=$1 AND b.type='predict' AND (b.entry_id=g.entry_id OR b.id=(SELECT block_id FROM tutor_artifact_reuses WHERE entry_id=g.entry_id))
+        )`, [projectId]);
   const answers = new Map(rows.rows.map((row) => [row.id, row]));
   const targets = new Map(roadmap.targets.map((target) => [target.id, target]));
   const steps = new Map(memoryChronology(observations).map((step) => [step.observation.id, step]));

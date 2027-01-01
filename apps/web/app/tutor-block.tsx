@@ -142,6 +142,7 @@ function PredictBlock({ block, projectId, entry: { sessionId }, onConfirmed, blo
 
   return <div role="group" aria-labelledby={`${group}-question`}>
     <p id={`${group}-question`}><strong>{block.question}</strong></p>
+    {block.previouslyRevealed && <p className="muted">Ripasso: il risultato era già disponibile in un’altra chat.</p>}
     <fieldset disabled={!canChoose} className="prediction-options">
       <legend>Scegli la tua previsione</legend>
       {block.options.map((option, index) => <label key={`${index}:${option}`}>

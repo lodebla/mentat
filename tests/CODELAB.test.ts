@@ -53,7 +53,7 @@ describe('Esercizi di codice', () => {
     const { pool } = createDatabase(environment.databaseUrl);
     try {
       const { account_id: accountId } = (await pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [projectId])).rows[0]!;
-      const scope = { projectId, accountId, conceptId: 'a', labsEnabled: false };
+      const scope = { projectId, accountId, sessionId: id.sessionId, conceptId: 'a', labsEnabled: false };
       expect(await listReusableTutorArtifacts(pool, scope)).toEqual([]);
       expect(await canReuseTutorArtifact(pool, scope, { artifactId, version: 1 })).toBe(false);
       expect(await canReuseTutorArtifact(pool, { ...scope, labsEnabled: true }, { artifactId, version: 1 })).toBe(true);

@@ -56,6 +56,8 @@ export type TutorToolCall =
       readonly argumentError?: string;
       /** An explicit question attached to an explanation or a block. */
       readonly asksQuestion?: true;
+      /** A `predict` block: the learner chooses before seeing the result. */
+      readonly predicts?: true;
       /** Only for `next`. */
       readonly reason?: 'objective_met' | 'stuck' | 'learner_request';
     }
@@ -100,9 +102,10 @@ export type RephraseChoice = keyof typeof REPHRASE_LABELS;
 function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>): { reason: TutorRejectionReason; feedback: string } | undefined {
   if (typeof state.mode === 'object') {
     const { demonstration } = STUDY_STRATEGIES[state.mode.activity];
-    const allowed = demonstration ? call.action === 'explain' || call.action === 'artifact' : call.action === 'ask';
+    const allowed = demonstration ? call.action === 'explain' || call.action === 'artifact' : call.action === 'ask' || (state.mode.activity === 'prediction' && call.predicts === true);
     return allowed ? undefined : { reason: 'blocked_in_activity', feedback: demonstration
       ? 'Mostra la tecnica scelta sul nodo attivo con `explain` o `artifact`, senza prova valutata.'
+      : state.mode.activity === 'prediction' ? 'Usa `artifact` con un blocco `predict`, oppure `ask`, sul nodo attivo. Aspetta la scelta prima di spiegare, senza prova valutata.'
       : 'Usa `ask` sul nodo attivo. Aspetta il tentativo prima di spiegare, senza prova valutata.' };
   }
   if (state.mode === 'clarification') {

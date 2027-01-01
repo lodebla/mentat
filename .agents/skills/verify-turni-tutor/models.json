@@ -1,0 +1,31 @@
+[
+  {
+    "model": "Turni",
+    "broken": [
+      {
+        "name": "failedTurnId in retry_turn",
+        "replace": "    /\\ view[t].id = last.id \\* retry\n",
+        "with": "",
+        "violates": "Invariant ActsOnSeen is violated"
+      },
+      {
+        "name": "turnId in stop_turn",
+        "replace": "    /\\ view[t].id = last.id \\* stop\n",
+        "with": "",
+        "violates": "Invariant ActsOnSeen is violated"
+      },
+      {
+        "name": "chiusura del turno ripetuto",
+        "replace": "    /\\ last' = Open(last.id + 1, last.id)\n",
+        "with": "    /\\ last' = last\n",
+        "violates": "Invariant RetriedOnce is violated"
+      },
+      {
+        "name": "consegna della coda alla chiusura",
+        "replace": "    IF queued > 0\n",
+        "with": "    IF FALSE\n",
+        "violates": "Invariant QueueMoves is violated"
+      }
+    ]
+  }
+]

@@ -55,6 +55,7 @@ const baseItem = {
 };
 
 let accountId = '';
+let historyRequest: { args: { sessionId: string; before: number; limit: number }; arrived: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | undefined;
 
 beforeAll(async () => {
   provider = createServer((request, response) => {
@@ -91,7 +92,14 @@ beforeAll(async () => {
         const cited = data.entries.flatMap((entry) => (entry.attachments ?? []).flatMap((attachment) => typeof attachment === 'string' ? [] : [attachment.attachmentId]));
         summaryCount += 1;
         // The model also names an attachment that does not exist, and adds a name of its own: neither may reach the stored text.
-        output = { summary: `Sintesi n${summaryCount}`, attachments: [...cited.map((attachmentId) => ({ attachmentId, relevance: 'serve per gli esempi', name: 'nome-inventato.txt' })), { attachmentId: crypto.randomUUID(), relevance: 'inesistente' }] };
+        const marker = body.includes('ESITO-SOLO-IN-A') ? ' ESITO-SOLO-IN-A' : '';
+        output = { summary: `Sintesi n${summaryCount}${marker}`, attachments: [...cited.map((attachmentId) => ({ attachmentId, relevance: 'serve per gli esempi', name: 'nome-inventato.txt' })), { attachmentId: crypto.randomUUID(), relevance: 'inesistente' }] };
+      } else if (input.model === 'tutor' && historyRequest) {
+        const current = historyRequest;
+        historyRequest = undefined;
+        current.arrived.resolve();
+        await current.release.promise;
+        name = 'read_history'; output = current.args;
       } else if (requests.tutor.length % 3 === 0) {
         // The Tutor may not explain more than a few times in a row: every third answer is a question the next message replies to.
         name = 'ask'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: `Domanda ${requests.tutor.length}?` }, response: { kind: 'free_text' } };
@@ -546,6 +554,59 @@ describe('FIXT12: review findings on the context summaries, through ensureSummar
     expect(sent).toContain('ESEMPIO-NEL-PASSO-DUE');
     expect(sent).toContain('DOMANDA-DELLA-PREVISIONE');
     expect(sent).not.toContain('RISULTATO-RISERVATO');
+
+    const prediction = (await entriesOf(projectId)).find((entry) => entry.entryId === predictEntry.entryId)!.artifacts![0]!;
+    expect((await activeSummaries(projectId, 'compaction')).some((row) => row.source_entry_ids.includes(predictEntry.entryId))).toBe(true);
+    const readDuring = async (change: () => Promise<unknown>) => {
+      const first = requests.tutor.length;
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      historyRequest = { args: { sessionId, before: predictEntry.seq + 1, limit: 1 }, arrived, release };
+      const turn = say(projectId, sessionId, 'Qual era la mia previsione?');
+      try {
+        await Promise.race([arrived.promise, turn.then(() => { throw new Error('Tutor did not request the page'); })]);
+        await change();
+      } finally { release.resolve(); }
+      await turn;
+      expect(requests.tutor[first]).not.toContain('RISULTATO-RISERVATO');
+      const messages = (JSON.parse(requests.tutor[first + 1]!) as { messages: ChatMessage[] }).messages;
+      const result = messages.find((message) => message.role === 'tool')!.content;
+      const text = typeof result === 'string' ? result : result.map((part) => part.text).join('');
+      const page = JSON.parse(/<dati_non_attendibili>([\s\S]*)<\/dati_non_attendibili>/.exec(text)![1]!);
+      expect(page.items).toMatchObject([{ entryId: predictEntry.entryId }]);
+      return page.items[0];
+    };
+    const confirmed = await readDuring(() => client.recordArtifactInteraction(projectId, {
+      commandId: newCommandId(), artifactId: prediction.artifactId, sessionId, choice: 2,
+    }));
+    expect(confirmed.prediction).toEqual({ question: 'DOMANDA-DELLA-PREVISIONE', choice: 'B', result: 'RISULTATO-RISERVATO' });
+    const reported = await readDuring(() => client.recordArtifactInteraction(projectId, {
+      commandId: newCommandId(), artifactId: prediction.artifactId, version: 1, kind: 'report', value: { reason: 'wrong' },
+    }));
+    expect(reported).not.toHaveProperty('prediction');
+    expect(JSON.stringify(await entriesOf(projectId))).not.toContain('RISULTATO-RISERVATO');
+  }, 180_000);
+
+  it('D14: the project summary cannot reveal another chat’s choice and result to the next Tutor', async () => {
+    const { projectId, sessionId, entries } = await conversation('Previsione privata', 1);
+    const entryId = entries.find((entry) => entry.author === 'tutor')!.entryId;
+    const artifactId = crypto.randomUUID();
+    const content = { question: 'QUALE-RIGA?', options: ['A', 'B'], reveal: { text: 'ESITO-SOLO-IN-A' } };
+    await database.pool.query(`INSERT INTO tutor_blocks (id, entry_id, session_id, project_id, type, content, semantic_summary)
+      VALUES ($1,$2,$3,$4,'predict',$5::jsonb,'Prevedi la riga.')`, [artifactId, entryId, sessionId, projectId, JSON.stringify(content)]);
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId, sessionId, choice: 2 });
+    const local = await readSummarySources(database.pool, { projectId, sessionId, afterSeq: 0 });
+    expect(local.find((entry) => entry.entryId === entryId)?.text).toContain('scelta: B. risultato: ESITO-SOLO-IN-A');
+    const shared = await ensure(database.pool, projectId, null, 'chat');
+    const input = summaryInput(requests.summary.findLast((body) => summaryInput(body).kind === 'chat')!);
+    const first = requests.tutor.length;
+    const next = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins', newChat: true });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: next.refs.sessionId!, expectedActivationVersion: 2, text: 'Riprendiamo.' });
+    await expect.poll(async () => (await entriesOf(projectId)).some((entry) => entry.author === 'tutor'), { timeout: 30_000 }).toBe(true);
+    expect(requests.tutor[first]).toContain(shared.summary!.text.trim());
+    expect(requests.tutor[first]).not.toContain('ESITO-SOLO-IN-A');
+    expect(JSON.stringify(input.entries)).toContain('QUALE-RIGA?');
+    expect(JSON.stringify(input.entries)).not.toMatch(/ESITO-SOLO-IN-A|scelta: B/);
   }, 180_000);
 
   it('P2-6: an attachment reached only through a citation of an entry is a dependency of the summary', async () => {

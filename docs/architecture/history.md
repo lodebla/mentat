@@ -264,6 +264,9 @@ La nota della segnalazione è dato pedagogico; il contratto Qualità contiene so
 L'eliminazione mirata toglie anche i riferimenti allo stesso artefatto nel log di un'altra sessione dello stesso progetto.
 
 Lo stato di un blocco (passo raggiunto, previsione scelta) appartiene alla sessione in cui è mostrato (`presentation_session_id`, obbligatorio; la migrazione `0045` assegna agli eventi precedenti a T20 la sessione del loro blocco o artefatto, e l'unicità della scelta vale per blocco e sessione): un blocco riusato in un'altra sessione riparte senza scelta e senza passi, la sua previsione si può fare di nuovo, e la scelta fatta altrove non compare né nella vista né nei riepiloghi della sessione originale.
+Il catalogo e il riuso diretto ammettono i visuali del risultato solo dopo la scelta nella chat di destinazione. Nella stessa chat, per le sole voci richieste con `read_history`, il Tutor riceve anche la domanda, il testo scelto e il risultato delle previsioni confermate e non segnalate. Non deve dedurre la scelta da un riassunto o da un’altra chat.
+
+`previouslyRevealed` indica che il risultato del blocco era già disponibile in un’altra chat prima della scelta corrente. Non comunica né la risposta precedente né la chat. L’ordine è quello delle conferme sul blocco. Il riassunto condiviso `chat` riceve domanda e opzioni, mai la scelta e il risultato estratti dal blocco. La migrazione `0168_D14` invalida i riassunti condivisi che potevano già contenerli, anche per estensione di un riassunto precedente. Un testo libero che cita il risultato resta testo della conversazione.
 
 In `record_artifact_interaction` invia con `step` o `choice` anche il `sessionId` del messaggio che stai guardando. Se ora è attiva un’altra chat, il server rifiuta la nuova interazione, anche se il blocco è stato riusato. Non riutilizzare il comando per la nuova chat.
 

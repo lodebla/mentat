@@ -22,7 +22,7 @@ export interface HistoryLimits {
   readonly readMax: number;
 }
 
-export interface HistoryCaller { readonly accountId: string; readonly projectId: string; readonly limits: HistoryLimits }
+export interface HistoryCaller { readonly accountId: string; readonly projectId: string; readonly sessionId?: string; readonly limits: HistoryLimits }
 
 export interface HistoryError { readonly error: string }
 
@@ -212,7 +212,24 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   // One extra row says whether another page exists; it is dropped from the end the reader is moving away from.
   const rows = more ? (backwards ? page.rows.slice(1) : page.rows.slice(0, limit)) : page.rows;
   const messages = rows.filter((row) => row.kind === 'message');
-  const attachments = await readEntryAttachments(client, messages.map((row) => row.id));
+  const messageIds = messages.map((row) => row.id);
+  const attachments = await readEntryAttachments(client, messageIds);
+  const predictions = new Map<string, { question: string; choice: string; result: string; previouslyRevealed?: true }>();
+  if (own && caller.sessionId === found.id && messages.length) {
+    const confirmed = await client.query<{ entry_id: string; question: string; choice: string; result: string; previously_revealed: boolean }>(
+      `SELECT m.id AS entry_id, b.content->>'question' AS question,
+              b.content->'options'->>((c.value->>'choice')::int - 1) AS choice, b.content#>>'{reveal,text}' AS result,
+              EXISTS (SELECT 1 FROM artifact_events prior WHERE prior.artifact_id=b.id AND prior.kind='prediction_chosen'
+                      AND prior.version<c.version) AS previously_revealed
+       FROM tutor_entries m LEFT JOIN tutor_artifact_reuses r ON r.entry_id=m.id
+       JOIN tutor_blocks b ON (b.entry_id=m.id OR b.id=r.block_id) AND b.type='predict'
+       JOIN artifact_events c ON c.artifact_id=b.id AND c.kind='prediction_chosen' AND c.presentation_session_id=m.session_id
+       WHERE m.id=ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report')`,
+      [messageIds]);
+    for (const { entry_id, question, choice, result, previously_revealed } of confirmed.rows) {
+      predictions.set(entry_id, { question, choice, result, ...(previously_revealed ? { previouslyRevealed: true } : {}) });
+    }
+  }
   const turns = messages.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
     'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [messages.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
   const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources.filter((label) => !label.startsWith('plugin:'))]));
@@ -220,6 +237,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const items: HistoryItem[] = rows.map((row) => {
     if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
+    const prediction = predictions.get(row.id);
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
     // ONECHAT: a message is of the node it was written on (a chat crosses nodes); one stored without a node (a review turn before the
     // migration) has no `nodeId`, the session's node stays on the envelope.
@@ -229,6 +247,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
       kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
       ...(row.node_id ? { nodeId: row.node_id } : {}),
       ...(row.action ? { action: row.action } : {}),
+      ...(prediction ? { prediction } : {}),
       ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
       ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignAttachment(found.topic, nodeId)) } : {}),
       ...(own ? (sources.length ? { sourcesRead: sources } : {}) : (foreignReads.length ? { sourcesRead: [...new Set(foreignReads)] } : {})),

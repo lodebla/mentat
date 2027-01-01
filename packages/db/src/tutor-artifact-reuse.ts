@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 interface ArtifactScope {
   readonly accountId: string;
   readonly projectId: string;
+  readonly sessionId: string;
   readonly conceptId: string;
   readonly labsEnabled: boolean;
   readonly excludePredictions?: boolean;
@@ -30,7 +31,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
          -- Delivered copies remain visible in history; only the library may authorize another presentation.
          AND a.copied_from_hash IS NULL
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=a.block_id AND b.type='predict'
-           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen'))
+           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen' AND x.presentation_session_id=$7))
          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.citations) c
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))
@@ -47,7 +48,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
      ) SELECT id, type, semantic_summary, static, version FROM available
        WHERE $6::boolean OR type NOT IN ('coding', 'interactive', 'animation')
        ORDER BY seq DESC, id LIMIT 30`,
-    [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null, scope.excludePredictions ?? false, scope.labsEnabled]);
+    [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null, scope.excludePredictions ?? false, scope.labsEnabled, scope.sessionId]);
   return result.rows;
 }
 

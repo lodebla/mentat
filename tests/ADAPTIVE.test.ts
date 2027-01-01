@@ -4,8 +4,9 @@ import { expect, it } from 'vitest';
 import { HINT_REQUEST_MESSAGE, type Conversation } from '../packages/contract/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { studyEnvironment } from './fixtures/study';
-import { recordStudyOutcome } from './fixtures/adaptive';
-import { explainAnswer } from './e2e/support/fixtb-study';
+import { administeredExerciseId } from '../packages/testing/src/index';
+import { admit, recordStudyOutcome, teach } from './fixtures/adaptive';
+import { artifactAnswer, explainAnswer } from './e2e/support/fixtb-study';
 
 it('separa le preferenze dei progetti, le rende revocabili e rifiuta una scheda con dati superati', async () => {
   const { project, client, close } = await studyEnvironment();
@@ -87,6 +88,39 @@ it('segna come indizio la domanda guida chiesta con «Un indizio», non la doman
     const whole = await readConversation(db, projectId, undefined, 'all') as Conversation;
     expect(whole.entries.map((entry) => entry.entryId)).toEqual(expect.arrayContaining([asked.entryId, hinted.entryId, later.entryId]));
     expect(whole.entries.filter((entry) => 'hint' in entry || 'questionNodeId' in entry || 'feedbackNodeId' in entry)).toEqual([]);
+  } finally { await db.end(); await close(); }
+}, 95_000);
+
+it('attribuisce la prova solo a una previsione confermata prima dell’esercizio, non a un indizio o a una conferma tardiva', async () => {
+  const { project, client, environment, close } = await studyEnvironment();
+  const db = createDatabase(environment.databaseUrl).pool;
+  try {
+    for (const sequence of ['prima', 'indizio', 'dopo']) {
+      const { projectId, sessionId, send } = await project(`Area ${sequence}`);
+      const { preferences, version } = await client.getStudyCoach(projectId);
+      await client.setStudyCoach(projectId, { commandId: newCommandId(), change: { type: 'preferences', expectedVersion: version,
+        preferences: { ...preferences, technique: 'prediction' } } });
+      await send('Partiamo.', teach('Conta i quadratini.'));
+      const prediction = await send('Cosa succede se cambio il lato?', artifactAnswer('Prova a prevedere.', {
+        type: 'predict', question: 'Se raddoppia il lato, come cambia l’area?', options: ['Raddoppia', 'Quadruplica'],
+        reveal: { text: 'Quadruplica, perché raddoppiano entrambi i fattori.' },
+      }));
+      const confirm = () => client.recordArtifactInteraction(projectId, {
+        commandId: newCommandId(), sessionId, artifactId: prediction.artifacts![0]!.artifactId, choice: 1,
+      });
+      if (sequence !== 'dopo') await confirm();
+      if (sequence === 'indizio') await send(HINT_REQUEST_MESSAGE, explainAnswer('Guarda le righe del quadrato.'));
+      await admit(db, projectId, 'a1');
+      const exerciseId = await administeredExerciseId(client, projectId, { commandId: newCommandId(), targetId: 'a1' }, 12_000);
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, confidence: 80,
+        answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['one'] } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+      await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 15_000 }).toBe('evaluated');
+      if (sequence === 'dopo') await confirm();
+      const { guidance } = (await client.getStudyCoach(projectId)).active!;
+      expect(guidance.calibration.count, sequence).toBe(1);
+      expect(guidance.outcomes.find((result) => result.technique === 'prediction')?.count ?? 0, sequence).toBe(sequence === 'prima' ? 1 : 0);
+    }
   } finally { await db.end(); await close(); }
 }, 95_000);
 
