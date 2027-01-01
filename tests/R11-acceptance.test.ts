@@ -172,7 +172,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${PROBE_RIGHT_ANSWER}.` } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.', 120_000);
-    await client.stopPretest(projectId, { commandId: newCommandId() });
+    await client.stopPretest(projectId, { commandId: newCommandId(), runId: running.pretest!.runId! });
     const stopped = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'verified_l2', 'Pretest did not verify t1.');
     expect(stopped.pretest?.classifications?.t1).toBe('verified_l2');
     return { projectId, pretestExerciseId: exerciseId };
@@ -292,7 +292,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: `${PROBE_RIGHT_ANSWER}.` } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, choice: 'easy' });
       await eventually(() => client.getExercise(projectId, pretestExerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
-      await client.stopPretest(projectId, { commandId: newCommandId() });
+      await client.stopPretest(projectId, { commandId: newCommandId(), runId: running.pretest!.runId! });
     } finally { chainRoadmap = false; }
     // Studying the dependent node: its access stays whatever the orientation becomes.
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request', newChat: true })).refs.sessionId!;

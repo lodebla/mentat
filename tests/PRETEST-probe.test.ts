@@ -86,7 +86,7 @@ async function grade(learner: Learner, exerciseId: string, outcome: 'pass' | 'pa
     VALUES ($1, $2, $3, $4, $5, $6, 1, $7, '[]'::jsonb, '{}'::jsonb, $8, 'engine', 'policy', $8)`, [randomUUID(), exerciseId, runId, learner.accountId, learner.projectId, target, outcome, answeredAt]);
 }
 
-interface PretestState { status: string; limit: number; answered: number; conclusionReason: string | null; currentExerciseId: string | null; offer: { message: string } }
+interface PretestState { runId: string | null; status: string; limit: number; answered: number; conclusionReason: string | null; currentExerciseId: string | null; offer: { message: string } }
 
 async function pretestView(learner: Learner): Promise<PretestState> {
   return (await readPretestView(database.pool, learner.projectId, tick())) as unknown as PretestState;
@@ -100,7 +100,9 @@ async function question(learner: Learner): Promise<{ exerciseId: string; targetI
 }
 
 async function choose(learner: Learner, choice: 'start' | 'next'): Promise<string> {
-  return (await choosePretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), choice, now: tick() })).kind;
+  const { runId, currentExerciseId } = await pretestView(learner);
+  const step = choice === 'next' ? { choice, runId: runId!, afterExerciseId: currentExerciseId } : { choice, ...(runId && { restartAfter: runId }) };
+  return (await choosePretest(database.pool, { ...learner, commandId: newCommandId(), ...step, now: tick() })).kind;
 }
 
 /** A study exercise as the side panel, the offer and the Tutor ask it: the target only, never a level. */
@@ -155,6 +157,77 @@ describe('PRETEST: probes orient study and never prove learning', () => {
   afterAll(async () => {
     await database?.pool.end();
     await environment?.close();
+  });
+
+  it('rejects a late first start after a skip and a restart after a newer run', async () => {
+    const learner = await project();
+    await pool(learner);
+    const start = () => ({ ...learner, commandId: newCommandId(), choice: 'start' as const, now: tick() });
+    const first = start();
+    await choosePretest(database.pool, { ...learner, commandId: newCommandId(), choice: 'skip', now: tick() });
+    expect(await choosePretest(database.pool, first)).toMatchObject({ kind: 'conflict', conflictType: 'pretest_changed' });
+    expect(await pretestView(learner)).toMatchObject({ status: 'skipped', answered: 0 });
+    const restart = { ...start(), restartAfter: 'skip' };
+    expect((await choosePretest(database.pool, restart)).kind).toBe('completed');
+    const runId = (await pretestView(learner)).runId!;
+    await stopPretest(database.pool, { ...learner, commandId: newCommandId(), runId, now: tick() });
+    expect(await choosePretest(database.pool, { ...start(), restartAfter: 'skip' })).toMatchObject({ kind: 'conflict', conflictType: 'pretest_changed' });
+    expect(await choosePretest(database.pool, { ...restart, restartAfter: runId })).toMatchObject({ kind: 'command_id_reused' });
+    expect(await pretestView(learner)).toMatchObject({ status: 'concluded', runId });
+  });
+
+  it('only stops the run on screen, even for an old tab or a replay', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const first = (await pretestView(learner)).runId!;
+    const stop = { ...learner, commandId: newCommandId(), runId: first, now: tick() };
+    const original = await stopPretest(database.pool, stop);
+    expect(original.kind).toBe('completed');
+    await choose(learner, 'start');
+    const current = await pretestView(learner);
+    expect(current.status).toBe('running');
+    expect(current.runId).not.toBe(first);
+    expect(await stopPretest(database.pool, stop)).toEqual(original);
+    expect(await stopPretest(database.pool, { ...stop, runId: current.runId! })).toMatchObject({ kind: 'command_id_reused' });
+    expect(await stopPretest(database.pool, { ...stop, commandId: newCommandId() })).toMatchObject({ kind: 'conflict', conflictType: 'pretest_changed' });
+    expect(await pretestView(learner)).toMatchObject({ status: 'running', runId: current.runId, answered: 0 });
+  });
+
+  it('rejects a delayed next after another answer, including a different tab of the same run', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const runId = (await pretestView(learner)).runId!;
+    const first = await question(learner);
+    await grade(learner, first.exerciseId, 'pass');
+    const next = { ...learner, commandId: newCommandId(), choice: 'next' as const, runId, afterExerciseId: first.exerciseId, now: tick() };
+    const receipt = await choosePretest(database.pool, next);
+    const second = await question(learner);
+    await grade(learner, second.exerciseId, 'pass');
+    expect(await choosePretest(database.pool, next)).toEqual(receipt);
+    expect(await choosePretest(database.pool, { ...next, commandId: newCommandId() })).toMatchObject({ kind: 'conflict', conflictType: 'pretest_changed' });
+    expect(await choosePretest(database.pool, { ...next, commandId: newCommandId(), runId: randomUUID(), afterExerciseId: second.exerciseId })).toMatchObject({ kind: 'conflict', conflictType: 'pretest_changed' });
+    expect(await choosePretest(database.pool, { ...next, afterExerciseId: second.exerciseId })).toMatchObject({ kind: 'command_id_reused' });
+    expect(await pretestView(learner)).toMatchObject({ status: 'running', currentExerciseId: second.exerciseId, answered: 2 });
+    await choose(learner, 'next');
+    expect((await question(learner)).targetId).toBe('f-1');
+  });
+
+  it('withdraws a contested gap from the current proposal without rewriting the recommendation at conclusion', async () => {
+    const learner = await project();
+    await pool(learner);
+    await choose(learner, 'start');
+    const first = await question(learner);
+    await grade(learner, first.exerciseId, 'fail');
+    await stopPretest(database.pool, { ...learner, commandId: newCommandId(), runId: (await pretestView(learner)).runId!, now: tick() });
+    const gap = { conceptId: 'basi', reason: expect.stringContaining('Ordinare i risultati') };
+    expect(await pretestView(learner)).toMatchObject({ proposal: gap });
+    await contestEvaluation(database.pool, { ...learner, commandId: newCommandId(), exerciseId: first.exerciseId, reason: 'Ambigua', now: tick() });
+    expect(await pretestView(learner)).toMatchObject({ classifications: { 'b-3': 'unassessed' },
+      proposal: { conceptId: 'basi', reason: expect.not.stringContaining('Ordinare i risultati') } });
+    const events = await database.pool.query(`SELECT data->'proposal' AS proposal FROM project_events WHERE project_id = $1 AND event_type = 'pretest_concluded'`, [learner.projectId]);
+    expect(events.rows).toEqual([{ proposal: gap }]);
   });
 
   it('climbs past passed probes without asking about the basics', async () => {
@@ -328,7 +401,7 @@ describe('PRETEST: probes orient study and never prove learning', () => {
   it('an explicit restart prepares the probe again after its preparation failed in the earlier run, never within that run', async () => {
     const learner = await project();
     expect(await choose(learner, 'start')).toBe('accepted');
-    const first = (await pretestView(learner) as unknown as { runId: string }).runId;
+    const first = (await pretestView(learner)).runId!;
     await database.pool.query("UPDATE exercise_preparations SET status = 'failed', completed_at = $2 WHERE project_id = $1", [learner.projectId, tick()]);
     const client = await database.pool.connect();
     try {
@@ -517,7 +590,7 @@ describe('PRETEST: probes orient study and never prove learning', () => {
     expect((await submitExerciseAnswer(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), exerciseId: open.exerciseId,
       answer: { kind: 'answer', response: { type: 'open_short', text: 'Una risposta.' } }, validateAnswer: () => null, now: tick() })).kind).toBe('accepted');
     expect((await database.pool.query('SELECT evaluation_status, difficulty_status FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'pending', difficulty_status: 'pending' }]);
-    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+    expect((await stopPretest(database.pool, { ...learner, commandId: newCommandId(), runId: (await pretestView(learner)).runId!, now: tick() })).kind).toBe('completed');
     const activated = await activateLearningSession(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basi', now: tick() });
     if (activated.kind !== 'completed') throw new Error(activated.kind);
     const sessionId = (activated.receipt.refs as { sessionId: string }).sessionId;
@@ -535,7 +608,7 @@ describe('PRETEST: probes orient study and never prove learning', () => {
     await choose(learner, 'start');
     const open = await question(learner);
     expect(open.targetId).toBe('b-3');
-    expect((await stopPretest(database.pool, { accountId: learner.accountId, projectId: learner.projectId, commandId: newCommandId(), now: tick() })).kind).toBe('completed');
+    expect((await stopPretest(database.pool, { ...learner, commandId: newCommandId(), runId: (await pretestView(learner)).runId!, now: tick() })).kind).toBe('completed');
 
     // The row stays as it was: shown, unanswered.
     expect((await database.pool.query('SELECT evaluation_status, answer FROM exercise_administrations WHERE id = $1', [open.exerciseId])).rows).toEqual([{ evaluation_status: 'awaiting_answer', answer: null }]);

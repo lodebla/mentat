@@ -36,7 +36,7 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot, type DashboardSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
-import { suspendedStudySession } from './session-choice';
+import { nextStudyStep, suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
@@ -897,6 +897,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation, newChat);
   }
 
+  function openStudy(snapshot: ProjectSnapshot, nodeId: string, access: 'recommendation' | 'learner_request', onConfirmation?: (message: string) => void): Promise<string> {
+    const { activationVersion, activeSessionId, sessions } = snapshot.focus;
+    const studying = sessions.some((session) => session.sessionId === activeSessionId && session.kind === 'study' && session.nodeId === nodeId);
+    // Only the confirmed study focus at this exact version opens the conversation. A review on the same node is a different session.
+    setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: studying ? activationVersion : activationVersion + 1 });
+    return studying ? Promise.resolve('') : chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
+  }
+
   function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
     event.preventDefault();
     void changeFocus(projectId, nodeIds.get(projectId) ?? '');
@@ -1322,6 +1330,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const progressView = view.tab === 'esperienza' || view.tab === 'costi' ? view.tab : 'progressi';
             const requested: WorkspaceTab = progressView === 'progressi' ? view.tab : 'progressi';
             const tab: WorkspaceTab = view.projectId === project.projectId && tabs.some((item) => item.id === requested) ? requested : 'percorso';
+            const step = tab === 'percorso' && snapshot?.roadmap?.status === 'approved' && snapshot.roadmap.proposal
+              ? nextStudyStep(snapshot.roadmap.proposal.concepts, snapshot.focus, snapshot.pretest) : null;
             return (
               <section key={project.projectId} className="project-workspace" aria-labelledby={`project-title-${project.projectId}`} data-testid={`project-workspace-${project.projectId}`}>
                 <header className="project-head">
@@ -1393,7 +1403,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     {/* TUTORPREP: at the end of the preparation thread the learner may write to the Tutor; the cards above keep the commands. A node
                         opened before the approval (possible on a test account) ends that conversation. */}
                     {setup && snapshot.status === 'ready' && (snapshot.preparation || snapshot.focus.sessions.length === 0) && <PreparationConversation snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} />}
-                    <RoadmapMap snapshot={snapshot} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                    <RoadmapMap snapshot={snapshot} step={step} notice={message} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
                       onResumeHandled={() => setResumeRequest(null)}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
                       open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
@@ -1404,26 +1414,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       }} onReview={setReviewFocus} closures={closures} onToday={() => { window.location.hash = 'today'; }}
                       qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} simulations={testerView.simulations === true} /> : null}
                       onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
-                    {!setup && <ProjectOverview snapshot={snapshot} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')} onStudy={(nodeId) => {
-                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
-                      // The node already being studied opens its study view; another one is activated first, then opened.
-                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
-                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
-                        return;
-                      }
-                      setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
-                      void chooseNode(snapshot, nodeId, 'learner_request');
-                    }} />}
-                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
-                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
-                      // The node already being studied is not activated again: its study view opens.
-                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
-                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
-                        return Promise.resolve('');
-                      }
-                      if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
-                      return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
-                    }} />
+                    {!setup && <ProjectOverview snapshot={snapshot} step={step} onReview={() => openWorkspace(snapshot.projectId, 'ripasso')}
+                      onStudy={(nodeId) => void openStudy(snapshot, nodeId, 'recommendation')} />}
+                    <PretestPanel snapshot={snapshot} step={step} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot}
+                      onChoose={(nodeId, access, onConfirmation) => openStudy(snapshot, nodeId, access, onConfirmation)} />
                     {!setup && <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />}
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <WebSearchSettings key={snapshot.projectId} snapshot={snapshot} client={client} onReload={applySnapshot} />
@@ -1431,7 +1425,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <ArtifactLibraryButton key={`library:${snapshot.projectId}`} projectId={snapshot.projectId} client={client} />
                     <section className="path-facts" aria-label={`Informazioni sulla roadmap per ${snapshot.topic}`}>
                       <h3><Icon name="info" />Informazioni sulla roadmap</h3>
-                      <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
+                      {!snapshot.pretest && <p>Proposta di partenza: non ancora disponibile.</p>}
                       {!snapshot.roadmapPatch && <p>Modifiche della roadmap in attesa: nessuna.</p>}
                     </section>
                     </div>

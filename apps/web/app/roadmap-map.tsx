@@ -8,6 +8,7 @@ import { openWorkspace, screenTrail, workspaceHash, workspaceScreen, workspaceSc
 import { RoadmapPatchCard } from './roadmap-patch';
 import { patchDecision } from './roadmap-patch-state';
 import { learnedObjectives } from './project-state';
+import { studyOpening, type StudyStep } from './session-choice';
 import { chatNodesSlotId, TutorConversation, type AwayView } from './tutor-conversation';
 import { chatExercise } from './practice-request';
 import { useVerification } from './verify-concept-dialog';
@@ -323,11 +324,11 @@ type NextChoice = Omit<NextNodeRequest, 'commandId'>;
  * `qa` is the tester view's QA surface (I20), shown inside the modal while it is open, since everything outside it is inert then;
  * `onDialogChange` says when the modal opens and closes.
  */
-export function RoadmapMap({ snapshot, notice = '', provisionals, client, onReload, onChoose, resume, onResumeHandled, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, closures, onToday, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; /** The page's status message: the page under the sheet is out of sight, so the study view says it. */ notice?: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void, newChat?: true) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; onResumeHandled?: () => void; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; closures: ReadonlyMap<string, SessionClosure>; onToday: () => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
+export function RoadmapMap({ snapshot, step, notice = '', provisionals, client, onReload, onChoose, resume, onResumeHandled, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, closures, onToday, qa, onDialogChange }: { step: StudyStep | null; away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; /** The page's status message: the page under the sheet is out of sight, so the study view says it. */ notice?: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void, newChat?: true) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; onResumeHandled?: () => void; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; closures: ReadonlyMap<string, SessionClosure>; onToday: () => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const chatActive = snapshot.focus.sessions.some((session) => session.sessionId === snapshot.focus.activeSessionId && session.kind === 'study');
-  const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
+  const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? step?.nodeId ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [view, setView] = useState<'project' | 'study' | 'resume' | 'next' | 'closed'>('project');
   const verification = useVerification(snapshot);
   const practice = useStudyPractice(snapshot, client, onReload);
@@ -444,15 +445,17 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
   // A change asked from the detail keeps its outcome readable there: the study view shows it, and any later outcome of the same attempt.
   const studyOutcome = useRef<symbol | undefined>(undefined);
   useEffect(() => {
-    if (!study || snapshot.focus.activationVersion < study.atVersion) return;
+    if (!study) return;
+    const opening = studyOpening(study, snapshot.focus.activationVersion, step);
+    if (opening === 'pending') return;
     onStudyHandled?.();
-    if (snapshot.focus.activationVersion !== study.atVersion || active !== study.nodeId) return;
+    if (opening === 'discard') return;
     studyOutcome.current = choiceAttempt.current;
     // «Ora stai studiando «…».» names the session the view now shows: once it is open, the line has nothing left to say.
     const outcome = choice.message.startsWith('Ora stai studiando') ? '' : choice.message;
     setNextStatus({ busy: false, message: outcome, ...(outcome ? { since: asOf.current } : {}) });
     setView('study');
-  }, [active, choice.message, onStudyHandled, snapshot.focus.activationVersion, study]);
+  }, [choice.message, onStudyHandled, snapshot.focus.activationVersion, step, study]);
   useEffect(() => {
     choiceAttempt.current = undefined;
     setChoice({ busy: false, message: '' });
@@ -578,7 +581,10 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
     selectNode(nodeId);
   }
   const nextStep = !away && snapshot.conversation?.sessionId === snapshot.focus.activeSessionId ? snapshot.conversation?.nextStep?.proposal : undefined;
-  const recommendations = recommendedNextNodes(active ?? '', snapshot.focus.availability);
+  const showStart = view === 'study' && !active && step?.source !== 'pretest';
+  // The chooser offers alternatives to the active node, the start card to the suggested one.
+  const alternativesTo = view === 'next' ? active : showStart ? step?.nodeId : undefined;
+  const recommendations = alternativesTo ? recommendedNextNodes(alternativesTo, snapshot.focus.availability) : [];
   const marks = outcomesToSee(snapshot);
   const activeTitle = active ? proposal.concepts.find((item) => item.id === active)?.title ?? active : undefined;
   function leaveNextChoice() {
@@ -896,8 +902,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
           {!away && <ReturnPlanPrompt client={client} gate={returnPlan} />}
           <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} holdStart={returnPlan.holdTutor}
             onVerify={verification.open} practice={practice}
-            start={<StudyStartCard busy={choice.busy} message={choice.message} onPick={pickNode} onMap={() => openMap('study')}
-              nodes={recommendations.slice(0, 3).map(({ conceptId, access }) => ({ conceptId, access, title: proposal.concepts.find((item) => item.id === conceptId)?.title ?? conceptId }))} />}
+            start={showStart && <StudyStartCard step={step} busy={choice.busy} message={choice.message} onPick={pickNode} onMap={() => openMap('study')}
+              nodes={recommendations.slice(0, 2).map(({ conceptId, access }) => ({ conceptId, access, title: proposal.concepts.find((item) => item.id === conceptId)?.title ?? conceptId }))} />}
             // The blocks of the thread that are not messages, in the order they matter: today's review, a change to the roadmap waiting for
             // an answer, the pretest, the step after a finished node. One of them at most asks for an action with the accent.
             cards={<>
@@ -918,8 +924,8 @@ export function RoadmapMap({ snapshot, notice = '', provisionals, client, onRelo
                 </div>
                 <button type="button" data-testid={`study-patch-open-${snapshot.projectId}`} onClick={() => chooseSide(true)}>Apri la proposta</button>
               </section>}
-              {!away && snapshot.pretest && (snapshot.pretest.status === 'running' || (!active && ['offered', 'concluded'].includes(snapshot.pretest.status))) && <PretestPanel snapshot={snapshot} provisionals={provisionals} client={client} onReload={onReload}
-                onChoose={(nodeId, access, _startHere, onConfirmation) => onChoose(nodeId, access, undefined, onConfirmation)} />}
+              {!away && snapshot.pretest && (snapshot.pretest.status === 'running' || (!active && (snapshot.pretest.status === 'offered' || step?.source === 'pretest'))) && <PretestPanel snapshot={snapshot} step={step} inConversation provisionals={provisionals} client={client} onReload={onReload}
+                onChoose={(nodeId, access, onConfirmation) => onChoose(nodeId, access, undefined, onConfirmation)} />}
               {nextStep && <section className="next-step" aria-label="Passo proposto">
                 <p role="status">{nextStep.kind === 'review' ? 'Hai ripassi in scadenza nel tempo di oggi.'
                   : nextStep.kind === 'optional_recap' ? 'Se vuoi, puoi chiedere al Tutor un breve ripasso prima di proseguire.'

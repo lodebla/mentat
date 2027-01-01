@@ -61,6 +61,12 @@ Una preparazione di sonda fallita o in hold blocca la sonda solo nel run che l'h
 La sostituzione di una sonda ritirata è ancora una sonda, con il tetto di 45 s.
 Il piano dei ripassi e la prontezza degli esercizi di studio leggono solo item e preparazioni di studio; la vista del tester etichetta le sonde.
 
+## Da dove partire o riprendere
+
+«Prossimo passo» e «Parti da qui» aprono il nodo che il pretest propone in base alle prove ancora valide. La mappa lo seleziona finché non apri il dettaglio di un altro nodo. Una contestazione può cambiare il motivo o il nodo. Il consiglio non assegna progressi. Puoi scegliere un altro nodo. Se manca un prerequisito, solo «Prosegui comunque» chiede di aprirlo lo stesso.
+
+Se stai già studiando, «Riprendi» torna alla conversazione in corso, anche se rifai il pretest. Dopo una scelta, il consiglio non sostituisce più lo studio. Se lo metti in pausa, Mentat indica l’ultima conversazione di studio in pausa su un nodo ancora disponibile e da completare. Un nuovo pretest concluso mentre sei in pausa può proporti un altro punto di partenza. Il ripasso ha un comando separato.
+
 ## Un indizio, non una prova
 
 Se supera la prima domanda, lo studente parte da L2 negli esercizi del nodo e può aprire i nodi dipendenti con riserva. Se supera soltanto la domanda sulle basi, parte da L2 solo su quell'obiettivo. Il nodo resta da controllare e la proposta indica l'obiettivo su cui ha incontrato la difficoltà.

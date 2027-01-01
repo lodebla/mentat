@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { Locator } from '@playwright/test';
 import { expect, test } from './support/audited-test';
-import { openOnlyProject } from '../../packages/testing/src/browser';
+import { openProject } from '../../packages/testing/src/browser';
 import { PROBE_RIGHT_ANSWER, probeDraft, probeVerdict } from '../../packages/testing/src/exercises';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 test.describe.configure({ mode: 'serial' });
@@ -93,7 +93,10 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page, baseURL }) => {
   const separator = cookie.indexOf('=');
   await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
-  if (!mixedLevels) await openOnlyProject(page);
+  if (!mixedLevels) {
+    await page.goto('/');
+    await openProject(page, 'SQL R09 browser');
+  }
 });
 
 /** A wrong answer: an open one to a pretest probe, a completion to a test-out trial. */
@@ -140,8 +143,18 @@ test('a pretest from the menu shows its counter, ends by itself past a missed fo
   await expect(pretest.getByTestId('pretest-proposal')).toContainText('Join');
   await pretest.getByRole('list', { name: 'Altri nodi' }).getByRole('button', { name: 'Sottoquery' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).pretest?.selectedConceptId).toBe('subqueries');
+  await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Sottoquery');
+  const chosen = await client.getProject(projectId);
+  expect(chosen.pretest?.proposal?.conceptId).toBe('joins');
+  await page.getByTestId(`study-back-${projectId}`).click();
   await expect(pretest.getByRole('status')).not.toContainText(/errore|sbagli/i);
-  expect((await client.getProject(projectId)).pretest?.proposal?.conceptId).toBe('joins');
+  await page.reload();
+  const overview = page.getByTestId(`project-overview-${projectId}`);
+  await expect(overview).toContainText('Sottoquery');
+  await expect(pretest.getByRole('button', { name: 'Parti da qui' })).toHaveCount(0);
+  await overview.getByRole('button', { name: 'Riprendi' }).click();
+  await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Sottoquery');
+  expect((await client.getProject(projectId)).focus.activationVersion).toBe(chosen.focus.activationVersion);
 });
 
 test('in the pretest «Spiegami di nuovo questo» appears before a third trial, never with a question open, and can be ignored', async ({ page }) => {
@@ -211,10 +224,11 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
 });
 
 // A fresh project: in the shared one earlier tests left failed answers on t1, and a direct failure keeps «Join» to check.
-test('a passed probe opens the dependent node «con riserva» from the pretest, and its prerequisite is still not learned', async ({ page }) => {
-  const passedId = await approvedProject('SQL R09 sonda superata');
+for (const entry of ['map', 'overview']) test(`a passed probe opens the dependent node «con riserva» from the ${entry}, and its prerequisite is still not learned`, async ({ page }) => {
+  const topic = `SQL R09 sonda superata ${entry}`;
+  const passedId = await approvedProject(topic);
   await page.goto('/');
-  const href = await page.locator('[data-testid^="home-project-"]').filter({ hasText: 'SQL R09 sonda superata' }).getAttribute('href');
+  const href = await page.getByTestId(`home-project-${passedId}`).getAttribute('href');
   await page.goto(new URL(href!.replace(/:studio$/, ''), page.url()).toString());
   await expect(page.locator('[data-testid^="project-workspace-"]')).toBeVisible();
   const pretest = page.getByRole('region', { name: 'Pretest' });
@@ -234,8 +248,19 @@ test('a passed probe opens the dependent node «con riserva» from the pretest, 
   expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')).toMatchObject({ availability: 'available_relaxed', prerequisites: [{ reason: 'pretest' }] });
   expect(learning.projections.targets.find(({ targetId }) => targetId === 't1')?.progress).not.toBe('learned');
   // The learner opens «Sottoquery» the normal way: the access recorded for it rests on the pretest, in relaxed mode.
-  await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' }).click();
-  await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
+  const overview = page.getByTestId(`project-overview-${passedId}`);
+  await expect(pretest.getByTestId('pretest-proposal')).toContainText('Sottoquery');
+  await expect(overview).toContainText('Sottoquery');
+  await page.reload();
+  await expect(overview).toContainText('Sottoquery');
+  await expect(page.getByTestId('roadmap-map-node-subqueries')).toHaveAttribute('aria-pressed', 'true');
+  if (entry === 'overview') {
+    await overview.getByRole('button', { name: 'Studia ora' }).click();
+  } else {
+    await page.getByRole('list', { name: 'Nodi della roadmap' }).getByRole('button', { name: 'Sottoquery: con riserva' }).click();
+    await page.getByRole('region', { name: /^Dettaglio del nodo / }).getByRole('button', { name: 'Studia questo nodo' }).click();
+  }
+  await expect(page.getByTestId('study-active-node')).toHaveText('Nodo attivo: Sottoquery');
   await expect.poll(async () => (await client.getProject(passedId)).focus.access.filter(({ conceptId }) => conceptId === 'subqueries')
     .map(({ mode, reasons }) => ({ mode, reasons: reasons.map(({ prerequisiteId, reason }) => ({ prerequisiteId, reason })) })), { timeout: 30_000 })
     .toEqual([{ mode: 'relaxed', reasons: [{ prerequisiteId: 'joins', reason: 'pretest' }] }]);
@@ -265,11 +290,22 @@ test.describe('a second probe on the basics', () => {
     await expect(pretest.getByTestId('pretest-proposal')).toContainText('Riconoscere le join');
     await expect(pretest.getByRole('button', { name: 'Parti da qui' })).toBeVisible();
     await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Individuare la chiave comune: verificato a livello 2');
+    await expect(pretest.getByRole('listitem').filter({ hasText: 'Individuare la chiave comune' })).toContainText('solo questo obiettivo');
     const result = await client.getProject(id);
     expect(result.coveredTargets).toEqual(['base']);
     expect(result.pretest?.classifications).toEqual({ t1: 'needs_check', base: 'verified_l2' });
     const learning = result.learning as { projections: { targets: { progress: string }[]; availability: { conceptId: string; availability: string }[] } };
     expect(learning.projections.targets.some(({ progress }) => progress === 'learned')).toBe(false);
     expect(learning.projections.availability.find(({ conceptId }) => conceptId === 'subqueries')?.availability).toBe('locked');
+
+    // Revoke the only support for the base. Keep the primary gap, not the former verification of the base.
+    await panel.getByTestId('exercise-contest').click();
+    await panel.getByTestId('exercise-contest-submit').click();
+    await expect(panel.getByTestId('exercise-contested')).toBeVisible();
+    await page.reload();
+    await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Individuare la chiave comune: non valutato');
+    await expect(pretest).not.toContainText('solo questo obiettivo');
+    await expect(pretest.getByTestId('pretest-proposal')).toContainText('Riconoscere le join');
+    expect((await client.getProject(id)).coveredTargets ?? []).toEqual([]);
   });
 });

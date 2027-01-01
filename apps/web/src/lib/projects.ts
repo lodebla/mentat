@@ -290,7 +290,7 @@ export async function readProjectSnapshot(
       return null;
     }
 
-    const focus = await readProjectSessionFocus(client, projectId);
+    const focus = await readProjectSessionFocus(client, projectId) as ProjectSnapshot['focus'];
     // A question its concluded run left unanswered is no exercise to offer (`abandonedTrial`).
     const administrations = await client.query<{ id: string }>(`SELECT a.id FROM exercise_administrations a WHERE a.project_id = $1 AND NOT ${abandonedTrial('a')}
       ORDER BY a.shown_at, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text), a.id`, [projectId]);
@@ -308,7 +308,7 @@ export async function readProjectSnapshot(
         WHERE m.project_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id' = m.target_id AND t->>'revision' = m.target_revision)
         ORDER BY m.target_id`, [projectId],
     );
-    const pretest = await readPretestView(client, projectId, now);
+    const pretest = await readPretestView(client, projectId, now, focus);
     const testOut = await readTestOutView(client, projectId, now);
     const review = await readProjectReviewView(client, projectId, now);
     const repositorySource = project.source_id && project.source_url && project.source_ref
@@ -398,7 +398,7 @@ export async function readProjectSnapshot(
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       ...(provider ? { webSearch: { provider, enabled: project.web_provider === provider, version: project.web_version ?? 0,
         ...(project.web_provider === provider && project.web_terms ? { publicTerms: project.web_terms } : {}) } } : {}),
-      focus: focus as ProjectSnapshot['focus'],
+      focus,
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
       ...(preparationSession ? { preparation: await readConversation(client, projectId, preparationSession.id) as NonNullable<ProjectSnapshot['preparation']> } : {}),
       ...await readProjectAttachments(client, projectId, readLimits().attachments.restoreWindowDays),

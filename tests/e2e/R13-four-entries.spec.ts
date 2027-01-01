@@ -109,7 +109,7 @@ const screenOf = (page: Page) => page.getByRole('dialog', { name: 'Vista della r
 const nodeList = (page: Page) => page.getByRole('list', { name: 'Nodi della roadmap' });
 
 test('il pretest interrotto propone un nodo di partenza', async () => {
-  await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+  const runId = (await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' })).refs.runId!;
   await expect.poll(async () => {
     const current = await snapshot();
     return current.exercises?.find((exercise) => exercise.exerciseId === current.pretest?.currentExerciseId)?.phase;
@@ -117,7 +117,7 @@ test('il pretest interrotto propone un nodo di partenza', async () => {
   const exerciseId = (await snapshot()).pretest!.currentExerciseId!;
   await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Spariscono.' } } });
   await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
-  await client.stopPretest(projectId, { commandId: newCommandId() });
+  await client.stopPretest(projectId, { commandId: newCommandId(), runId });
   await expect.poll(async () => (await snapshot()).pretest?.proposal?.conceptId ?? null, { timeout: 30_000 }).not.toBeNull();
   start = (await snapshot()).pretest!.proposal!.conceptId;
   other = start === 'joins' ? 'query' : 'joins';

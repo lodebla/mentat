@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { decideExplainAgain, pretestBaseTarget, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
+import type { ChoosePretestRequest, ProjectSessionFocus, StopPretestRequest } from '@mentat/contract';
+import { decideExplainAgain, pretestBaseTarget, pretestProbeTarget, pretestQuestionLimit, selectPretestConcept } from '@mentat/engine';
+import { proposeNode, targetClassifications, type ApprovedRoadmap } from './pretest-guidance';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { calculateProjectLearning, readEvidenceValidity, readEvidenceValidityEvents, readPretestOrientations, readProjectEvidence } from './learning-progress';
@@ -26,11 +28,6 @@ interface RunAdministration {
   evidence_id: string | null; after_clarification: boolean | null;
   follow_up: boolean;
 }
-interface ApprovedRoadmap extends RoadmapStructure {
-  readonly concepts: readonly (RoadmapStructure['concepts'][number] & { readonly title: string })[];
-  readonly targets: readonly (RoadmapStructure['targets'][number] & { readonly statement: string })[];
-}
-
 async function approvedRoadmap(client: Queryable, projectId: string): Promise<{ version: number; proposal: ApprovedRoadmap } | null> {
   const roadmap = await client.query<{ version: number; proposal: ApprovedRoadmap }>(
     `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
@@ -110,22 +107,6 @@ async function readRunProgress(client: Queryable, run: RunRow, roadmap: Approved
 }
 
 /** Per-target labels: a direct answer on the target wins, then the node's direct or inferred orientation. */
-function targetClassifications(roadmap: ApprovedRoadmap, orientations: readonly PretestOrientation[]): Record<string, PretestOrientation['status']> {
-  const result: Record<string, PretestOrientation['status']> = {};
-  for (const target of roadmap.targets) {
-    const forConcept = orientations.filter((orientation) => orientation.conceptId === target.conceptId);
-    const direct = forConcept.find((orientation) => orientation.origin === 'direct');
-    const answers = direct?.supportResponses.filter((response) => response.targetId === target.id && response.targetRevision === target.revision) ?? [];
-    const inferred = forConcept.find((orientation) => orientation.origin === 'inferred'
-      && orientation.targetRevisions.some((ref) => ref.targetId === target.id && ref.revision === target.revision));
-    if (answers.some(({ verdict }) => verdict === 'partial' || verdict === 'fail')) result[target.id] = 'needs_check';
-    else if (answers.some(({ verdict }) => verdict === 'pass')) result[target.id] = 'verified_l2';
-    else if (inferred) result[target.id] = 'presumed_known';
-    else if (direct) result[target.id] = 'unassessed';
-  }
-  return result;
-}
-
 /**
  * «Spiegami di nuovo questo» before the next trial the code chose, with no trial open (callers ask only then): the engine decides on the
  * project's valid evidence of the target and level as of `now`. A pretest asks at level 2 and counts its own probes; a test-out asks at the
@@ -139,30 +120,15 @@ async function explainAgainOffer(client: Queryable, projectId: string, kind: Run
   });
   return decision.offer ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
 }
-async function proposeNode(client: Queryable, projectId: string, roadmap: ApprovedRoadmap, orientations: readonly PretestOrientation[]): Promise<{ conceptId: string; reason: string } | null> {
-  const learning = await calculateProjectLearning(client, projectId, new Date());
-  const titles = new Map(roadmap.concepts.map((concept) => [concept.id, concept.title]));
-  const candidates = roadmap.concepts.map(({ id }) => id).filter((conceptId) => {
-    const availability = learning?.projections.availability.find((entry) => entry.conceptId === conceptId);
-    const progress = learning?.projections.concepts.find((entry) => entry.conceptId === conceptId)?.progress;
-    return availability && availability.availability !== 'locked' && progress !== 'learned';
-  });
-  const status = (conceptId: string) => orientations.find((orientation) => orientation.conceptId === conceptId && orientation.origin === 'direct')?.status
-    ?? orientations.find((orientation) => orientation.conceptId === conceptId)?.status;
-  const needsCheck = candidates.find((conceptId) => status(conceptId) === 'needs_check');
-  if (needsCheck) {
-    const missed = orientations.find((entry) => entry.conceptId === needsCheck && entry.origin === 'direct')!.supportResponses
-      .find(({ verdict }) => verdict === 'partial' || verdict === 'fail')!;
-    const gap = roadmap.targets.find((target) => target.id === missed.targetId)!;
-    return { conceptId: needsCheck, reason: `Riparti da questo obiettivo: «${gap.statement}».` };
-  }
-  const unverified = candidates.find((conceptId) => status(conceptId) !== 'verified_l2' && status(conceptId) !== 'presumed_known');
-  if (unverified) return { conceptId: unverified, reason: `«${titles.get(unverified)}» è disponibile e il pretest non lo ha verificato: è il primo passo utile.` };
-  const first = candidates[0];
-  return first ? { conceptId: first, reason: `Il pretest ha orientato i nodi disponibili; «${titles.get(first)}» è il primo da consolidare.` } : null;
+async function availableNodes(client: Queryable, projectId: string, now: Date, focus?: ProjectSessionFocus): Promise<Set<string>> {
+  if (focus) return new Set(focus.availability.filter((item) => item.availability !== 'locked' && item.progress !== 'learned').map((item) => item.conceptId));
+  const learning = await calculateProjectLearning(client, projectId, now);
+  const available = new Set(learning?.projections.availability.filter((item) => item.availability !== 'locked').map((item) => item.conceptId));
+  for (const concept of learning?.projections.concepts ?? []) if (concept.progress === 'learned') available.delete(concept.conceptId);
+  return available;
 }
 
-export async function readPretestView(client: Queryable, projectId: string, now: Date): Promise<JsonObject | null> {
+export async function readPretestView(client: Queryable, projectId: string, now: Date, source?: ProjectSessionFocus | 'event'): Promise<JsonObject | null> {
   const offer = await client.query<{ offered_at: Date; choice: 'start' | 'skip' | null; chosen_at: Date | null }>(
     'SELECT offered_at, choice, chosen_at FROM project_pretest_offers WHERE project_id = $1', [projectId],
   );
@@ -187,10 +153,13 @@ export async function readPretestView(client: Queryable, projectId: string, now:
   // A pretest that ends by itself (a wrong foundation, no node left, the limit) keeps its last question: the learner still reads its outcome.
   const shown = last ?? (run.conclusion_reason !== 'stopped' ? progress.administrations.at(-1) ?? null : null);
   const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress) : null;
+  // Only an event records the original advice. The snapshot already has today's availability, including later learning.
+  const proposal = run.status === 'concluded' && source !== 'event'
+    ? proposeNode(roadmap.proposal, orientations, await availableNodes(client, projectId, now, source)) : run.proposal;
   // A run counts against the limit it started with, never one computed again on a later roadmap.
   return { ...base, limit: run.question_limit ?? limit, status: run.status, runId: run.id, answered: progress.answered,
     currentExerciseId: shown?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
-    conclusionReason: run.conclusion_reason, proposal: run.proposal, selectedConceptId: run.selected_concept_id,
+    conclusionReason: run.conclusion_reason, proposal, selectedConceptId: run.selected_concept_id,
     explainAgain: upcoming ? await explainAgainOffer(client, projectId, 'pretest', upcoming, now) : null };
 }
 
@@ -217,7 +186,7 @@ export async function readTestOutView(client: Queryable, projectId: string, now:
 }
 
 async function appendRunEvent(client: Queryable, projectId: string, type: string, now: Date, causedBy: string | null, refs: Record<string, string>): Promise<number> {
-  const data = type.startsWith('test_out') ? await readTestOutView(client, projectId, now) : await readPretestView(client, projectId, now);
+  const data = type.startsWith('test_out') ? await readTestOutView(client, projectId, now) : await readPretestView(client, projectId, now, 'event');
   const event = await appendProjectEvent(client, { projectId, type, now, causedBy, refs, data: data ?? {} });
   return event.seq;
 }
@@ -230,7 +199,8 @@ export async function offerPretestInTransaction(client: Queryable, projectId: st
 
 async function conclude(client: Queryable, run: RunRow, reason: 'exhausted' | 'limit' | 'stopped', now: Date, causedBy: string | null): Promise<number> {
   const roadmap = await approvedRoadmap(client, run.project_id);
-  const proposal = run.kind === 'pretest' && roadmap ? await proposeNode(client, run.project_id, roadmap.proposal, await readPretestOrientations(client, run.project_id, now)) : null;
+  const proposal = run.kind === 'pretest' && roadmap ? proposeNode(roadmap.proposal,
+    await readPretestOrientations(client, run.project_id, now), await availableNodes(client, run.project_id, now)) : null;
   await client.query(`UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = $3, proposal = $4::jsonb WHERE id = $1`,
     [run.id, now, reason, proposal ? JSON.stringify(proposal) : null]);
   return appendRunEvent(client, run.project_id, run.kind === 'pretest' ? 'pretest_concluded' : 'test_out_concluded', now, causedBy, { projectId: run.project_id, runId: run.id });
@@ -241,10 +211,11 @@ async function conclude(client: Queryable, run: RunRow, reason: 'exhausted' | 'l
  * A fresh run stops before a third trial that deserves «Spiegami di nuovo questo»: the offer is shown with no trial open,
  * and the learner's next request (ignoring it) administers the trial.
  */
-async function advance(scope: CommandScope, run: RunRow, eventType: string, stopAtOffer = false): Promise<CommandOutcome> {
+async function advance(scope: CommandScope, run: RunRow, eventType: string, options: { stopAtOffer?: boolean; afterExerciseId?: string | null } = {}): Promise<CommandOutcome> {
   const roadmap = await approvedRoadmap(scope.client, scope.projectId);
   if (!roadmap) return { kind: 'conflict', conflictType: 'roadmap_not_approved', factId: scope.projectId, message: 'Approva la roadmap prima.' };
   const progress = await readRunProgress(scope.client, run, roadmap.proposal);
+  if (options.afterExerciseId !== undefined && options.afterExerciseId !== (progress.administrations.at(-1)?.id ?? null)) return pretestChanged(scope.projectId);
   if (progress.open || progress.preparing) {
     return { kind: 'conflict', conflictType: 'assessment_question_open', factId: progress.open?.id ?? progress.preparing!.work_id, message: 'Rispondi alla domanda aperta prima di proseguire.' };
   }
@@ -260,7 +231,7 @@ async function advance(scope: CommandScope, run: RunRow, eventType: string, stop
       await storeCommand(scope, receipt, seq, null);
       return { kind: 'completed', receipt, queueWorkId: null };
     }
-    if (stopAtOffer && await explainAgainOffer(scope.client, scope.projectId, run.kind, target, scope.now)) {
+    if (options.stopAtOffer && await explainAgainOffer(scope.client, scope.projectId, run.kind, target, scope.now)) {
       const seq = await appendRunEvent(scope.client, scope.projectId, eventType, scope.now, scope.commandId, { projectId: scope.projectId, runId: run.id });
       const receipt = completedReceipt(scope, { projectId: scope.projectId, runId: run.id }, seq);
       await storeCommand(scope, receipt, seq, null);
@@ -302,8 +273,15 @@ async function runStartConflict({ client, projectId }: CommandScope, kind: RunKi
   return trial?.refusal ?? (sessionId ? practiceConflict(client, sessionId, false) : undefined);
 }
 
-export async function choosePretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; choice: 'start' | 'skip' | 'next'; now: Date }): Promise<CommandOutcome> {
-  return runCommand(pool, { ...input, commandType: 'choose_pretest', payload: { choice: input.choice } }, async (scope) => {
+type PretestCommand = { accountId: string; projectId: string; now: Date };
+
+function pretestChanged(projectId: string): CommandOutcome {
+  return { kind: 'conflict', conflictType: 'pretest_changed', factId: projectId, message: 'Il pretest è cambiato. Controlla il tentativo in corso.' };
+}
+
+export async function choosePretest(pool: Pool, input: PretestCommand & ChoosePretestRequest): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, now, ...payload } = input;
+  return runCommand(pool, { accountId, projectId, commandId, now, commandType: 'choose_pretest', payload }, async (scope) => {
     const offer = await scope.client.query<{ choice: string | null }>('SELECT choice FROM project_pretest_offers WHERE project_id = $1 FOR UPDATE', [input.projectId]);
     if (!offer.rows[0]) return { kind: 'conflict', conflictType: 'pretest_not_offered', factId: input.projectId, message: 'Il pretest è disponibile dopo l’approvazione della roadmap.' };
     const running = await runningRun(scope.client, input.projectId);
@@ -317,21 +295,27 @@ export async function choosePretest(pool: Pool, input: { accountId: string; proj
     }
     if (input.choice === 'next') {
       if (running?.kind !== 'pretest') return { kind: 'conflict', conflictType: 'pretest_not_running', factId: input.projectId, message: 'Nessun pretest in corso.' };
-      return advance(scope, running, 'pretest_question_requested');
+      if (running.id !== input.runId) return pretestChanged(projectId);
+      return advance(scope, running, 'pretest_question_requested', { afterExerciseId: input.afterExerciseId });
     }
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
+    // A skip remains the original choice even after a later run. A restart always follows the latest run if there is one.
+    const previous = offer.rows[0].choice === null ? null : await latestRun(scope.client, projectId, 'pretest');
+    const predecessor = previous?.id ?? (offer.rows[0].choice === 'skip' ? 'skip' : undefined);
+    if (input.restartAfter !== predecessor) return pretestChanged(projectId);
     const blocked = await runStartConflict(scope, 'pretest');
     if (blocked) return blocked;
     if (offer.rows[0].choice === null) await scope.client.query(`UPDATE project_pretest_offers SET choice = 'start', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
     const roadmap = await approvedRoadmap(scope.client, input.projectId);
-    return advance(scope, await createRun(scope, 'pretest', null, roadmap ? pretestQuestionLimit(roadmap.proposal) : 0), 'pretest_started', true);
+    return advance(scope, await createRun(scope, 'pretest', null, roadmap ? pretestQuestionLimit(roadmap.proposal) : 0), 'pretest_started', { stopAtOffer: true });
   });
 }
 
-export async function stopPretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; now: Date }): Promise<CommandOutcome> {
-  return runCommand(pool, { ...input, commandType: 'stop_pretest', payload: {} }, async (scope) => {
+export async function stopPretest(pool: Pool, input: PretestCommand & StopPretestRequest): Promise<CommandOutcome> {
+  return runCommand(pool, { ...input, commandType: 'stop_pretest', payload: { runId: input.runId } }, async (scope) => {
     const running = await runningRun(scope.client, input.projectId);
     if (running?.kind !== 'pretest') return { kind: 'conflict', conflictType: 'pretest_not_running', factId: input.projectId, message: 'Nessun pretest in corso.' };
+    if (running.id !== input.runId) return pretestChanged(input.projectId);
     const seq = await conclude(scope.client, running, 'stopped', input.now, input.commandId);
     const receipt = completedReceipt(input, { projectId: input.projectId, runId: running.id }, seq);
     await storeCommand(scope, receipt, seq, null);
@@ -354,7 +338,7 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
     if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
     const blocked = await runStartConflict(scope, 'test_out');
     if (blocked) return blocked;
-    return advance(scope, await createRun(scope, 'test_out', input.conceptId, null), 'test_out_started', true);
+    return advance(scope, await createRun(scope, 'test_out', input.conceptId, null), 'test_out_started', { stopAtOffer: true });
   });
 }
 

@@ -246,7 +246,7 @@ describe('ISO41: isolamento dei comandi di progetto', () => {
       start_quick_review: {},
       start_review: { expectedPlanVersion: 1 },
       start_tutor: activation,
-      stop_pretest: {},
+      stop_pretest: { runId: absent() },
       stop_turn: { ...activation, turnId: absent() },
       submit_exercise_answer: { exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } },
       update_repository: {},

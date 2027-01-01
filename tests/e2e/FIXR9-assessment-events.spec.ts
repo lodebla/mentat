@@ -100,9 +100,30 @@ test('another tab follows the pretest choices and its interruption without a rel
   await expect(otherPretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 su al massimo 2 domande brevi');
   await expect.poll(async () => (await client.getProject(projectId)).pretest?.currentExerciseId).toBeTruthy();
   await expect(otherPretest.getByTestId('exercise-panel')).toBeVisible();
+  // This stop is still in transit when the other tab interrupts the same run and starts another.
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const endpoint = '**/commands/stop_pretest';
+  await other.route(endpoint, async (route) => {
+    pending.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await otherPretest.getByRole('button', { name: 'Interrompi' }).click();
+  await pending.promise;
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
   await expect(otherPretest.getByText(/^Pretest interrotto\./)).toBeVisible();
   await expect(otherPretest.getByRole('button', { name: 'Interrompi' })).toHaveCount(0);
+
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
+  const current = (await client.getProject(projectId)).pretest!;
+  const response = other.waitForResponse(endpoint);
+  release.resolve();
+  expect((await response).status()).toBe(409);
+  await expect(otherPretest.getByText('Il pretest è cambiato.', { exact: false })).toBeVisible();
+  await expect(otherPretest.getByTestId('exercise-panel')).toBeVisible();
+  expect((await client.getProject(projectId)).pretest).toMatchObject({ status: 'running', runId: current.runId, currentExerciseId: current.currentExerciseId });
   await other.close();
 });
