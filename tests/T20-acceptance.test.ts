@@ -488,8 +488,8 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     await sendTurn(client, projectId, sessionId, 'Spiegami a passi.', [[{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Seguiamo i passi.' }, artifact: steps } }]]);
     const predictBlock = await entryArtifact('Prevedi il ritardo.');
     const stepsBlock = await entryArtifact('Seguiamo i passi.');
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 });
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 });
+    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 });
+    await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 });
     expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
     expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
 
@@ -515,7 +515,10 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     expect(tutorRequests[nextTurn]).not.toContain(`Hai scelto: ${options[1]}`);
 
     // The prediction is still open here, and the choice made here does not reach the first session.
-    expect(await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 1 })).toMatchObject({ choice: 1 });
+    // Both blocks now belong to both logs. Late writes from the first presentation cannot affect this one.
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 })).rejects.toMatchObject({ status: 404 });
+    await expect(client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 })).rejects.toMatchObject({ status: 404 });
+    expect(await client.recordArtifactInteraction(projectId, { sessionId: second, commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 1 })).toMatchObject({ choice: 1 });
     expect(await entryArtifact('Prevedi di nuovo.')).toMatchObject({ choice: 1 });
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId });
     expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
@@ -543,7 +546,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === 'Passo per passo.') ?? false).toBe(true);
     const block = (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Passo per passo.')!.artifacts![0]!;
     for (let index = 0; index < 31; index += 1) {
-      await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: (index % 2) + 1 });
+      await client.recordArtifactInteraction(projectId, { sessionId, commandId: newCommandId(), artifactId: block.artifactId, step: (index % 2) + 1 });
     }
 
     const nextTurn = tutorRequests.length;

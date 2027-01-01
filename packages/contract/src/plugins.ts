@@ -4,7 +4,20 @@ import { Value } from '@sinclair/typebox/value';
 // v1: the only executable field is the source of a pure function. Authoring/inspection never evaluates it.
 const utf8 = new TextEncoder();
 const closed = { additionalProperties: false } as const;
-const id = Type.String({ pattern: '^[a-z][a-z0-9]{0,19}$' });
+const ID = '[a-z][a-z0-9]{0,19}';
+const id = Type.String({ pattern: `^${ID}$` });
+
+/** Only the host reports these outcomes. A tool can return any JSON, including an object with its own status. */
+export const LOCAL_TOOL_NAME = new RegExp(`^tool_${ID}__${ID}$`);
+export const TutorPluginCallSchema = Type.Union([
+  Type.Object({ status: Type.Literal('plugin_unavailable') }, closed),
+  Type.Object({
+    tool: Type.String({ pattern: LOCAL_TOOL_NAME.source }),
+    status: Type.Union([Type.Literal('plugin_result'), Type.Literal('plugin_timeout'), Type.Literal('plugin_invalid_output'), Type.Literal('plugin_invalid_input')]),
+  }, closed),
+]);
+export type TutorPluginCall = Static<typeof TutorPluginCallSchema>;
+
 const label = Type.String({ minLength: 1, maxLength: 80, pattern: '\\S' });
 const description = Type.String({ minLength: 1, maxLength: 480, pattern: '\\S' });
 const field = Type.Object({
@@ -42,18 +55,19 @@ export const PluginProviderListSchema = Type.Array(Type.Object({
 }, closed));
 export type PluginProviderChoice = Static<typeof PluginProviderListSchema>[number];
 
-/** Only display data, never a request to read the project, generate an asset, load code or set a stored identity. */
-const text = Type.String({ minLength: 1 });
+/** A plugin block contains only nonblank display data. PostgreSQL text and JSONB cannot store U+0000. */
+const display = Type.String({ minLength: 1, pattern: '^(?=[^\\u0000]*$)\\s*\\S' });
 export const PluginArtifactSchema = Type.Union([
-  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(Type.Object({ text }, closed), { minItems: 2, maxItems: 8 }) }, closed),
-  Type.Object({ type: Type.Literal('compare'), alternatives: Type.Array(text, { minItems: 2, maxItems: 4 }),
-    criteria: Type.Array(text, { minItems: 2, maxItems: 6 }), cells: Type.Array(Type.Array(text)) }, closed),
-  Type.Object({ type: Type.Literal('predict'), question: text, options: Type.Array(text, { minItems: 2, maxItems: 5 }),
-    reveal: Type.Object({ text }, closed) }, closed),
+  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(Type.Object({ text: display }, closed), { minItems: 2, maxItems: 8 }) }, closed),
+  Type.Object({ type: Type.Literal('compare'), alternatives: Type.Array(display, { minItems: 2, maxItems: 4 }),
+    criteria: Type.Array(display, { minItems: 2, maxItems: 6 }), cells: Type.Array(Type.Array(display)) }, closed),
+  Type.Object({ type: Type.Literal('predict'), question: display, options: Type.Array(display, { minItems: 2, maxItems: 5 }),
+    reveal: Type.Object({ text: display }, closed) }, closed),
 ]);
 export type PluginArtifact = Static<typeof PluginArtifactSchema>;
 
 /** The contribution to a draft, before identity, target and study constraints. Admission still requires the engine and Solver. */
+const text = Type.String({ minLength: 1 });
 const problem = { prompt: text, estimatedDurationSeconds: Type.Integer({ minimum: 1 }), hints: Type.Optional(Type.Array(text)) };
 const measurement = Type.Optional(Type.Union([Type.Literal('recall'), Type.Literal('application')]));
 const alternative = { id: text, text, distractorRationale: Type.Optional(text) };
@@ -80,8 +94,9 @@ export function isMentatPlugin(value: unknown): value is MentatPlugin {
   if (!Value.Check(MentatPluginSchema, value)) return false;
   const { tools = [], artifacts = [], exercises = [], providers = [] } = value;
   const handlers = [...tools, ...artifacts, ...exercises];
-  return handlers.length + providers.length > 0 && [tools, artifacts, exercises, providers].every(distinct)
-    && handlers.every((member) => distinct(member.fields) && member.fields.every(({ id: key }) => !['then', 'constructor', 'prototype'].includes(key))
+  return value.name.isWellFormed() && handlers.length + providers.length > 0 && [tools, artifacts, exercises, providers].every(distinct)
+    && handlers.every((member) => member.description.isWellFormed() && member.run.isWellFormed() && distinct(member.fields)
+      && member.fields.every(({ id: key, description }) => description.isWellFormed() && !['then', 'constructor', 'prototype'].includes(key))
       && utf8.encode(member.run).length <= 32_768)
     && providers.every((entry) => distinct(entry.models));
 }

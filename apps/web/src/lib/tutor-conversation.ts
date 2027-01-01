@@ -178,6 +178,14 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolea
   }
 }
 
+/** The turn is still the one the project waits for: the learner may have moved, stopped it or lost the access meanwhile. */
+async function requireActiveTurn(pool: Pool, turnId: string): Promise<void> {
+  const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
+    JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
+    WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
+  if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
+}
+
 async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: TutorTurn, cancellation: AbortController, teachBack: IsolatedTutorTurn | undefined) {
   const pool = runtime.database.pool;
   const notebookReads: NotebookHit[] = [];
@@ -344,7 +352,12 @@ async function prepareTutorInput(runtime: WebRuntime, turnId: string, turn: Tuto
     let sentWebQuery = false;
     const historyTools = {
       ...Object.fromEntries(Object.entries(plugins?.handlers ?? {}).map(([name, handler]) =>
-        [name, (args: unknown) => recordRead(`plugin:${name}`, () => handler(args), false)])),
+        [name, async (args: unknown) => {
+          await requireActiveTurn(pool, turnId);
+          // Uses a read slot, but no source, content or reusable read is recorded.
+          internalReads++;
+          return handler(args);
+        }])),
       ...web ? { web_search: (input: unknown) => recordRead('web:risorse didattiche', async () => {
         if (sentWebQuery) return { error: 'search_limit' };
         const args = input as WebSearchArgs;
@@ -651,10 +664,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(),
       // A simulated timeout starts a question on the turn's concept, then falls silent: the interrupted reply of a real silence ceiling.
       fetch: (...args: Parameters<typeof fetch>) => (simulated ? simulatedProviderFetch(simulated, { name: 'ask', partialArguments: `{"conceptId":${JSON.stringify(turn.node_id)},"presentation":{"message":"Risposta interrotta (timeout simulato dalla vista tester)` }) : fetch)(...args), onInvocationStart: async () => {
-      const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
-        JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
-        WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
-      if (!valid.rowCount || ((turn.teach_back_entry_id || turn.example_entry_id) && await blocksStudyHelp(pool, turn.project_id, turn.session_id))) {
+      await requireActiveTurn(pool, turnId);
+      if ((turn.teach_back_entry_id || turn.example_entry_id) && await blocksStudyHelp(pool, turn.project_id, turn.session_id)) {
         throw new Error('Tutor turn was superseded.');
       }
       const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
@@ -671,7 +682,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (!agent.teachBack) partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       partialText = text;
-    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal) => {
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode, refusal, pluginStatus) => {
       clearInterval(partialSaveTimer);
       await savePartialText();
       if (partialSaveError) throw partialSaveError;
@@ -688,7 +699,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
       const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
       const trace = tutorTraceSteps({
-        message, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
+        message, pluginStatus, known: [secrets.apiKey, secrets.endpoint], ...(refusal ? { refusal } : {}),
         ...(agent.teachBack ? { teachBackConceptId: agent.teachBack.context.conceptId } : {}),
         ...(promptPending ? { prompt: describeTutorPrompt({ modelConfigId: record.modelConfigId, mode, internalReads: agent.previousInternalReads,
           context: agent.teachBack?.context ?? agent.context }) } : {}),
@@ -896,6 +907,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         : await readRephraseIntent(client, turn.session_id, turn.example_entry_id);
       if (rephrase && (action.action !== 'explain' || (!turn.example_entry_id && action.args.question))) throw new Error('Expected a rephrasing without a question.');
       let entryId: string | undefined;
+      const pluginCalls = action.pluginCalls ? JSON.stringify(action.pluginCalls) : null;
       if (action.action === 'next') {
         const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, learnerTime);
         const step = await nextStep(client, turn, action.args.reason, learnerTime, reviewAvailable);
@@ -908,9 +920,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         if (!queued.rowCount) {
           entryId = randomUUID();
           const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
-          await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids, web_resources, web_search_issue)
-            VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[],$7::jsonb,$8)`,
-          [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null]);
+          await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, citations, covered_target_ids, web_resources, web_search_issue, plugin_calls)
+            VALUES ($1,$2,$3,$4,$5,'tutor',$6,'open_node','[]'::jsonb,'{}'::text[],$7::jsonb,$8,$9::jsonb)`,
+          [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.message, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null, pluginCalls]);
         }
       } else {
         entryId = randomUUID();
@@ -944,14 +956,14 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // TUTOR12: the question is on the node its action names (a recall of a resumption: another node than the section's, D14).
         const question = 'question' in action.args && action.args.question ? action.args.question : null;
         await client.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations,
-            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back, critic_move, feedback_question_id, worked_example, example_phase)
-          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18,$19::jsonb,$20)`,
+            rephrase_of, covered_target_ids, question, question_node_id, web_resources, web_search_issue, teach_back, critic_move, feedback_question_id, worked_example, example_phase, plugin_calls)
+          VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10,$11::text[],$12,$13,$14::jsonb,$15,$16::jsonb,$17,$18,$19::jsonb,$20,$21::jsonb)`,
         [entryId, turn.session_id, turn.project_id, turnId, entrySeq, presentation.message, action.action,
           options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null,
           covered, question, question || action.action === 'ask' ? action.args.conceptId : null, action.webResources ? JSON.stringify(action.webResources) : null, action.webSearchIssue ?? null,
           turn.teach_back_entry_id ? JSON.stringify({ entryId: turn.teach_back_entry_id, role: action.args.intent, ...action.socratic }) : null,
           action.action === 'explain' ? action.args.criticMove ?? null : null, feedbackQuestionId, example ? JSON.stringify(example) : null,
-          example ? ('decision' in example ? 'challenge' : 'counterexample' in example ? 'contrast' : 'completion') : null]);
+          example ? ('decision' in example ? 'challenge' : 'counterexample' in example ? 'contrast' : 'completion') : null, pluginCalls]);
         if (action.studySuggestion && (action.action === 'explain' || action.action === 'ask' || action.action === 'artifact') && action.args.conceptId === turn.node_id) {
           await saveStudyGuidance(client, { projectId: turn.project_id, sessionId: turn.session_id, entryId, conceptId: turn.node_id, suggestion: action.studySuggestion });
         }

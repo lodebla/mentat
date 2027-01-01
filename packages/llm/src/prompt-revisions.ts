@@ -33,16 +33,16 @@ import { pluginRegistry } from './plugin-registry';
  * under `TUTOR_RULES_REVISION`.
  */
 export const ROLE_PROMPT_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
-  tutor: 'tutor-prompt-v35',
+  tutor: 'tutor-prompt-v60',
   solver: 'solver-prompt-v2',
-  exercise_generator: 'exercise-generator-prompt-v14',
-  roadmap_generator: 'roadmap-generator-prompt-v7',
+  exercise_generator: 'exercise-generator-prompt-v16',
+  roadmap_generator: 'roadmap-generator-prompt-v8',
   artifact_generator: 'artifact-generator-prompt-v6',
   continuity_summary: 'continuity-summary-prompt-v1',
 };
 
 /** The revision of the Tutor loop rules applied by the code (§10: `packages/engine/src/tutor-turn.ts` and the turn of the worker). */
-export const TUTOR_RULES_REVISION = 'tutor-rules-v8';
+export const TUTOR_RULES_REVISION = 'tutor-rules-v20';
 
 /**
  * The prompt version in the identity of every configuration saved before T25, and still in the Reviewer's: its prompt version is recorded

@@ -1,12 +1,12 @@
 'use client';
 
 import { useComposer } from './use-composer';
-import { Fragment, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { Fragment, useContext, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { questionClosed, retryMessage, TutorDraftContext, type UnsentMessage } from './tutor-drafts';
 import { UnsentMessages } from './unsent-messages';
 import { TutorFailure } from './tutor-failure';
-import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type NotebookPassage, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest } from '@mentat/contract';
+import { EXERCISE_REQUEST_MESSAGE, HINT_REQUEST_MESSAGE, isCriticFocus, type Conversation, type NotebookPassage, type ProjectSnapshot, type ProviderDisclosure, type RetryTutorRequest, type SendTutorMessageRequest, type StopTutorRequest, type TutorPluginCall } from '@mentat/contract';
 import { StudyCoachButton } from './study-coach';
 import { roleLabel, useTeachBack } from './teach-back-dialog';
 import { ArtifactLibraryButton } from './artifact-library';
@@ -41,6 +41,18 @@ function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   return btoa(binary);
+}
+
+function pluginNote(call: TutorPluginCall): string {
+  if (call.status === 'plugin_unavailable') return 'Strumento locale non disponibile. Il Tutor ha risposto senza il suo aiuto.';
+  const [plugin, tool] = call.tool.slice('tool_'.length).split('__');
+  const label = `Strumento «${tool}» (${plugin})`;
+  switch (call.status) {
+    case 'plugin_result': return `${label}: il Tutor ha ricevuto un risultato.`;
+    case 'plugin_timeout': return `${label}: tempo scaduto. Nessun risultato per questo tentativo.`;
+    case 'plugin_invalid_output': return `${label}: risultato non utilizzabile.`;
+    case 'plugin_invalid_input': return `${label}: i dati inviati non sono validi. Nessun risultato.`;
+  }
 }
 
 /** What a reading is shown as once done: a repository path, a past conversation or a node. */
@@ -148,6 +160,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
   const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
+  // A change can arrive after the server read a previous page but before we mounted its blocks.
+  // Remember it here, across both kinds of page load. Only older blocks need a separate read.
+  const [revisions, setRevisions] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const onArtifact = useEffectEvent((event: Event) => {
+    const change = (event as CustomEvent<{ projectId: string; sessionId: string; artifactId: string; seq: number }>).detail;
+    if (change.projectId !== snapshot.projectId || change.sessionId !== sessionId) return;
+    if (!loadingOlder && !loadedBefore.some((entry) => entry.artifacts?.some((block) => block.artifactId === change.artifactId))) return;
+    setRevisions((current) => new Map(current).set(change.artifactId, change.seq));
+  });
+  useEffect(() => {
+    const receive = (event: Event) => onArtifact(event);
+    window.addEventListener('mentat:older-artifact', receive);
+    return () => window.removeEventListener('mentat:older-artifact', receive);
+  }, []);
   // Use the latest server facts even for loaded history: a message asking for help also has a replyToEntryId.
   const previousQuestions = shown?.sessionId === sessionId ? shown.earlierOpenQuestions : undefined;
   const openById = useMemo(() => previousQuestions && new Map(previousQuestions.map((question) => [question.entryId, question])), [previousQuestions]);
@@ -721,9 +747,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}
       {entry.artifacts && <PrepareCodeQuestion.Provider value={away || exerciseBlocking || !sessionId ? null : prepareCodeQuestion}>
         <ArtifactSession.Provider value={entry.sessionId}>
-          <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />
+          <EntryArtifacts entry={entry} projectId={snapshot.projectId} revisions={seq < (conversation[0]?.seq ?? Infinity) ? revisions : undefined} />
         </ArtifactSession.Provider>
       </PrepareCodeQuestion.Provider>}
+      {entry.pluginCalls?.map((call, index) => <p key={index} className="tutor-note">{pluginNote(call)}</p>)}
       <WebSuggestions entry={entry} />
       <NotebookCitations entryId={entry.entryId} />
       {entry.example && sessionId && study && seq > sectionStart && !exerciseInFlight && verifyEntry !== 'assessment'

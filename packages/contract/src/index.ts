@@ -8,6 +8,7 @@ import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from 
 import { StudyActivityRecordedDataSchema } from './study-activity';
 import { NotebookChangeSchema, NotebookPassageSchema } from './notebook';
 import { ProjectWebSearchSchema, WebResourceSchema, WebSearchIssueSchema } from './web-search';
+import { TutorPluginCallSchema } from './plugins';
 import { CodeExerciseSchema } from './coding';
 import { StudyActivitySchema, StudyChangeSchema } from './study-coach';
 import { LibraryChangeSchema } from './artifact-library';
@@ -1358,7 +1359,7 @@ export const TutorTraceStepSchema = Type.Object({
   attempt: Type.Integer({ minimum: 1 }),
   /** The tool the model called (`tool_call`) or whose call the code refused (`rejected_arguments`, `code_block`). */
   tool: Type.Optional(Type.String({ minLength: 1 })),
-  /** The code of the refusal, block or correction. */
+  /** The local tool outcome or code of the refusal, block or correction. */
   reason: Type.Optional(Type.String({ minLength: 1 })),
   text: Type.Optional(Type.String()),
   /** The credential the invocation used: its kind, last four characters and link date only. */
@@ -1760,6 +1761,8 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
+    /** The chat displaying the block, not necessarily its original chat. */
+    sessionId: UuidSchema,
     /** The step reached, counted from 1. */
     step: Type.Integer({ minimum: 1, maximum: 8 }),
   }, { additionalProperties: false }),
@@ -1774,6 +1777,7 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
     artifactId: UuidSchema,
+    sessionId: UuidSchema,
     /** The option chosen in a prediction, counted from 1. The first confirmed choice is final. */
     choice: Type.Integer({ minimum: 1, maximum: 5 }),
   }, { additionalProperties: false }),
@@ -1961,6 +1965,7 @@ export const ConversationEntrySchema = Type.Object({
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
   webResources: Type.Optional(Type.Array(WebResourceSchema, { minItems: 1, maxItems: 2 })),
   webSearchIssue: Type.Optional(WebSearchIssueSchema),
+  pluginCalls: Type.Optional(Type.Array(TutorPluginCallSchema, { minItems: 1 })),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),

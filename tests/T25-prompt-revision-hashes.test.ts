@@ -77,6 +77,9 @@ import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/pro
 // CODELAB: JavaScript starter, stages, private copy and feedback only on request.
 // tutor-prompt-v31: the Teach Back line (v26-v30) and the library and plugin line (v22-v24) meet: the Tutor reads the texts of both,
 // the reduced metadata of a web search, the question to resume after a Teach Back, and the sign of an amount.
+// Local presentations: message only and distinct labels. The shared tutor-tools texts also enter the two generator hashes.
+// tutor-prompt-v60: the Tutor nodes T03-T08 and X01 meet the green line: requested forms, comment on the requested exercise, the learner's
+// own request to move, and a local tool's result told apart from the Tutor's reasoning. v36-v59 belong to branches never released.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
   tutor: { 'tutor-prompt-v1': 'be6fc16793405759', 'tutor-prompt-v2': 'e2d6b0116fb84218', 'tutor-prompt-v3': 'a19d52a765096703', 'tutor-prompt-v4': '2201bde51486bc26', 'tutor-prompt-v5': '88d9cb721a0e6e06', 'tutor-prompt-v6': 'b647d471a4249997', 'tutor-prompt-v7': 'a402c6c9f5ee615b', 'tutor-prompt-v8': 'f998d1a9c4cad5fd', 'tutor-prompt-v9': 'cf02ca394826a6af', 'tutor-prompt-v10': '04c7c8345b04844c', 'tutor-prompt-v11': '7c0c448c6533039c', 'tutor-prompt-v12': 'c4c943053c0f2970', 'tutor-prompt-v13': '95660c8bc6ef286c', 'tutor-prompt-v14': 'acef4ead9abdfcc0',
     'tutor-prompt-v15': '901fa8b9f155d529', 'tutor-prompt-v16': 'eda56f53d629a2fb', 'tutor-prompt-v17': '631ccf6f51bf1487',
@@ -103,11 +106,13 @@ const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<str
     'exercise-generator-prompt-v11': 'ab93870c757d69ed',
     'exercise-generator-prompt-v12': '991428be471d9548',
     'exercise-generator-prompt-v13': '9f3616c8c29ef302',
-    'exercise-generator-prompt-v14': 'b0db7812d3022e8b' },
+    'exercise-generator-prompt-v14': 'b0db7812d3022e8b',
+    'exercise-generator-prompt-v16': '97d5e1ae9632878b' },
   roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9', 'roadmap-generator-prompt-v2': 'da74e505ac36d584', 'roadmap-generator-prompt-v3': 'd0a8afb095f3061c', 'roadmap-generator-prompt-v4': '8735df91883cfa58',
     'roadmap-generator-prompt-v5': '08416320f598103f',
     'roadmap-generator-prompt-v6': 'fc2de56403fa123c',
-    'roadmap-generator-prompt-v7': 'f5ced8ae42ac8f5b' },
+    'roadmap-generator-prompt-v7': 'f5ced8ae42ac8f5b',
+    'roadmap-generator-prompt-v8': 'dc110791950b072e' },
   artifact_generator: { 'artifact-generator-prompt-v1': '703cc716fa89cac1', 'artifact-generator-prompt-v2': 'be16c2979d55d8f5', 'artifact-generator-prompt-v3': '291271a4170e4a0f', 'artifact-generator-prompt-v4': 'a6021e1b9a7facb2',
     'artifact-generator-prompt-v5': '65605d3ff85042ac',
     'artifact-generator-prompt-v6': '3e18629a010b4e49' },

@@ -183,6 +183,11 @@ export interface TutorToolDefinition {
   readonly refine?: (args: never) => string | undefined;
 }
 
+// Labels render as plain text: HTML collapses spaces and canonically equivalent spellings look alike.
+function visibleLabel(text: string): string {
+  return text.normalize().trim().replace(/\s+/gu, ' ');
+}
+
 function refineArtifact(args: ArtifactArgs): string | undefined {
   const { artifact } = args;
   if ('artifactId' in artifact) {
@@ -197,10 +202,14 @@ function refineArtifact(args: ArtifactArgs): string | undefined {
     if (artifact.question.trim() === '') return '/artifact/question non può essere vuota';
     const blank = artifact.options.findIndex((option) => option.trim() === '');
     if (blank !== -1) return `/artifact/options/${blank} non può essere vuota`;
-    if (new Set(artifact.options.map((option) => option.trim().toLowerCase())).size !== artifact.options.length) return '/artifact/options deve avere opzioni distinte';
+    if (new Set(artifact.options.map((option) => visibleLabel(option).toLowerCase())).size !== artifact.options.length) return '/artifact/options deve avere opzioni distinte';
     return artifact.reveal.text.trim() === '' ? '/artifact/reveal/text non può essere vuoto' : undefined;
   }
   if (artifact.type !== 'compare') return undefined;
+  for (const labels of [artifact.alternatives, artifact.criteria]) {
+    const visible = new Set(labels.map(visibleLabel));
+    if (visible.has('') || visible.size !== labels.length) return 'Usa intestazioni non vuote e distinte per le righe e le colonne del confronto.';
+  }
   const complete =
     artifact.cells.length === artifact.criteria.length &&
     artifact.cells.every((row) => row.length === artifact.alternatives.length && row.every((cell) => cell.trim() !== ''));

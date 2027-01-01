@@ -215,7 +215,7 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const attachments = await readEntryAttachments(client, messages.map((row) => row.id));
   const turns = messages.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
     'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [messages.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
-  const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources]));
+  const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources.filter((label) => !label.startsWith('plugin:'))]));
   const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? attachmentMention(attachment.name);
   const items: HistoryItem[] = rows.map((row) => {
     if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? HISTORY_TOOL_TEXTS.dontKnow : OUTCOME_LABELS[row.outcome ?? ''] ?? row.outcome };

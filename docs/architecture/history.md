@@ -100,6 +100,11 @@ Quando lo spazio è ridotto, i comandi passano sotto il campo.
 `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente.
 Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
+Se in un’altra scheda cambi passo o confermi una previsione, anche i messaggi precedenti già aperti si aggiornano, inclusi quelli ancora in caricamento.
+La scelta mostrata con il risultato è quella registrata nella chat, non una selezione provvisoria di questa scheda.
+Se la lettura fallisce, «Rileggi il risultato» non invia una nuova scelta.
+In una chat rimasta aperta in sola lettura puoi sfogliare i passi senza modificare quello salvato. Nei confronti il criterio di ogni riga resta visibile quando scorri verso le ultime alternative.
+
 Con TAUGHT il contesto del Tutor porta anche `exercises`: per ogni target del nodo se è coperto, il livello successivo, se c'è un item pronto, il livello più alto superato, l'ultimo esito e la sua origine (`targetExerciseStates`, `packages/engine/src/coverage.ts`).
 La conversazione porta `commentingExercise: true` mentre il turno di ritorno dopo l'esito di un esercizio è in corso.
 Le voci consegnate e non interrotte di `explain`, `ask` e `artifact` coprono i target dichiarati con `targetIds`; per `ask` serve la risposta confermata dello studente collegata a quella domanda nella stessa sezione della chat, in coda o consegnata (D27, `reply_to_entry_id` con `reply_confirmed`): confermata all’invio per un’opzione valida, dal verdetto del Tutor (`question_outcome`) per il testo libero, anche citato.
@@ -259,6 +264,10 @@ La nota della segnalazione è dato pedagogico; il contratto Qualità contiene so
 L'eliminazione mirata toglie anche i riferimenti allo stesso artefatto nel log di un'altra sessione dello stesso progetto.
 
 Lo stato di un blocco (passo raggiunto, previsione scelta) appartiene alla sessione in cui è mostrato (`presentation_session_id`, obbligatorio; la migrazione `0045` assegna agli eventi precedenti a T20 la sessione del loro blocco o artefatto, e l'unicità della scelta vale per blocco e sessione): un blocco riusato in un'altra sessione riparte senza scelta e senza passi, la sua previsione si può fare di nuovo, e la scelta fatta altrove non compare né nella vista né nei riepiloghi della sessione originale.
+
+In `record_artifact_interaction` invia con `step` o `choice` anche il `sessionId` del messaggio che stai guardando. Se ora è attiva un’altra chat, il server rifiuta la nuova interazione, anche se il blocco è stato riusato. Non riutilizzare il comando per la nuova chat.
+
+Quando confermi una previsione fra i messaggi precedenti, Mentat rilegge quella voce se la scelta non è già arrivata in diretta. Confronta la tua scelta con il risultato e cerca il passaggio che la conferma o la smentisce. Non è un voto. Se il salvataggio è confermato ma manca il risultato, **Rileggi il risultato** non ripete la scelta.
 
 Segnalazioni e guasti seguono la sessione di presentazione: eliminare quella sessione elimina anche la segnalazione e il suo testo, e l'artefatto sorgente torna riutilizzabile.
 È voluto: dopo l'eliminazione mirata nessun fatto derivato da quella sessione resta, nemmeno come esclusione anonima.

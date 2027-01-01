@@ -334,7 +334,7 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     expect(block).toMatchObject({ question: EXAMPLES.artifact.arguments.artifact.question, options: [...EXAMPLES.artifact.arguments.artifact.options] });
     expect(block).not.toHaveProperty('reveal');
     expect(JSON.stringify(await client.getProject(replication.projectId))).not.toContain(EXAMPLES.artifact.arguments.artifact.reveal.text);
-    await client.recordArtifactInteraction(replication.projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
+    await client.recordArtifactInteraction(replication.projectId, { sessionId: replication.sessionId, commandId: newCommandId(), artifactId: block.artifactId, choice: 2 });
     await expect.poll(async () => (await tutorEntry(replication.projectId, predictMessage))!.artifacts!.find((artifact) => artifact.type === 'predict')!.reveal?.artifacts?.[0]?.status,
       { timeout: 120_000 }).toBe('ready');
     const revealed = (await tutorEntry(replication.projectId, predictMessage))!.artifacts!.find((artifact) => artifact.type === 'predict')!;

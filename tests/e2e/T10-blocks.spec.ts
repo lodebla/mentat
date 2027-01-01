@@ -125,6 +125,14 @@ test('navigates a steps block from the keyboard, keeps the reached step after re
     await expect(table.getByRole('cell', { name: 'Bassa' })).toBeVisible();
     const region = narrowChat.getByRole('region', { name: 'Tabella di confronto' });
     expect((await region.boundingBox())!.width).toBeLessThanOrEqual(360);
+    // At the last alternative the learner must still know which criterion the value belongs to.
+    await region.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+    const viewport = (await region.boundingBox())!;
+    const criterion = (await table.getByRole('rowheader', { name: 'Latenza delle scritture' }).boundingBox())!;
+    const value = (await table.getByRole('cell', { name: 'Bassa' }).boundingBox())!;
+    expect(criterion.x).toBeGreaterThanOrEqual(viewport.x);
+    expect(value.x).toBeCloseTo(criterion.x + criterion.width, 0);
+    expect(value.x + value.width).toBeLessThanOrEqual(viewport.x + viewport.width);
     await expect(reloaded.getByRole('button', { name: 'Indietro' })).toBeVisible();
     expect((await reloaded.getByRole('button', { name: 'Indietro' }).boundingBox())!.x).toBeLessThan(360);
     await page.screenshot({ path: testInfo.outputPath('T10-mobile.png'), fullPage: true });

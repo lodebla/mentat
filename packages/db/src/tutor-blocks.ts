@@ -69,9 +69,6 @@ function controlValuesProblem(controls: readonly StoredControl[], values: Readon
   return undefined;
 }
 
-/** What the learner did with a block: reached a step, set the controls of a chart, or chose a prediction (option counted from 1). */
-export type ArtifactInteraction = { step: number; values?: undefined; choice?: undefined } | { values: Readonly<Record<string, ControlValue>>; sessionId?: string; step?: undefined; choice?: undefined } | { choice: number; step?: undefined; values?: undefined };
-
 /**
  * Records the learner's interaction as a new versioned `ArtifactEvent`: the step reached in a block, the control
  * values of an interactive chart, or the choice of a prediction. The state is the latest event; it is context for
@@ -131,15 +128,15 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
   });
 }
 
-export async function recordArtifactInteraction(pool: Pool, input: InteractionScope & (OutcomeInput | ({ commandId: string; artifactId: string } & ArtifactInteraction))): Promise<CommandOutcome> {
+export async function recordArtifactInteraction(pool: Pool, input: InteractionScope & RecordArtifactInteractionRequest): Promise<CommandOutcome> {
   if ('kind' in input) return recordDisplayOutcome(pool, input);
   const { accountId, projectId, commandId, artifactId, now } = input;
-  const payload = input.values !== undefined ? { artifactId, values: input.values, ...(input.sessionId ? { sessionId: input.sessionId } : {}) }
-    : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
+  const value = 'values' in input ? { values: input.values } : 'choice' in input ? { choice: input.choice } : { step: input.step };
+  const payload = 'sessionId' in input ? { artifactId, sessionId: input.sessionId, ...value } : { artifactId, ...value };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
     let sessionId: string;
     let event: { column: 'artifact_id' | 'chart_id'; kind: 'step_reached' | 'controls_set' | 'prediction_chosen'; value: object; contentVersion: number } | { existing: number };
-    if (input.values !== undefined) {
+    if ('values' in input) {
       // The visuals of a prediction's result are not reachable before its choice.
       const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null; content_version: number }>(
         `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls, s.content_version FROM static_artifacts s
@@ -168,28 +165,29 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
         if (problem) return { kind: 'invalid_request', message: problem };
       }
       sessionId = row.session_id;
-      event = { column: 'chart_id', kind: 'controls_set', value: { values: input.values }, contentVersion: row.content_version };
+      event = { column: 'chart_id', kind: 'controls_set', value, contentVersion: row.content_version };
     } else {
+      // A late command for a reused block must never change the active chat of a different tab.
       const block = await scope.client.query<{ session_id: string; type: string; steps: number | null; options: number | null; chosen: number | null; chosen_version: number | null }>(
         `SELECT a.id AS session_id, b.type, jsonb_array_length(b.content->'steps') AS steps, jsonb_array_length(b.content->'options') AS options,
                 (e.value->>'choice')::int AS chosen, e.version AS chosen_version
-         FROM tutor_blocks b JOIN learning_sessions a ON a.project_id=b.project_id AND a.account_id=$3 AND a.status='active'
+         FROM tutor_blocks b JOIN learning_sessions a ON a.project_id=b.project_id AND a.account_id=$3 AND a.status='active' AND a.id=$4
          LEFT JOIN artifact_events e ON e.artifact_id=b.id AND e.kind='prediction_chosen' AND e.presentation_session_id=a.id
          WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (
            SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id WHERE e.session_id=a.id AND r.block_id=b.id))
-           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report') FOR UPDATE OF b`, [artifactId, projectId, accountId]);
+           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report') FOR UPDATE OF b`, [artifactId, projectId, accountId, input.sessionId]);
       const row = block.rows[0];
       if (!row) return { kind: 'not_found' };
       sessionId = row.session_id;
-      if (input.choice !== undefined) {
+      if ('choice' in input) {
         if (row.type !== 'predict' || row.options === null) return { kind: 'invalid_request', message: 'Only a prediction records a choice.' };
         if (input.choice > row.options) return { kind: 'invalid_request', message: `The prediction has ${row.options} options.` };
         if (row.chosen !== null && row.chosen !== input.choice) return { kind: 'conflict', conflictType: 'prediction_locked', factId: artifactId, message: 'The prediction was already chosen and cannot be changed.' };
-        event = row.chosen === null ? { column: 'artifact_id', kind: 'prediction_chosen', value: { choice: input.choice }, contentVersion: ARTIFACT_CONTENT_VERSION } : { existing: row.chosen_version! };
+        event = row.chosen === null ? { column: 'artifact_id', kind: 'prediction_chosen', value, contentVersion: ARTIFACT_CONTENT_VERSION } : { existing: row.chosen_version! };
       } else {
         if (row.type !== 'steps' || row.steps === null) return { kind: 'invalid_request', message: 'Only step blocks record a reached step.' };
         if (input.step > row.steps) return { kind: 'invalid_request', message: `The block has ${row.steps} steps.` };
-        event = { column: 'artifact_id', kind: 'step_reached', value: { step: input.step }, contentVersion: ARTIFACT_CONTENT_VERSION };
+        event = { column: 'artifact_id', kind: 'step_reached', value, contentVersion: ARTIFACT_CONTENT_VERSION };
       }
     }
     let version: number;
@@ -210,8 +208,7 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
       // I23: the study activity is the learner's: the account's time (its test clock), the interaction's instants the instance's.
       await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'artifact_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { artifactId }, now: await accountNow(scope.client, accountId, now) });
     }
-    const done = input.values !== undefined ? { values: input.values } : input.choice !== undefined ? { choice: input.choice } : { step: input.step };
-    const receipt = { status: 'completed', commandId, projectId, refs, seq: appended.seq, completedAt: now.toISOString(), ...done, version };
+    const receipt = { status: 'completed', commandId, projectId, refs, seq: appended.seq, completedAt: now.toISOString(), ...value, version };
     await storeCommand(scope, receipt, appended.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });

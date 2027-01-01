@@ -1,5 +1,5 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai';
-import type { TutorTraceStep } from '@mentat/contract';
+import type { TutorPluginCall, TutorTraceStep } from '@mentat/contract';
 import { redactSecrets } from '@mentat/engine';
 import { isSpiegaMove } from './teach-back';
 
@@ -100,7 +100,7 @@ export function describeTutorPrompt(input: { modelConfigId: string; mode: string
 /**
  * The steps of one Tutor invocation as they are saved: the prompt outline (first invocation of a run), every tool the model called with
  * its structural arguments, the refusal of its arguments or the block of the code with its reason, the correction the loop sent back, and
- * the raw output reduced to its size and stop reason (with the provider's error, redacted). The prose of the model is never saved: while
+ * the raw output reduced to its size and stop reason. Provider errors can quote previous tool inputs and results verbatim. The prose of the model is never saved: while
  * the invocation runs, the trace shows the stream the learner already sees, and nothing of it once it ends. `known` are the secrets of
  * the invocation (API key, endpoint).
  */
@@ -108,6 +108,7 @@ export function tutorTraceSteps(input: {
   message: AssistantMessage;
   prompt?: string;
   teachBackConceptId?: string;
+  pluginStatus?: TutorPluginCall['status'];
   refusal?: { reason: string; corrected: boolean };
   known: readonly (string | null | undefined)[];
 }): TutorTraceRecord[] {
@@ -118,21 +119,23 @@ export function tutorTraceSteps(input: {
   const steps: TutorTraceRecord[] = [];
   if (input.prompt) steps.push({ kind: 'prompt', text: bounded(input.prompt) });
   const calls = input.message.content.filter((part) => part.type === 'toolCall');
-  let firstTool: string | undefined;
+  const toolName = (name: string) => (input.teachBackConceptId ? name !== 'explain'
+    : input.refusal?.reason === 'unknown_tool' || !/^[a-z][a-z0-9_]{0,63}$/.test(name)) ? 'unknown' : name;
   for (const call of calls) {
+    const tool = toolName(call.name);
     // Plugin authors choose the fields, including names such as `path` that have special meaning only for our own tools.
     const args = input.teachBackConceptId ? teachBackArguments(call.arguments, input.teachBackConceptId)
-      : /^(tool|artifact|exercise)_/.test(call.name) ? { redacted: 'plugin', length: JSON.stringify(call.arguments)?.length ?? 0 }
+      : tool === 'unknown' || /^(tool|artifact|exercise)_/.test(call.name)
+      ? { redacted: 'plugin', length: JSON.stringify(call.arguments)?.length ?? 0 }
       : structuralArguments(call.arguments);
-    const tool = input.teachBackConceptId && call.name !== 'explain' ? 'unknown' : call.name;
-    firstTool ??= tool;
-    steps.push({ kind: 'tool_call', tool, text: bounded(JSON.stringify(args)) });
+    steps.push({ kind: 'tool_call', tool, ...(input.pluginStatus ? { reason: input.pluginStatus } : {}), text: bounded(JSON.stringify(args)) });
   }
   if (input.refusal) {
-    steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(firstTool ? { tool: firstTool } : {}), reason: input.refusal.reason });
+    const tool = calls[0] && toolName(calls[0].name);
+    steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(tool ? { tool } : {}), reason: input.refusal.reason });
     if (input.refusal.corrected) steps.push({ kind: 'correction', reason: input.refusal.reason });
   }
   const length = input.message.content.reduce((total, part) => total + (part.type === 'text' ? part.text.length : part.type === 'toolCall' ? JSON.stringify(part.arguments ?? null).length : 0), 0);
-  steps.push({ kind: 'raw_output', reason: input.message.stopReason, text: bounded(JSON.stringify({ length, ...(input.message.errorMessage ? { error: input.message.errorMessage } : {}) })) });
+  steps.push({ kind: 'raw_output', reason: input.message.stopReason, text: bounded(JSON.stringify({ length })) });
   return steps.slice(0, TRACE_MAX_STEPS);
 }

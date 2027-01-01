@@ -223,7 +223,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
         {conversation && conversation.entries.length > 0 && <ol className="review-chat" aria-label="Conversazione del ripasso">
           {conversation.entries.map((entry) => <li key={entry.entryId} data-author={entry.author}>
             <strong>{entry.author === 'tutor' ? 'Tutor' : 'Tu'}:</strong> {entry.text}
-            {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={projectId} />}
+            {entry.artifacts && <EntryArtifacts entry={entry} projectId={projectId} />}
           </li>)}
         </ol>}
         {conversation?.status === 'responding' && <p role="status" className="tutor-typing"><span className="tutor-typing-dots" aria-hidden="true"><i /><i /><i /></span>Il Tutor sta rispondendo…</p>}
