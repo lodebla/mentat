@@ -75,6 +75,8 @@ test('una sola domanda prima del voto, anche con due schede e una ricarica', asy
     await fourth.panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
     await expect(fourth.panel.getByRole('heading', { name: 'Corretta' })).toBeVisible();
     await tutorTurnDone(client, projectId);
+    // A suggested prediction counts only once the learner makes one: these results follow another strategy.
+    await pool.query("UPDATE study_guidance SET technique='retrieval' WHERE project_id=$1", [projectId]);
     expect((await client.getPersonalDashboard({ projectId })).experience.perceivedDifficulty).toMatchObject({ sampleSize: 0, skipped: 1, uncertain: 1 });
     await page.setViewportSize({ width: 390, height: 844 });
     await chat.getByRole('button', { name: 'Metodo di studio' }).click();

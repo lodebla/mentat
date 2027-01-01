@@ -239,7 +239,9 @@ test('after «Non lo so» the pretest goes on by itself, without «Prossima doma
 test('D07: report just one missing request without a comment, then reopen it', async ({ page }) => {
   withDiagram = true;
   const id = await approvedProject('SQL D07 criterio');
+  // The page is already open: only a reload lists a project made elsewhere.
   await page.goto(`/#project-${id}`);
+  await page.reload();
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Inizia' }).click();
   await expect(pretest.getByRole('img', { name: diagram.semanticSummary })).toBeVisible();
@@ -272,6 +274,7 @@ test('D07: report just one missing request without a comment, then reopen it', a
 test('a disputed pretest answer gets a reply without opening study or counting as a second miss', async ({ page }) => {
   const id = await approvedProject('SQL R09 dubbio');
   await page.goto(`/#project-${id}`);
+  await page.reload();
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await pretest.getByRole('button', { name: 'Inizia' }).click();
   await answerWrong(pretest);

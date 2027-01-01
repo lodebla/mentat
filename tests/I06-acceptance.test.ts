@@ -254,7 +254,9 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
         learnerRequest: { status: 'none' }, observedEloRating: 1500, requestedBand: 'hard', ruleApplied: 'initial_intermediate', notes: ['difficulty_band_unavailable'],
         candidate: { itemId: 'e15-item', difficultyBand: 'intermediate' }, candidatePoolItemVersion: '1', selectedBand: 'intermediate', preparation: null,
       };
-      await database.pool.query('UPDATE exercise_administrations SET selection_decision = $2::jsonb WHERE id = $1', [exerciseId, JSON.stringify(stored)]);
+      // The question asked after the answer (D09) never changes once the exercise is shown.
+      await database.pool.query(`UPDATE exercise_administrations SET selection_decision = $2::jsonb
+        || jsonb_strip_nulls(jsonb_build_object('selfAssessment', selection_decision->'selfAssessment')) WHERE id = $1`, [exerciseId, JSON.stringify(stored)]);
       const detail = await explanationOf(id, exerciseId);
       const listed = (await client.getTesterSelections(id)).selections.find((entry) => entry.exerciseId === exerciseId)!;
       for (const explained of [detail, listed]) {
