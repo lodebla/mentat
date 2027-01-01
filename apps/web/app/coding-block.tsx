@@ -35,6 +35,7 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   const [plan, setPlan] = useState<CodingPlan>();
   const [client] = useState(() => new MentatClient());
   const panel = useRef<HTMLDialogElement>(null);
+  const leaving = useRef(false);
   const dialogTitle = useId();
   const controller = useRef<AbortController | null>(null);
   const prepare = useContext(PrepareCodeQuestion);
@@ -121,6 +122,7 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
   }
   function close() {
     // Close before React detaches the element, so the browser can restore focus to «Apri editor».
+    leaving.current = true;
     panel.current?.close();
     dismiss();
   }
@@ -147,9 +149,10 @@ function WorkspaceDialog({ block, projectId, close: dismiss }: { block: CodingBl
 
   return <dialog ref={panel} className="code-dialog" aria-labelledby={dialogTitle} onCancel={(event) => { event.preventDefault(); leave(); }}
     onClose={(event) => {
-      // An uncancelable platform close must not leave the editor mounted and inaccessible.
+      // An uncancelable platform close must not leave the editor mounted and inaccessible. Our own close can arrive here before
+      // React unmounts: reopening then would take the focus back from the chat.
       const panel = event.currentTarget;
-      if (panel.isConnected && !panel.open) panel.showModal();
+      if (!leaving.current && panel.isConnected && !panel.open) panel.showModal();
     }}
     onKeyDown={(event) => {
       event.stopPropagation();
