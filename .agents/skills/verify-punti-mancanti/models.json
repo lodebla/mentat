@@ -1,0 +1,37 @@
+[
+  {
+    "model": "Punti",
+    "broken": [
+      {
+        "name": "esclusione delle domande già risposte",
+        "replace": "    /\\ i \\notin answered\n",
+        "with": "",
+        "violates": "Invariant NoCopy is violated"
+      },
+      {
+        "name": "richiesta dei soli punti mancanti",
+        "replace": "item |-> last.item, ask |-> Missing]",
+        "with": "item |-> last.item, ask |-> asked[last.item]]",
+        "violates": "Invariant OnlyMissing is violated"
+      },
+      {
+        "name": "punti già riconosciuti conservati nel completamento",
+        "replace": "THEN met \\cup said ELSE said",
+        "with": "THEN said ELSE said",
+        "violates": "Invariant Kept is violated"
+      },
+      {
+        "name": "voto sui soli punti richiesti",
+        "replace": "Counted(i) == asked[i]",
+        "with": "Counted(i) == Points",
+        "violates": "Invariant Honest is violated"
+      },
+      {
+        "name": "ripasso intero dopo un completamento",
+        "replace": "THEN open.kind = \"complete\" ELSE owes",
+        "with": "THEN FALSE ELSE owes",
+        "violates": "Invariant WholeReview is violated"
+      }
+    ]
+  }
+]

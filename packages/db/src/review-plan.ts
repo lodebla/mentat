@@ -48,6 +48,9 @@ export async function readReviewBudgetSeconds(client: Queryable, accountId: stri
   return preference.rows[0] ? Number(preference.rows[0].duration_minutes) * 60 : settings.defaultBudgetSeconds;
 }
 
+/** Days between a pass reached by completing a partial answer and the review of the whole goal. */
+const COMPLETE_REVIEW_DAYS = 3;
+
 /**
  * The project's targets that may need a review now, as Fondamenta's queue reads them. Archived targets are no longer among the roadmap's
  * targets; a target engaged in an open administration or an evaluation is marked so and stays out of the queue.
@@ -105,12 +108,27 @@ export async function projectCandidates(client: Queryable, projectId: string, no
        ORDER BY p.target_id, p.target_revision, p.level, (p.status = 'pending') DESC, w.accepted_seq DESC, w.accepted_at DESC) last
      WHERE status IN ('hold', 'failed')`, [projectId],
   )).rows.map(({ key }) => key));
+  // A target passed by completing a partial answer, right after reading the solution, owes one review of the whole goal. Any later pass pays it.
+  const completed = new Map((await client.query<{ key: string; answered_at: Date }>(
+    `SELECT key, answered_at FROM (
+       SELECT DISTINCT ON (e.target_id, e.target_revision) e.target_id || E'\\x01' || e.target_revision AS key, e.answered_at, a.completes
+       FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
+       WHERE e.project_id = $1 AND e.outcome = 'pass' AND NOT e.after_clarification AND a.answer->>'kind' = 'answer'
+         AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = e.id)
+         AND NOT EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = a.assessment_run_id AND r.kind = 'pretest')
+       ORDER BY e.target_id, e.target_revision, e.answered_at DESC, e.id) last
+     WHERE completes IS NOT NULL`, [projectId],
+  )).rows.map((row) => [row.key, row.answered_at]));
   return targets.map((target): ReviewPlanCandidate => {
     const memory = memories.rows.find((row) => row.target_id === target.id && row.target_revision === target.revision)?.memory;
     const scheduled = memory?.status === 'scheduled' ? memory : null;
-    const needsVerification = learning?.projections.targets.find((entry) => entry.targetId === target.id)?.needsVerification ?? false;
+    const progress = learning?.projections.targets.find((entry) => entry.targetId === target.id);
+    const needsVerification = progress?.needsVerification ?? false;
+    const completedAt = progress?.progress === 'learned' ? completed.get(`${target.id}\u0001${target.revision}`) : undefined;
+    const completeReviewAt = completedAt && new Date(completedAt.getTime() + COMPLETE_REVIEW_DAYS * 86_400_000).toISOString();
+    const completeReviewDue = completeReviewAt !== undefined && Date.parse(completeReviewAt) <= now.getTime();
     const due = scheduled !== null && Date.parse(scheduled.dueAt) <= now.getTime();
-    const level = needsVerification ? target.requiredLevel : 2;
+    const level = needsVerification || completeReviewDue ? target.requiredLevel : 2;
     const recallOnly = due && level === 2;
     const durations = ready.rows.map(({ final_item }) => final_item)
       .filter((item) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision && item.level === level
@@ -128,8 +146,8 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       recallOnly,
       estimatedDurationSeconds: durations.length > 0 ? Math.max(...durations) : null,
       itemObtainable: !held.has(key) && !stopped.has(key),
-      dueAt: scheduled?.dueAt ?? null,
-      lastRecallAt: scheduled?.lastMemoryReviewAt ?? null,
+      dueAt: completeReviewAt && (!scheduled || Date.parse(completeReviewAt) < Date.parse(scheduled.dueAt)) ? completeReviewAt : scheduled?.dueAt ?? null,
+      lastRecallAt: scheduled?.lastMemoryReviewAt ?? completedAt?.toISOString() ?? null,
       needsVerification,
       archived: false,
       hasActiveExercise: engagement?.shown === true,

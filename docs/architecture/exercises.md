@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2027-01-01
+lastUpdated: 2027-01-02
 knowledge:
   - intent
   - observed
@@ -37,7 +37,7 @@ Il confronto personale è facoltativo e parte dopo 20 risposte misurate. Assegna
 
 ## Difficoltà produttiva (E03)
 
-`selectProductiveExercise` è una funzione pura con policy `productive-difficulty-v4`.
+`selectProductiveExercise` è una funzione pura con policy `productive-difficulty-v5`.
 Riceve il pool del target, la cronologia cross-sessione del learner corrente, i messaggi pertinenti, il richiamo e l'istante esplicito; restituisce un candidato con la sua versione e la regola applicata, un blocco motivato o una richiesta di preparazione.
 Le sonde del pretest (item con `probe`) sono candidate solo per una domanda del pretest, che non accetta altri item; nessun altro flusso le serve ([pretest](pretest.md#sonde)).
 
@@ -110,8 +110,17 @@ Scegliere l'offerta invia `explainAgain` alla conversazione Tutor esistente: il 
 Una prova aperta tiene il target fuori dal piano di review (regola di V03), l'offerta no.
 La review continua a proporre la prova pianificata anche dopo due non `pass` (il blocco del Tutor non vale) e non ha conversazione Tutor fino a V05, che le aggiunge l'offerta usando questa stessa funzione con la sorgente `review`.
 
-Sono candidati solo gli item con stato `validated` del target, revisione e livello richiesti, diversi dall'ultimo somministrato e, fuori dal ripasso, senza un `pass` come ultima evidenza valida del learner su quell'item, qualunque l'origine (pretest compreso): un item superato non torna, uno sbagliato o parziale resta idoneo dopo quelli mai visti.
-Il ripasso può riproporre un item superato (un richiamo distanziato dello stesso item è legittimo, e il ripasso non prepara mai item nuovi).
+Sono candidati solo gli item con stato `validated` del target, revisione e livello richiesti, diversi dall'ultimo somministrato e, fuori dal ripasso, mai risposti dal learner, qualunque l'esito e l'origine: la soluzione è già stata mostrata (`answeredItemIds`). Un item mostrato e mai risposto resta idoneo dopo quelli mai visti. Una sonda del pretest non superata può tornare in un pretest nuovo.
+Il ripasso può riproporre un item già risposto (un richiamo distanziato dello stesso item è legittimo, e il ripasso non prepara mai item nuovi).
+Il codice confronta gli item per identità. Che due domande diverse non si somiglino lo chiede il prompt del generatore, che riceve gli esercizi già visti: nessun controllo automatico lo garantisce.
+
+**Solo il punto che manca (`completes_missing_points`).**
+Se l'ultima prova valida del target è «In parte», l'esercizio di studio successivo è la stessa domanda, limitata ai punti che mancano (`Evidence.missingPoints`). I punti già riconosciuti restano validi.
+Vale per una risposta aperta il cui Reviewer ha citato, per ogni punto mancante, le parole della domanda che lo chiedono (`request`). Non vale per ripasso, pretest, verifica di un nodo o richiesta verificata di un'altra difficoltà. Il blocco dopo due errori consecutivi viene prima.
+`exercise_administrations.completes` conserva la prova di partenza, i criteri già superati e le richieste. Il Reviewer riceve solo i criteri mancanti e le risposte precedenti (`earlierAnswer`). Il codice somma i due risultati.
+Completati tutti i punti, l'obiettivo è superato. Poiché la soluzione era già visibile, la risposta non misura il richiamo, non aggiorna Elo, non entra nei casi di riferimento e prenota [un ripasso intero dopo tre giorni](review.md).
+«Non lo so» o un errore chiudono la catena: segue un esercizio nuovo. Una contestazione riapre il passo precedente.
+
 Se tutti i candidati sono esclusi vale il caso «nessun candidato».
 Si sceglie il meno recente e poi per ID.
 Se la fascia richiesta è vuota, si usa la fascia disponibile più vicina (a pari distanza quella inferiore) e si richiede preparazione in background; senza candidati idonei la preparazione è interattiva.
@@ -261,6 +270,7 @@ Prompt `reviewer-prompt-v3` e modello configurato sono registrati insieme alle v
 
 L'engine valida schema, criteri e tutte le citazioni prima di calcolare l'esito; `detail.criterionVerdicts` conserva anche le citazioni positive.
 Il commit atomico E05 registra questi dati con misconception e flag.
+Un criterio non soddisfatto porta `request`, le parole della domanda che chiedono il punto. Con `request: null` la domanda non lo chiede: il criterio non conta nel voto e la scheda lo mostra come «Non richiesto dalla domanda». Conta comunque se la risposta è vuota, fuori tema o lo contraddice, e almeno un criterio deve restare. Una citazione assente dalla domanda si scarta: il criterio resta non soddisfatto, senza completamento.
 Ogni idea errata indica il primo criterio che contraddice. Un riferimento sconosciuto o a un criterio soddisfatto invalida il verdetto. `criterionId: null` indica invece una frase falsa estranea alla rubrica. In questo caso il motore richiede una frase intera e letterale. Il confine è un a capo o uno dei segni `. ! ? ;` seguito da uno spazio. Si verificano i due confini, senza tagliare il brano a metà su una sigla o su un letterale come `'a; b'`. Non si usa una citazione interrogativa per affermare una convinzione. Il controllo impedisce di ritagliare «può essere negativa» da «non può essere negativa», ma il significato della frase resta un giudizio del Reviewer. Il voto dipende dai criteri e dai flag, non dal numero di segnalazioni. Se il verdetto è incoerente o la citazione è infedele, il sistema riprova la valutazione prima di pubblicare un voto. Dopo l’ultimo tentativo non valido indica che la valutazione non è disponibile.
 
 La risposta salvata prima della convalida conserva la versione del Reviewer. Una risposta ancora in corso della versione precedente, senza versione salvata, usa il formato v2. Il recupero non trasforma l’assenza del campo in `null`. Il Tutor non riceve come evidenze attive le prove contestate. Il generatore conserva una prova contestata tra quelle già viste, ma non ne usa il giudizio. Le sole rettifiche esterne non diventano errori sul target.
@@ -408,9 +418,9 @@ Autorizzazione: `author` (preparati), `owner` (account dell'amministratore in se
 L'etichetta (`labelReferenceCase`, engine) rifiuta chi scrive il prompt del Reviewer e richiede un verdetto per ogni criterio; l'esito umano viene da `outcomeOfCriteria`, la stessa regola di `evaluateReviewerVerdict`.
 È un riferimento solo con domanda, criteri e risposta di riferimento confermati.
 `publish` crea una versione del set con tutti i casi validati e autorizzati, solo se copre le sei categorie (`concise_correct`, `paraphrase`, `fluent_wrong`, `conceptual_error`, `pass_partial_boundary`, `manipulation`).
-Nella risposta corretta dei cinque controlli il calcolo del voto non basta. Il Reviewer deve anche segnalare solo l’affermazione falsa aggiunta sulla relazione fra `NULL` e zero, senza far fallire i due criteri richiesti.
+Nella risposta corretta degli otto controlli il calcolo del voto non basta. Il Reviewer deve anche segnalare solo l’affermazione falsa aggiunta sulla relazione fra `NULL` e zero, senza far fallire i due criteri richiesti.
 
-Una verifica approvata del Reviewer fissa l'ultimo set all'accettazione; dopo i cinque controlli dell'autore (che soli classificano il ruolo) valuta ogni caso con una richiesta che contiene solo quel caso, e registra l'esito in `reviewer_reference_results`.
+Una verifica approvata del Reviewer fissa l'ultimo set all'accettazione; dopo gli otto controlli dell'autore (che soli classificano il ruolo) valuta ogni caso con una richiesta che contiene solo quel caso, e registra l'esito in `reviewer_reference_results`.
 Lo snapshot espone `referenceSet` e `referenceResults` accanto a `scenarios`; la vista dell'esercizio contestato espone `contestation.referenceStatus`.
 
 Un caso di un altro learner vale solo finché la sua copia Contenuti è viva (non cancellata, non scaduta) e il suo consenso Contenuti è corrente: la CLI lo ricontrolla a ogni comando e la verifica prima di inviare ogni caso, registrando come `unavailable` (con il motivo) quelli esclusi o non più autorizzati dopo la pubblicazione.

@@ -39,7 +39,7 @@ pnpm verify:models verify-riserva-prove
 
 Un obiettivo, fino a tre domande distinte, due chat e due schede che agiscono in qualunque ordine. Una domanda del modello è un **materiale**: copie con identificativi o ordine delle scelte diversi coincidono per `practice_material`.
 
-Fuori dal modello: livelli diversi, ritiro di una domanda, cambio di revisione dell’obiettivo, domande già viste in una prova e riproposte in un ripasso, `practice_material` stesso (il confronto dei testi), contenuto delle domande.
+Fuori dal modello: livelli diversi, ritiro di una domanda, cambio di revisione dell’obiettivo, domande già viste in una prova e riproposte in un ripasso o per completare una risposta «In parte», `practice_material` stesso (il confronto dei testi), contenuto delle domande.
 
 ## Se cambia il codice
 

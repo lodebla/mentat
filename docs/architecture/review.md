@@ -1,5 +1,5 @@
 ---
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-02
 ---
 
 # Review (V03)
@@ -11,6 +11,8 @@ Contano i richiami misurati dopo almeno 24 ore dal precedente. Per la stima serv
 Una versione di un obiettivo con più formati di richiamo usa sempre lo standard e non contribuisce alla stima di un singolo formato. Non basta aver risposto in fretta o aver scelto «Facile». Le due date di un ripasso rinviato si riferiscono al calendario salvato con la scheda. Se interrompi il confronto, il Tutor non consegna un turno sperimentale ancora in corso: puoi riprovare senza partecipare.
 
 Il ricordo a 90 giorni conta i richiami tra 80 e 100 giorni. Senza prova non si presume né successo né dimenticanza. Se hai segnalato di confondere due concetti negli ultimi 30 giorni, il piano può alternarli tra i ripassi già scelti; non aggiunge domande e non cambia le priorità del rientro.
+
+**Dopo un completamento.** Un obiettivo superato completando una risposta «In parte» deve un ripasso intero dopo tre giorni, al livello richiesto (`COMPLETE_REVIEW_DAYS`). Una scadenza FSRS precedente resta valida. Un superamento successivo, non ottenuto a pezzi, estingue il debito.
 
 **Ripasso rinviato.** Solo una relazione verificata da una persona prima dell’esercizio di applicazione può spostare un ripasso. Se la prova misura direttamente il passaggio, il criterio dà informazione sul livello, non un secondo voto, richiamo o aggiornamento Elo.
 

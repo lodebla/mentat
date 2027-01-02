@@ -118,13 +118,17 @@ describe('TAUGHT: the exercises of each target in the Tutor’s context', () => 
     expect(state).toMatchObject({ highestPassedLevel: 2, nextLevel: 3, itemReady: true, lastOutcome: null });
   });
 
-  it('an item is ready as the selector serves it: a failed item comes back, the item just served and a passed item do not', () => {
+  it('an item is ready as the selector serves it: the item just served and any answered item do not come back, unless it asks only for its missing points', () => {
     const target = { id: 't1', conceptId: 'joins', revision: '1', requiredLevel: 1 as const };
     const failed = [evidence({ id: 'e1', administrationId: 'a1', poolItemId: 'failed', verdict: 'fail' })];
     const ready = (lastItemId: string | null, facts: Evidence[], itemId: string) => targetExerciseStates({ targets: [target], covered: new Set(), pretestVerifiedTargetIds: new Set(), evidence: facts, validityEvents: [], origins: new Map(), now,
       lastItemId, poolItems: [{ itemId, targetId: 't1', targetRevision: '1', level: 1 }] })[0]!.itemReady;
-    expect(ready('other', failed, 'failed')).toBe(true);
-    expect(ready('failed', failed, 'failed')).toBe(false);
+    expect(ready('other', failed, 'new')).toBe(true);
+    expect(ready('new', failed, 'new')).toBe(false);
+    expect(ready('other', failed, 'failed')).toBe(false);
+    const partial = evidence({ id: 'e1', administrationId: 'a1', poolItemId: 'partial', verdict: 'partial', level: 1,
+      missingPoints: { exerciseId: 'a1', keptCriterionIds: ['c1'], missing: [{ id: 'c2', request: 'say why' }] } });
+    expect(ready('partial', [partial], 'partial')).toBe(true);
     expect(ready('other', [evidence({ id: 'e1', poolItemId: 'passed', level: 1 }), evidence({ id: 'e2', administrationId: 'a2', poolItemId: 'x', targetId: 't9' })], 'passed')).toBe(false);
   });
 

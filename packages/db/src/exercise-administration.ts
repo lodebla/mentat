@@ -246,8 +246,10 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     const probe = pretest ? { runId: input.assessmentRunId! } : undefined;
     const targetNeedsEvidence = !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue;
     const blocked = await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level, ...(probe ? { probe } : {}) }, !input.unattended);
+    // Only an ordinary study exercise, asked for now or after its preparation, may ask the last question again for its missing points.
+    const completion = !input.testOut && input.assessmentRunId === undefined && !input.review;
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
-      ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}),
+      ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}), ...(pretest ? { pretest } : {}), ...(completion ? { completion } : {}),
       items: poolItems.rows.map(({ final_item, retired, probe }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version), ...(probe ? { probe } : {}) })), evidence, validityEvents, learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence, blockedPreparations: input.afterOutcome ? { ...blocked, interactive: false } : blocked });
@@ -388,13 +390,15 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     }
     const item = shuffleItem(decision.candidate);
     const exerciseId = randomUUID();
-    const selfAssessment = probe ? 'difficulty' : await nextQuestion(scope.client, input.projectId);
-    const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
+    const completes = decision.completes ?? null;
+    // Asked right after the solution was shown, the missing points are no fresh measure: no score to predict, no rating to update.
+    const selfAssessment = probe || completes ? 'difficulty' : await nextQuestion(scope.client, input.projectId);
+    const prediction = completes ? null : calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify({ ...recordSelection(decision), selfAssessment, claimOrigin, pretestFollowUp: input.pretestFollowUp }), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out, completes)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15, $16::jsonb)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify({ ...recordSelection(decision), selfAssessment, claimOrigin, pretestFollowUp: input.pretestFollowUp }), prediction && JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true, completes && JSON.stringify(completes)],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');

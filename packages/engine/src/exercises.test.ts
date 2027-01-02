@@ -7,6 +7,8 @@ import {
   exerciseCodeRefs,
   ExerciseItemSchema,
   ReviewerVerdictSchema,
+  missingPointsOf,
+  scoreReviewerVerdict,
   scoreClosedAnswer,
   validateExerciseItem,
 } from './index.js';
@@ -775,5 +777,42 @@ describe('evaluateReviewerVerdict', () => {
     expect(evaluate(validNegative)).toMatchObject({ status: 'scored', outcome: 'fail' });
     expect(evaluate(invalidTechnical)).toMatchObject({ status: 'invalid_verdict' });
     expect(evaluate(invalidTechnical)).not.toHaveProperty('outcome');
+  });
+});
+
+describe('what the question asks for', () => {
+  const question = 'Name the resource and say when it is held.';
+  const answer = 'The printer.';
+  const met = { id: 'c1', met: true, quote: 'The printer' };
+  const unmet = (request?: string | null) => ({ id: 'c2', met: false, quote: null, ...(request === undefined ? {} : { request }) });
+  const score = (criteria: object[], extra: { flags?: string[]; misconceptions?: object[]; kept?: string[] } = {}) => scoreReviewerVerdict(['c1', 'c2'], answer,
+    { criteria, misconceptions: extra.misconceptions ?? [], flags: extra.flags ?? [] }, { question, ...(extra.kept ? { keptCriterionIds: extra.kept } : {}) });
+
+  it('does not count a criterion it never asks for', () => {
+    expect(score([met, unmet(null)])).toMatchObject({ status: 'scored', outcome: 'pass', criteria: [{ id: 'c1', met: true }] });
+    expect(score([{ ...unmet(null), id: 'c1' }, unmet(null)])).toMatchObject({ status: 'invalid_verdict' });
+  });
+
+  it('still counts it when the answer contradicts it, is empty or is off topic', () => {
+    expect(score([met, unmet(null)], { misconceptions: [{ text: 'wrong resource', quote: 'The printer', criterionId: 'c2' }] })).toMatchObject({ outcome: 'partial' });
+    for (const flag of ['empty', 'off_topic']) expect(score([met, unmet(null)], { flags: [flag] })).toMatchObject({ outcome: 'fail', criteria: [{ id: 'c1' }, { id: 'c2', met: false }] });
+  });
+
+  it('keeps the words that ask for a missing point only when they are in the question', () => {
+    const points = (request?: string) => {
+      const result = score([met, unmet(request)]);
+      if (result.status !== 'scored') throw new Error('Not scored');
+      expect(result.outcome).toBe('partial');
+      return missingPointsOf('exercise-1', result.criteria, result.detail);
+    };
+    expect(points('say when it is held')).toEqual({ exerciseId: 'exercise-1', keptCriterionIds: ['c1'], missing: [{ id: 'c2', request: 'say when it is held' }] });
+    expect(points('say who waits for it')).toBeNull();
+    expect(points()).toBeNull();
+  });
+
+  it('adds the point of a completion to the ones already met', () => {
+    expect(score([{ id: 'c2', met: true, quote: 'The printer' }], { kept: ['c1'] })).toMatchObject({ outcome: 'pass', criteria: [{ id: 'c1', met: true }, { id: 'c2', met: true }] });
+    expect(score([unmet('say when it is held')], { kept: ['c1'] })).toMatchObject({ outcome: 'partial' });
+    expect(score([met, unmet()], { kept: ['c1'] })).toMatchObject({ status: 'invalid_verdict' });
   });
 });

@@ -537,7 +537,7 @@ async function referenceRun(context: RunContext, reference: ReferenceCaseInput):
     learnerAnswer: reference.answer,
   }), (message) => {
     const verdict = validReviewerVerdict(message);
-    const score = verdict ? scoreReviewerVerdict(reference.item.criteria.map(({ id }) => id), reference.answer, verdict) : null;
+    const score = verdict ? scoreReviewerVerdict(reference.item.criteria.map(({ id }) => id), reference.answer, verdict, { question: reference.item.prompt }) : null;
     if (!score || score.status !== 'scored') return 'Il verdetto del Reviewer non è valido per il caso di riferimento.';
     reviewerOutcome = score.outcome;
     return score.outcome === reference.humanOutcome ? null : `Esito ${score.outcome} invece di ${reference.humanOutcome}.`;

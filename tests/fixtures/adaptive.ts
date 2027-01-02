@@ -35,6 +35,14 @@ export async function admit(db: StudyDatabase, projectId: string, targetId: stri
   return workId;
 }
 
+/** An admitted level-2 open question with these words and criteria. */
+export async function admitOpen(db: StudyDatabase, projectId: string, targetId: string, prompt: string, criteria: readonly { id: string; text: string }[]) {
+  const workId = await admit(db, projectId, targetId, 'open');
+  await db.query('UPDATE exercise_preparations SET level=2, final_item=final_item || $2::jsonb WHERE work_id=$1',
+    [workId, JSON.stringify({ level: 2, prompt, referenceAnswer: 'La stampante, occupata fino alla fine della stampa.', evaluation: { criteria } })]);
+  return workId;
+}
+
 export async function recordStudyOutcome(db: StudyDatabase, projectId: string, accountId: string,
   source: string, when: Date, kind: 'open' | 'recall', pass = true) {
   const workId = await admit(db, projectId, source, kind);

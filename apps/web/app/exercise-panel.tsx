@@ -70,12 +70,14 @@ function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
   return [];
 }
 
-/** An open answer's criteria with the reviewer's verdict: met or not, and the words of the answer that meet it. */
-function openCriteria(item: ExerciseItem, evidence: { criteria: readonly { id: string; met: boolean }[]; detail?: Record<string, unknown> | undefined }) {
+/** An open answer's criteria with the reviewer's verdict: met or not, with the words of the answer that meet it; met by an earlier answer; or never asked by the question. */
+function openCriteria(item: ExerciseItem, evidence: { criteria: readonly { id: string; met: boolean }[]; detail?: Record<string, unknown> | undefined }, kept: readonly string[]) {
   if (item.type !== 'open_short') return [];
-  return item.evaluation.criteria.map(({ id, text }) => ({
-    id, text, met: evidence.criteria.find((entry) => entry.id === id)?.met === true, quote: criterionQuote(evidence.detail, id),
-  }));
+  return item.evaluation.criteria.map(({ id, text }) => {
+    const graded = evidence.criteria.find((entry) => entry.id === id);
+    const state = kept.includes(id) ? 'kept' as const : !graded ? 'not_asked' as const : graded.met ? 'met' as const : 'unmet' as const;
+    return { id, text, state, met: graded?.met === true, quote: criterionQuote(evidence.detail, id) };
+  });
 }
 
 /** The draft kept by «La domanda non è chiara»: open text as is, closed selections as JSON. */
@@ -243,8 +245,8 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   // «Non lo so» was never sent to the reviewer: no verdicts to show, only the reference answer.
-  const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence) : [];
-  const unmet = contesting ? criteria.filter((criterion) => !criterion.met) : [];
+  const criteria = exercise.phase === 'evaluated' && solution && exercise.answer.kind === 'answer' ? openCriteria(solution, exercise.evidence, exercise.completes?.keptCriterionIds ?? []) : [];
+  const unmet = contesting ? criteria.filter((criterion) => criterion.state === 'unmet') : [];
   const reported = exercise.phase === 'evaluated' ? exercise.contestation?.unrequestedCriterionIds : undefined;
   const focus = exerciseFocus(exercise);
   const focusId = focus?.kind === 'criterion' ? focus.criterionId : focus?.kind === 'extra' ? focus.optionId : undefined;
@@ -264,6 +266,11 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.phase === 'awaiting_answer' && <>
       <p className="exercise-meta"><span className="badge"><Icon name="clock" />Circa {item.estimatedDurationSeconds} secondi</span> <span>Durante la prova il Tutor non fornisce aiuti.</span></p>
+      {exercise.completes && <div className="exercise-completes" data-testid="exercise-completes">
+        <p><strong>{exercise.completes.requests.length === 1 ? 'Ti manca solo questo punto:' : 'Ti mancano solo questi punti:'}</strong></p>
+        <ul>{exercise.completes.requests.map((request, index) => <li key={index}>«<InlineMarkdown text={request} />»</li>)}</ul>
+        <p className="muted">{exercise.completes.keptCriterionIds.length === 1 ? 'L’altro punto resta valido: non ripeterlo.' : 'Gli altri punti restano validi: non ripeterli.'}</p>
+      </div>}
       {materials}
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
@@ -342,9 +349,11 @@ export function ExercisePanel({ exercise, client, providerBusy, showQuestion = f
           {solution && solutionLines(solution).map((line) => <p key={line.id} className="exercise-answer-line" data-solution="">Soluzione: <InlineMarkdown text={line.text} />{line.id === focusId && marker}</p>)}
           {criteria.length > 0 && <ul className="exercise-criteria" aria-label="Criteri di valutazione">{criteria.map((criterion) => {
             const disputed = reported?.includes(criterion.id);
-            return <li key={criterion.id} data-met={disputed ? undefined : criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
-              <Icon name={disputed ? 'info' : criterion.met ? 'check' : 'x'} />
-              <span>{disputed ? <strong>Segnalato come non richiesto: </strong> : <span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span>}<InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
+            const neutral = disputed || criterion.state === 'not_asked';
+            return <li key={criterion.id} data-met={neutral ? undefined : criterion.met} data-testid={`exercise-criterion-${criterion.id}`}>
+              <Icon name={neutral ? 'info' : criterion.met ? 'check' : 'x'} />
+              <span>{disputed ? <strong>Segnalato come non richiesto: </strong> : criterion.state === 'not_asked' ? <strong>Non richiesto dalla domanda, non conta: </strong>
+                : criterion.state === 'kept' ? <strong>Già superato: </strong> : <span className="visually-hidden">{criterion.met ? 'Soddisfatto: ' : 'Non soddisfatto: '}</span>}<InlineMarkdown text={criterion.text} />{criterion.id === focusId && marker}
                 {criterion.quote && <span className="exercise-criterion-quote">Nella tua risposta: «{criterion.quote}»</span>}</span>
             </li>;
           })}</ul>}

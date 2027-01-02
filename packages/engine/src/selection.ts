@@ -1,10 +1,10 @@
 import { hasPersistentError, validEvidence, validTrials } from './explain-again';
 import { normalizeCitation } from './exercises';
-import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
+import type { ExerciseDifficultyBand, ExerciseItem, MissingPoints } from './exercises';
 import { feedsLearning, isTrial, type Evidence, type EvidenceValidityEvent } from './evidence';
 import type { MemorySnapshot } from './progress';
 
-export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v4';
+export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v5';
 
 export interface StudyLevelInput {
   readonly targetId: string;
@@ -37,6 +37,24 @@ export function passedItemIds(input: Pick<ExerciseSelectionInput, 'evidence' | '
     if (isTrial(evidence)) latest.set(evidence.poolItemId, evidence);
   }
   return new Set([...latest.values()].filter((evidence) => evidence.verdict === 'pass').map((evidence) => evidence.poolItemId));
+}
+
+/**
+ * The items a study exercise never serves again: every one the learner answered, whatever the outcome, since its solution was shown. Of a
+ * pretest only the passed probes: a new run may ask the others again.
+ */
+function spentItemIds(input: ExerciseSelectionInput): Set<string> {
+  if (input.source === 'review') return new Set();
+  return input.pretest ? passedItemIds(input) : answeredItemIds(input.evidence);
+}
+
+export function answeredItemIds(evidence: readonly Evidence[]): Set<string> {
+  return new Set(evidence.filter((fact) => isTrial(fact) && fact.verdict !== 'technical_failure').map(({ poolItemId }) => poolItemId));
+}
+
+/** The points to ask again after the target's latest valid trial, when it was answered «In parte». */
+export function pointsToComplete(latest: Evidence | undefined): MissingPoints | undefined {
+  return latest?.verdict === 'partial' ? latest.missingPoints : undefined;
 }
 
 export type LearnerRequestKind = 'more_challenge' | 'consolidate' | 'less_load';
@@ -96,6 +114,8 @@ export interface ExerciseSelectionInput {
   readonly maxDurationSeconds?: number;
   /** A pretest question: only probes are candidates, and a target with no valid trial starts from the easy band instead of the intermediate one. */
   readonly pretest?: boolean;
+  /** An ordinary study exercise: after an answer «In parte» it asks only for the missing points of the same question. */
+  readonly completion?: boolean;
 }
 
 export type ExerciseSelectionNote =
@@ -129,7 +149,8 @@ export type SelectionRule =
   | 'non_pass_keeps_band'
   | 'persistent_error_blocked'
   | 'persistent_error_after_help_keeps_band'
-  | 'history_item_missing';
+  | 'history_item_missing'
+  | 'completes_missing_points';
 
 export type ExerciseSelectionRequestDecision =
   | { readonly status: 'none' }
@@ -170,6 +191,8 @@ export type ExerciseSelectionResult = ExerciseSelectionDecision & (
       readonly candidate: ExerciseItem;
       readonly candidatePoolItemVersion: string;
       readonly selectedBand: ExerciseDifficultyBand;
+      /** The same question again, only for the points its last answer missed. */
+      readonly completes?: MissingPoints;
       readonly preparation: {
         readonly targetId: string;
         readonly targetRevision: string;
@@ -322,6 +345,26 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     };
   }
 
+  const missingPoints = input.completion && request.status !== 'verified' ? pointsToComplete(latest) : undefined;
+  if (missingPoints && latestItem && latestItem.item.status === 'validated') {
+    if (persistentErrorGate) notes.push('persistent_error_cleared_by_help');
+    return {
+      status: 'selected',
+      ...audit,
+      requestedBand: baseBand,
+      availability: 'requested_band',
+      ruleApplied: 'completes_missing_points',
+      notes,
+      baseBand,
+      persistentError,
+      candidate: latestItem.item,
+      candidatePoolItemVersion: latestItem.poolItemVersion,
+      selectedBand: baseBand,
+      completes: missingPoints,
+      preparation: null,
+    };
+  }
+
   let requestedBand: ExerciseDifficultyBand;
   let ruleApplied: SelectionRule;
   if (request.status === 'verified') {
@@ -353,15 +396,15 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   const reviewDue = hasMeasuredRecall && Date.parse(memory.dueAt) <= input.now.getTime();
   if (reviewDue && input.level !== 2) notes.push('recall_due_ignored_for_level');
 
-  // A passed item does not come back, whatever administered it; a review may ask it again: a spaced recall of the same item is legitimate.
-  const passed = input.source === 'review' ? new Set<string>() : passedItemIds(input);
+  // An answered item does not come back, whatever administered it; a review may ask it again: a spaced recall of the same item is legitimate.
+  const spent = spentItemIds(input);
   let candidates = input.items.filter(({ item, probe }) =>
     item.knowledgeTarget === input.targetId &&
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level &&
     item.status === 'validated' &&
     item.itemId !== input.lastExercise?.itemId &&
-    !passed.has(item.itemId) &&
+    !spent.has(item.itemId) &&
     (probe === true) === (input.pretest === true) &&
     (input.maxDurationSeconds === undefined || item.estimatedDurationSeconds <= input.maxDurationSeconds),
   );
@@ -478,5 +521,6 @@ export function recordSelection(result: Extract<ExerciseSelectionResult, { statu
   const decision: Record<string, unknown> = { ...rest };
   delete decision.status;
   delete decision.preparation;
+  delete decision.completes;
   return { ...(decision as unknown as ExerciseSelectionDecision), candidateItemId: candidate.itemId, candidatePoolItemVersion, selectedBand };
 }

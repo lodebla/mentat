@@ -1,5 +1,5 @@
 import { compareTrials, validEvidence } from './explain-again';
-import { passedItemIds, studyExerciseLevel } from './selection';
+import { answeredItemIds, pointsToComplete, studyExerciseLevel } from './selection';
 import { normalizeCitation } from './exercises';
 import { feedsLearning, isTrial, type Evidence, type EvidenceValidityEvent } from './evidence';
 import type { PretestOrientation } from './progress';
@@ -111,7 +111,7 @@ export function targetExerciseStates(input: Pick<CoverageInput, 'evidence' | 'va
   readonly lastItemId: string | null;
 }): TargetExerciseState[] {
   const valid = validEvidence(input);
-  const passedItems = passedItemIds(input);
+  const answeredItems = answeredItemIds(input.evidence);
   const time = input.now.getTime();
   return input.targets.map((target) => {
     const nextLevel = studyExerciseLevel({ targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel, evidence: input.evidence,
@@ -119,10 +119,11 @@ export function targetExerciseStates(input: Pick<CoverageInput, 'evidence' | 'va
     const passed = valid.filter((evidence) => feedsLearning(evidence) && evidence.targetId === target.id && evidence.targetRevision === target.revision && evidence.verdict === 'pass').map((evidence) => evidence.level);
     const last = input.evidence.filter((evidence) => isTrial(evidence) && evidence.targetId === target.id && Date.parse(evidence.answeredAt) <= time)
       .reduce<Evidence | undefined>((latest, evidence) => !latest || compareTrials(evidence, latest) > 0 ? evidence : latest, undefined);
+    const latest = valid.filter((evidence) => isTrial(evidence) && feedsLearning(evidence) && evidence.targetId === target.id && evidence.targetRevision === target.revision && evidence.level === nextLevel).at(-1);
     return {
       targetId: target.id, covered: input.covered.has(target.id), nextLevel,
       itemReady: input.poolItems.some((item) => item.targetId === target.id && item.targetRevision === target.revision && item.level === nextLevel
-        && item.itemId !== input.lastItemId && !passedItems.has(item.itemId)),
+        && (item.itemId === latest?.poolItemId && pointsToComplete(latest) !== undefined || item.itemId !== input.lastItemId && !answeredItems.has(item.itemId))),
       highestPassedLevel: passed.length ? Math.max(...passed) as 1 | 2 | 3 : null,
       lastOutcome: last ? { outcome: last.verdict, level: last.level, origin: input.origins.get(last.administrationId) ?? 'study', answeredAt: last.answeredAt } : null,
     };

@@ -115,7 +115,8 @@ export async function bindStudyCredits(db: PoolClient, input: { projectId: strin
        AND a.answer->>'kind'='answer' AND NOT COALESCE(e.detail->'flags' ?| ARRAY['empty','off_topic'],false)
        AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id'=l.target_id AND t->>'revision'=l.target_revision)
        AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id'=e.target_id AND t->>'revision'=e.target_revision)
-       AND ((l.criterion_id IS NOT NULL AND c.value->>'met' IS NOT NULL) OR (l.criterion_id IS NULL AND e.outcome='pass' AND l.probability>0.9))`,
+       AND ((l.criterion_id IS NOT NULL AND c.value->>'met' IS NOT NULL AND NOT COALESCE(a.completes->'keptCriterionIds' ? l.criterion_id,false))
+         OR (l.criterion_id IS NULL AND a.completes IS NULL AND e.outcome='pass' AND l.probability>0.9))`,
   [input.projectId,input.evidenceId]);
   for (const link of links.rows) await db.query('INSERT INTO study_credits (id,evidence_id,work_id,target_id,met) VALUES ($1,$2,$3,$4,$5)',
     [randomUUID(),input.evidenceId,link.work_id,link.target_id,link.met]);

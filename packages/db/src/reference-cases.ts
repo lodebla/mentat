@@ -77,6 +77,8 @@ const EXCLUSION = `CASE
   WHEN a.is_test THEN 'test_account'
   WHEN v.after_clarification OR EXISTS (SELECT 1 FROM exercise_clarifications q WHERE q.exercise_id = x.id) THEN 'clarification'
   WHEN r.reason IN ('manual', 'revision_changed', 'source_archived') THEN r.reason
+  -- A completion was graded on its missing criteria only, read with the earlier answer: alone it is no case of the whole item.
+  WHEN x.completes IS NOT NULL THEN 'not_reviewer_graded'
   WHEN x.item->>'type' IS DISTINCT FROM 'open_short' OR x.answer->>'kind' IS DISTINCT FROM 'answer' THEN 'not_reviewer_graded'
   WHEN COALESCE((SELECT l.transition FROM object_lifecycle_events l
                  WHERE l.project_id = x.project_id AND l.object_type = 'project' AND l.object_id = x.project_id::text

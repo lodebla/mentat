@@ -437,9 +437,9 @@ describe('selectProductiveExercise', () => {
     expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'available' } });
   });
 
-  it('chooses the least recently used item and breaks equal recency by ID', () => {
+  it('reviews the least recently used item and breaks equal recency by ID', () => {
     const result = selectProductiveExercise(input({
-      source: 'code_selected',
+      source: 'review',
       items: [
         item('z-recent', 'intermediate'),
         item('b-tie', 'intermediate'),
@@ -758,19 +758,21 @@ describe('passed items', () => {
     expect(selectProductiveExercise(ask)).toMatchObject({ status: 'selected', candidate: { itemId: 'fresh' }, recentEvidenceIds: [] });
   });
 
-  it('keeps a partial item available even when a linked pass would sort last', () => {
+  it('reads the last trial, not a linked pass that would sort last', () => {
     const source = evidence({ id: 'a', level: 3 });
     const linked = evidence({ id: 'z', targetId: 'side', administrationType: 'linked_criterion', verdict: 'pass' });
     const task = item('old-item', 'intermediate');
-    const result = selectProductiveExercise(input({ level: 3, items: [{ ...task, item: { ...task.item, level: 3 } }],
+    const fresh = item('fresh', 'intermediate');
+    const result = selectProductiveExercise(input({ level: 3, items: [task, fresh].map((entry) => ({ ...entry, item: { ...entry.item, level: 3 as const } })),
       evidence: [linked, source], source: 'code_selected' }));
-    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'old-item' }, recentEvidenceIds: ['a'] });
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'fresh' }, recentEvidenceIds: ['a'] });
   });
 
-  it('never come back: the latest valid evidence of an item being a pass excludes it, whatever administered it', () => {
+  it('never come back, whatever the outcome and whatever administered them; one shown without an answer may', () => {
     const result = selectProductiveExercise(input({
       source: 'code_selected',
-      items: [item('passed-pretest', 'intermediate'), item('passed-study', 'intermediate'), item('failed', 'intermediate')],
+      items: [item('passed-pretest', 'intermediate'), item('passed-study', 'intermediate'), item('failed', 'intermediate'), item('shown', 'intermediate')],
+      seenItemIds: ['passed-pretest', 'passed-study', 'failed', 'shown'],
       evidence: [
         evidence({ id: 'e1', poolItemId: 'passed-pretest', verdict: 'pass', sequence: 1 }),
         evidence({ id: 'e2', poolItemId: 'passed-study', verdict: 'fail', sequence: 2 }),
@@ -778,18 +780,7 @@ describe('passed items', () => {
         evidence({ id: 'e4', poolItemId: 'failed', verdict: 'fail', sequence: 4 }),
       ],
     }));
-    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'failed' } });
-  });
-
-  it('come back once a later valid evidence is not a pass, after the unseen ones', () => {
-    const history = [
-      evidence({ id: 'e1', poolItemId: 'retried', verdict: 'pass', sequence: 1 }),
-      evidence({ id: 'e2', poolItemId: 'retried', verdict: 'partial', sequence: 2 }),
-    ];
-    expect(selectProductiveExercise(input({ source: 'code_selected', items: [item('retried', 'intermediate'), item('unseen', 'intermediate')], evidence: history })))
-      .toMatchObject({ status: 'selected', candidate: { itemId: 'unseen' } });
-    expect(selectProductiveExercise(input({ source: 'code_selected', items: [item('retried', 'intermediate')], evidence: history })))
-      .toMatchObject({ status: 'selected', candidate: { itemId: 'retried' } });
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'shown' } });
   });
 
   it('leave the request as one with no candidate when every candidate was passed', () => {
@@ -801,14 +792,22 @@ describe('passed items', () => {
     expect(result).toMatchObject({ status: 'preparation_required', reason: 'no_eligible_item' });
   });
 
-  it('are not excluded by a pass that is no longer valid', () => {
-    const result = selectProductiveExercise(input({
-      source: 'code_selected',
-      items: [item('contested', 'intermediate')],
-      evidence: [evidence({ id: 'e1', poolItemId: 'contested', verdict: 'pass' })],
-      validityEvents: [{ eventId: 'v1', evidenceId: 'e1', sequence: 9, occurredAt: '2026-11-11T13:00:00.000Z', type: 'contested', reason: 'learner' }],
-    }));
-    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'contested' } });
+  it.each(['pass', 'partial', 'fail', 'dont_know'] as const)('are never offered as a copy after %s: a new one is asked for, or the block is said', (verdict) => {
+    const done = { source: 'code_selected' as const, items: [item('done', 'intermediate')], evidence: [evidence({ id: 'e1', poolItemId: 'done', verdict })] };
+    expect(selectProductiveExercise(input(done))).toMatchObject({ status: 'preparation_required', preparation: { priority: 'interactive' } });
+    expect(selectProductiveExercise(input({ ...done, blockedPreparations: { interactive: true, bands: [] } }))).toMatchObject({ status: 'blocked', reason: 'verification_unavailable' });
+    // A contested grade takes the evidence out of the estimates, not the solution out of the learner's memory.
+    expect(selectProductiveExercise(input({ ...done,
+      validityEvents: [{ eventId: 'v1', evidenceId: 'e1', sequence: 9, occurredAt: '2026-11-11T13:00:00.000Z', type: 'contested', reason: 'learner' }] })))
+      .toMatchObject({ status: 'preparation_required' });
+  });
+
+  it('serve a pretest probe again when it was not passed', () => {
+    const probe = { ...item('probe', 'easy'), probe: true };
+    const ask = (verdict: Evidence['verdict']) => selectProductiveExercise(input({ source: 'code_selected', pretest: true, items: [probe],
+      evidence: [evidence({ poolItemId: 'probe', verdict, administrationType: 'pretest' })] }));
+    expect(ask('fail')).toMatchObject({ status: 'selected', candidate: { itemId: 'probe' } });
+    expect(ask('pass')).toMatchObject({ status: 'preparation_required' });
   });
 
   it('stay eligible for a review: a spaced recall of the same item is legitimate', () => {
@@ -818,5 +817,33 @@ describe('passed items', () => {
       evidence: [evidence({ id: 'e1', poolItemId: 'passed', verdict: 'pass' })],
     }));
     expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'passed' } });
+  });
+});
+
+describe('an answer «In parte»', () => {
+  const missingPoints = { exerciseId: 'exercise-1', keptCriterionIds: ['c1'], missing: [{ id: 'c2', request: 'the selected idea' }] };
+  const partial = evidence({ poolItemId: 'old', missingPoints });
+  const ask = (overrides: Partial<ExerciseSelectionInput> = {}) => selectProductiveExercise(input({
+    completion: true, items: [item('old', 'intermediate'), item('fresh', 'intermediate')], evidence: [partial], lastExercise: { itemId: 'old', sequence: 2 }, ...overrides }));
+
+  it('is completed with the same question, only for its missing points, even right after it', () => {
+    expect(ask()).toMatchObject({ status: 'selected', candidate: { itemId: 'old' }, completes: missingPoints, ruleApplied: 'completes_missing_points', preparation: null });
+  });
+
+  it('gives a new exercise when nothing precise is missing, or the learner moved on', () => {
+    const fresh = { status: 'selected', candidate: { itemId: 'fresh' } };
+    const plain = evidence({ poolItemId: 'old' });
+    expect(ask({ evidence: [plain] })).toMatchObject(fresh);
+    expect(ask({ completion: false })).toMatchObject(fresh);
+    expect(ask({ items: [item('old', 'intermediate', { status: 'retired' }), item('fresh', 'intermediate')] })).toMatchObject(fresh);
+    expect(ask({ validityEvents: [{ eventId: 'v1', evidenceId: 'e1', sequence: 9, occurredAt: '2026-11-11T13:00:00.000Z', type: 'contested', reason: 'learner' }] })).toMatchObject(fresh);
+    expect(ask({ source: 'code_selected', evidence: [partial, evidence({ id: 'e2', poolItemId: 'old', verdict: 'dont_know', sequence: 3 })] })).toMatchObject(fresh);
+    expect(ask({ learnerRequest: { kind: 'less_load', quote: 'something else' }, learnerMessages: [{ role: 'learner', content: 'Give me something else', sequence: 3 }] })).toMatchObject(fresh);
+  });
+
+  it('waits for an explanation after two misses in a row, like any other exercise of the Tutor', () => {
+    const again = evidence({ id: 'e2', administrationId: 'exercise-2', poolItemId: 'old', sequence: 3, missingPoints });
+    expect(ask({ evidence: [partial, again] })).toMatchObject({ status: 'blocked', reason: 'persistent_error' });
+    expect(ask({ evidence: [partial, again], helpSinceEvidence: [{ targetId: 'target-1', kind: 'explain', afterEvidenceId: 'e2' }] })).toMatchObject({ status: 'selected', completes: missingPoints });
   });
 });

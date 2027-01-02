@@ -150,6 +150,8 @@ export {
   convertCriteriaToOutcome,
   countCorrectOptions,
   evaluateReviewerVerdict,
+  missingPointsOf,
+  type MissingPoints,
   normalizeCitation,
   outcomeOfCriteria,
   scoreClosedAnswer,

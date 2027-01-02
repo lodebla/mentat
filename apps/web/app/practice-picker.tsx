@@ -52,7 +52,7 @@ export function PracticePicker({ snapshot, practice, topic, question, close, onS
         <h3 ref={heading} tabIndex={-1}>{goals.some((g) => g.targetId !== selected.targetId && g.statement === selected.statement) && `Obiettivo ${selected.number} · `}{selected.statement}</h3>
         {question && <p>La scelta non risponde alla domanda del Tutor.</p>}
         {selected.latest?.exclusion === null && selected.latest.outcome === 'partial' &&
-          <p>La risposta precedente era parziale. Quale passaggio mancava?</p>}
+          <p>{selected.completes ? 'La risposta precedente era parziale. La prova chiede solo i punti che mancano.' : 'La risposta precedente era parziale. Quale passaggio mancava?'}</p>}
         {selected.latest?.exclusion === null && selected.latest.outcome === 'dont_know' &&
           <p>L’ultima volta hai risposto «Non lo so». Da quale indizio puoi partire?</p>}
         <div className="practice-path">
@@ -68,7 +68,7 @@ export function PracticePicker({ snapshot, practice, topic, question, close, onS
           {selected.covered && selected.state === 'unavailable'
             ? <p>La prova non è pronta. Puoi prepararla di nuovo in «Mappa ed esercizi».</p>
             : <button type="button" className="secondary" disabled={locked} onClick={() => begin(selected.covered ? 'trial' : 'known')}>
-              {selected.covered ? 'Inizia la prova valutata' : 'Lo so già, inizia la prova valutata'}
+              {selected.completes ? 'Completa la risposta' : selected.covered ? 'Inizia la prova valutata' : 'Lo so già, inizia la prova valutata'}
             </button>}
         </div>
       </> : <>

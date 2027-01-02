@@ -110,7 +110,7 @@ function reviewerResult(job: EvaluationJob, message: unknown, modelConfigId: str
   if (answer.kind !== 'answer' || typeof answer.response.text !== 'string') return null;
   const savedVersion = record(message)?.reviewerVersion;
   const reviewerVersion = typeof savedVersion === 'string' ? savedVersion : reviewerVersionOf(UNSTAMPED_REVIEWER_PROMPT_VERSION, modelConfigId);
-  const evaluated = evaluateReviewerVerdict(job.item, answer.response.text, verdictArguments(message), reviewerVersion);
+  const evaluated = evaluateReviewerVerdict(job.item, answer.response.text, verdictArguments(message), reviewerVersion, job.completes?.keptCriterionIds);
   if (evaluated.status !== 'scored') return null;
   return {
     outcome: evaluated.outcome,
@@ -227,8 +227,9 @@ async function runReviewerCycle(
     target: job.targetStatement,
     prompt: reviewerExercisePrompt(item),
     referenceAnswer: item.referenceAnswer,
-    criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
+    criteria: item.evaluation.criteria.filter(({ id }) => !job.completes?.keptCriterionIds.includes(id)).map(({ id, text }) => ({ id, text })),
     learnerAnswer,
+    ...(job.completes?.earlierAnswers.length ? { earlierAnswer: job.completes.earlierAnswers.join('\n\n') } : {}),
   });
   let consecutiveRejections = job.consecutiveRejections;
   let waitedMs = job.waitedMs;

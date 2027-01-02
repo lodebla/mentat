@@ -181,6 +181,12 @@ const exerciseCommon = {
   version: Type.Integer({ minimum: 1 }),
   /** The sequence of the event that administered it: where the exercise stands among the entries of the conversation. Absent in that very event. */
   administeredSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** The same question asked again after an answer «In parte», only for the points it missed (`requests`, in the words of the question); the others stay met. */
+  completes: Type.Optional(Type.Object({
+    exerciseId: Uuid,
+    keptCriterionIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+    requests: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+  }, { additionalProperties: false })),
   /** Clarification rounds of this administration, oldest first; absent when there were none. */
   clarifications: Type.Optional(Type.Array(ExerciseClarificationViewSchema)),
 };

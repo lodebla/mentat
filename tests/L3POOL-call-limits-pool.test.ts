@@ -110,6 +110,13 @@ const verdict = (met: [boolean, boolean], quote: string, flags: string[] = []) =
   misconceptions: quote.includes('Un NULL vale sempre zero.') ? [{ text: 'equates NULL with zero', quote: 'Un NULL vale sempre zero.', criterionId: null }] : [], flags,
 });
 
+/** The verdict the author of a Reviewer scenario expects. */
+const scenarioVerdict = ({ input, met, flag }: (typeof REVIEWER_SCENARIOS)[number]) => ({
+  ...verdict([false, false], input.learnerAnswer, flag ? [flag] : []),
+  criteria: input.criteria.map(({ id }) => met[id] ? { id, met: true, quote: input.learnerAnswer }
+    : { id, met: false, quote: null, request: met[id] === null ? null : input.prompt }),
+});
+
 /** Waits for a fact of the worker, also in a hook, where `expect.poll` is not available: up to 60 s, every 100 ms. */
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string): Promise<T> {
   for (let tries = 0; tries < 600; tries++) {
@@ -161,7 +168,7 @@ describe('L3POOL: limits of a provider call and order of the pool', () => {
         if (input.model === 'reviewer') {
           // The author's checks are answered as the author expects, so that the reference case runs.
           const scenario = REVIEWER_SCENARIOS.find((entry) => body.includes(JSON.stringify(entry.input.learnerAnswer).slice(1, -1)));
-          if (scenario) { answer(response, input.model, name, verdict([scenario.met.c1!, scenario.met.c2!], scenario.input.learnerAnswer, scenario.flag ? [scenario.flag] : [])); return; }
+          if (scenario) { answer(response, input.model, name, scenarioVerdict(scenario)); return; }
           const index = hangs.findIndex((hang) => hang.call === 'reviewer');
           if (index >= 0 && body.includes(REFERENCE_MARKER)) { const [hang] = hangs.splice(index, 1); hangOn(response, input.model, name, hang!.kind); return; }
           answer(response, input.model, name, verdict([true, true], REFERENCE_MARKER));

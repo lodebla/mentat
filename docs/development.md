@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-02
 knowledge:
   - intent
   - observed
@@ -846,6 +846,8 @@ Prima del rilascio verificare di nuovo il ruolo `exercise_generator` con `mentat
 **Nota d'aggiornamento (`tutor-prompt-v34`, `tutor-rules-v7`).** `/challenge` invia al Tutor l'identificativo del nodo, il messaggio scelto con la domanda e le eventuali opzioni, e la richiesta. Mentat confronta localmente la situazione e la decisione con il messaggio e con le altre sfide dello stesso progetto, anche in chat diverse. Il controllo verifica le citazioni dei prerequisiti e scarta le ripetizioni lessicali. Non certifica la novità del ragionamento né la correttezza della soluzione. La soluzione si apre senza una seconda chiamata al modello. Prima del rilascio ripeti `mentat models verify tutor` e controlla `mentat models gate`.
 
 **Nota d'aggiornamento (`tutor-prompt-v35`, `tutor-rules-v8`).** `/simplify` riceve soltanto il nodo, la richiesta, l'originale e i passaggi da conservare. Non riceve l'intera chat o l'elenco delle opzioni. Può produrre solo una spiegazione testuale. Prima di mostrarla Mentat controlla le condizioni italiane che riconosce, alcuni qualificatori, cifre e unità comuni. Chiede di ripetere alla lettera le condizioni riconosciute e di conservare l’ordine dei valori. Può quindi rifiutare parafrasi corrette. Se trova una differenza chiede una correzione mirata. Dopo tre scarti puoi riprovare la stessa richiesta. Il controllo non dimostra l'equivalenza del significato. Confronta la spiegazione con l'originale. La migrazione `0164_H11_simplify.sql` abilita la scelta. Prima di usare le nuove revisioni con un modello reale, ripeti la verifica del Tutor.
+
+**Nota d'aggiornamento (`reviewer-prompt-v4`, `exercise-generator-prompt-v18`).** Il Reviewer indica le parole della domanda che chiedono ogni punto mancante e riconosce un criterio mai chiesto. Il generatore deve chiedere nella domanda tutto ciò che i criteri valutano e cambiare situazione fra un esercizio e l'altro. Le risposte «In parte» valutate prima dell'aggiornamento non hanno quelle parole: segue un esercizio nuovo. Le configurazioni dei due ruoli tornano sperimentali: ripeti `mentat models verify reviewer` e `mentat models verify exercise_generator`.
 
 **Lezione breve dal Notebook (`tutor-prompt-v62`).** Seleziona un brano, scegli «Aggiungi alla lezione» e controlla i testi e il modello prima di confermare. Puoi usare fino a tre brani di fonti diverse. La richiesta invia al provider del Tutor solo i testi scelti, oltre alle istruzioni e al formato della risposta. Una nuova conferma può avere un nuovo costo, anche se la risposta precedente non è arrivata. I costi compaiono nel progetto fuori dalle sessioni. Prima del rilascio ripeti `mentat models verify` per il Tutor e controlla `mentat models gate`.
 

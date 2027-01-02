@@ -86,6 +86,7 @@ const ruleText: Record<string, (explained: SelectionExplainable) => string> = {
   easy_pass_increases_band: (e) => `L’ultima prova è stata superata e dichiarata facile: ${shifted(e, 1)}`,
   pass_keeps_band: (e) => `L’ultima prova è stata superata senza dichiararla facile: la fascia resta la stessa (${band(e.requestedBand)}).`,
   non_pass_keeps_band: (e) => `L’ultima prova non è stata superata: la fascia non scende da sola, resta ${band(e.requestedBand)}.`,
+  completes_missing_points: () => 'L’ultima risposta era giusta in parte: si chiede di nuovo la stessa domanda, solo per i punti che mancano. Gli altri restano validi.',
   learner_more_challenge: (e) => `Richiesta verificata del learner («più sfida»): ${shifted(e, 1)}`,
   learner_consolidate: (e) => `Richiesta verificata del learner («consolidare»): ${shifted(e, -1)}`,
   learner_less_load: (e) => `Richiesta verificata del learner («meno carico»): ${shifted(e, -1)}`,
@@ -138,7 +139,7 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
   steps.push({ kind: 'band', rule: decision.ruleApplied, applied: true, text: (ruleText[decision.ruleApplied] ?? ((e: SelectionExplainable) => `Regola ${e.ruleApplied}: fascia richiesta ${band(e.requestedBand)}.`))(decision) });
 
   // The fixed constraints decide which items the recall filter can see: they come first. A block before the pool was read never ran them.
-  if (decision.ruleApplied !== 'persistent_error_blocked' && decision.ruleApplied !== 'history_item_missing') {
+  if (decision.ruleApplied !== 'persistent_error_blocked' && decision.ruleApplied !== 'history_item_missing' && decision.ruleApplied !== 'completes_missing_points') {
     steps.push({ kind: 'fixed', rule: 'fixed_constraints', applied: true, text: `Vincoli fissi: solo item validati di ${decision.targetId} (revisione ${decision.targetRevision}) al livello ${decision.level}, non ritirati e diversi dall’ultimo somministrato.` });
   }
 

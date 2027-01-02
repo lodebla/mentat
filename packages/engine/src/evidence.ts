@@ -1,3 +1,5 @@
+import type { MissingPoints } from './exercises';
+
 export type EvidenceValidity = 'active' | 'contested' | 'invalidated';
 
 export type EvidenceVerdict =
@@ -33,6 +35,8 @@ export interface Evidence {
   readonly reviewerVersion: string | null;
   readonly engineVersion: string;
   readonly policyVersion: string;
+  /** Present on an answer graded «In parte» whose missing points the question asks for in words that can be shown again. */
+  readonly missingPoints?: MissingPoints;
 }
 
 /**

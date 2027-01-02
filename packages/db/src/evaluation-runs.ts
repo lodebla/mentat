@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { applyEloUpdate, deriveRecallRating, feedsLearning, type EloPrediction, type ExerciseItem } from '@mentat/engine';
+import { applyEloUpdate, deriveRecallRating, feedsLearning, type EloPrediction, type ExerciseItem, type MissingPoints } from '@mentat/engine';
 import { bindStudyCredits } from './related-criteria';
 import { scheduleAnswer } from './study-memory';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
@@ -38,6 +38,8 @@ export interface EvaluationJob {
   readonly answer: { readonly kind: 'dont_know' } | { readonly kind: 'answer'; readonly response: Record<string, unknown> };
   readonly perceivedDifficulty: 'easy' | 'effortful' | 'very_hard' | null;
   readonly answeredAt: Date;
+  /** The answer adds the points an earlier one missed: those already met, and the earlier answers, oldest first. */
+  readonly completes: { readonly keptCriterionIds: readonly string[]; readonly earlierAnswers: readonly string[] } | null;
   readonly consecutiveRejections: number;
   readonly waitedMs: number;
 }
@@ -186,8 +188,9 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
       evaluation_status: string;
       difficulty_status: string;
       perceived_difficulty: EvaluationJob['perceivedDifficulty'];
+      completes: MissingPoints | null;
     }>(
-      `SELECT item, target_statement, answer, answered_at, version, evaluation_status, difficulty_status, perceived_difficulty
+      `SELECT item, target_statement, answer, answered_at, version, evaluation_status, difficulty_status, perceived_difficulty, completes
        FROM exercise_administrations WHERE id = $1`,
       [work.exercise_id],
     );
@@ -203,6 +206,13 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
       await client.query('ROLLBACK');
       return null;
     }
+    // A point may have been completed in more than one step: each step names the one before it. An erased answer ends the chain.
+    const earlier = administration.completes ? await client.query<{ text: string | null }>(
+      `WITH RECURSIVE chain AS (
+         SELECT a.answer, a.completes, 1 AS step FROM exercise_administrations a WHERE a.id = $1 AND a.project_id = $2
+         UNION ALL
+         SELECT a.answer, a.completes, c.step + 1 FROM exercise_administrations a JOIN chain c ON a.id = (c.completes->>'exerciseId')::uuid WHERE a.project_id = $2
+       ) SELECT answer->'response'->>'text' AS text FROM chain ORDER BY step DESC`, [administration.completes.exerciseId, work.project_id]) : null;
     const token = randomUUID();
     await client.query(
       `UPDATE work_items SET status = 'running', lease_token = $2, attempt_count = attempt_count + 1,
@@ -225,6 +235,7 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
       answer: administration.answer,
       perceivedDifficulty: administration.perceived_difficulty,
       answeredAt: administration.answered_at,
+      completes: administration.completes && { keptCriterionIds: administration.completes.keptCriterionIds, earlierAnswers: earlier!.rows.flatMap(({ text }) => text ? [text] : []) },
       consecutiveRejections: run.rows[0].consecutive_rejections,
       waitedMs: run.rows[0].waited_ms,
     };
@@ -322,8 +333,9 @@ export async function commitEvaluation(
       answer: { kind: string };
       elo_prediction: EloPrediction | null;
       pretest: boolean;
+      completes: MissingPoints | null;
     }>(
-      `SELECT target_id, target_revision, snapshot_id, session_id, item, answer, elo_prediction,
+      `SELECT target_id, target_revision, snapshot_id, session_id, item, answer, elo_prediction, completes,
          EXISTS (SELECT 1 FROM assessment_runs r WHERE r.id = assessment_run_id AND r.kind = 'pretest') AS pretest
        FROM exercise_administrations WHERE id = $1`,
       [lease.exerciseId],
@@ -335,8 +347,9 @@ export async function commitEvaluation(
     const verdict = target.answer.kind === 'dont_know' ? 'dont_know' : flags.includes('empty') ? 'empty' : flags.includes('off_topic') ? 'off_topic' : result.outcome;
     // V14: the project's policy in force (under its row lock: a migration commits before or after this commit, never across it).
     const policy = await readProjectMemoryPolicy(client, lease.projectId);
-    // A pretest answer is a hint, never a memory observation (`feedsLearning`): it measures no recall, whatever its item measures.
-    const recall = deriveRecallRating({ memoryMeasurement: target.pretest ? 'none' : target.item.memoryMeasurement, verdict, ruleVersion: policy.recallRuleVersion });
+    // A pretest answer is a hint, never a memory observation (`feedsLearning`): it measures no recall, whatever its item measures. Nor does
+    // an answer that completes the one before, given with the solution just read.
+    const recall = deriveRecallRating({ memoryMeasurement: target.pretest || target.completes ? 'none' : target.item.memoryMeasurement, verdict, ruleVersion: policy.recallRuleVersion });
     // The orientation this check meets is read before the check counts: the pairing compares it with what the learner did now.
     const met = await orientationMetByCheck(client, { projectId: lease.projectId, exerciseId: lease.exerciseId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level, now });
     // An answer given after any clarification round is practice, not proof: the flag is fixed at birth.

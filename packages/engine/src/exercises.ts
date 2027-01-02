@@ -725,7 +725,11 @@ const ReviewerCriterionVerdictSchema = Type.Union([
     { additionalProperties: false },
   ),
   Type.Object(
-    { id: NonEmptyStringSchema, met: Type.Literal(false), quote: Type.Null() },
+    {
+      id: NonEmptyStringSchema, met: Type.Literal(false), quote: Type.Null(),
+      /** The words of the exercise that ask for the missing part; null when the exercise never asks for it. */
+      request: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    },
     { additionalProperties: false },
   ),
 ]);
@@ -740,7 +744,7 @@ const ReviewerFlagSchema = Type.Union([
 ]);
 export const ReviewerVerdictSchema = Type.Object(
   {
-    criteria: Type.Array(ReviewerCriterionVerdictSchema, { minItems: 2, maxItems: 4 }),
+    criteria: Type.Array(ReviewerCriterionVerdictSchema, { minItems: 1, maxItems: 4 }),
     misconceptions: Type.Array(ReviewerMisconceptionSchema),
     flags: Type.Array(ReviewerFlagSchema),
   },
@@ -805,6 +809,26 @@ export function normalizeCitation(value: string): string {
     .trim();
 }
 
+/** What a learner still has to say on an exercise answered in part: the points kept as they are, and the words of the question asking for the others. */
+export interface MissingPoints {
+  readonly exerciseId: string;
+  readonly keptCriterionIds: readonly string[];
+  readonly missing: readonly { readonly id: string; readonly request: string }[];
+}
+
+/** Null when a missing point has no words of the question behind it: nothing precise can be asked again. */
+export function missingPointsOf(exerciseId: string, criteria: readonly CriterionResult[], detail: unknown): MissingPoints | null {
+  if (!detail || typeof detail !== 'object' || !('criterionVerdicts' in detail) || !Array.isArray(detail.criterionVerdicts)) return null;
+  const verdicts: { id?: unknown; request?: unknown }[] = detail.criterionVerdicts;
+  const keptCriterionIds = criteria.filter(({ met }) => met).map(({ id }) => id);
+  const missing = criteria.filter(({ met }) => !met).flatMap(({ id }) => {
+    const request = verdicts.find((verdict) => verdict.id === id)?.request;
+    return typeof request === 'string' ? [{ id, request }] : [];
+  });
+  return keptCriterionIds.length > 0 && missing.length > 0 && keptCriterionIds.length + missing.length === criteria.length
+    ? { exerciseId, keptCriterionIds, missing } : null;
+}
+
 /** The product rule from criterion verdicts to an outcome: an empty or off-topic answer fails, otherwise the criteria decide. */
 export function outcomeOfCriteria(criteria: readonly CriterionResult[], flags: readonly ReviewerFlag[]): ExerciseScoringOutcome {
   return flags.some((flag) => flag === 'empty' || flag === 'off_topic') ? 'fail' : convertCriteriaToOutcome(criteria);
@@ -814,15 +838,22 @@ export type ReviewerVerdictScore =
   | { readonly status: 'invalid_verdict'; readonly errors: readonly string[] }
   | { readonly status: 'scored'; readonly outcome: ExerciseScoringOutcome; readonly criteria: readonly CriterionResult[]; readonly detail: ReviewerCorrectionDetail };
 
-/** Validates a Reviewer verdict against the criteria of an exercise and the answer it quotes, and grades it with the product rule. */
-export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAnswer: string, verdictValue: unknown, reviewerVersion?: string): ReviewerVerdictScore {
+/**
+ * Validates a Reviewer verdict against the criteria of an exercise and the answer it quotes, and grades it with the product rule.
+ * `question`: the text the learner was asked. A criterion it never asks for (`request: null`) costs nothing; a request that is not in it
+ * is dropped. `keptCriterionIds`: the points an earlier answer to the same exercise already met, which the Reviewer did not judge again.
+ */
+export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAnswer: string, verdictValue: unknown,
+  options: { readonly reviewerVersion?: string; readonly question?: string; readonly keptCriterionIds?: readonly string[] } = {}): ReviewerVerdictScore {
+  const { reviewerVersion, question = '', keptCriterionIds = [] } = options;
   const schema = reviewerVersion?.startsWith(`${UNSTAMPED_REVIEWER_PROMPT_VERSION}/`) ? PreviousReviewerVerdictSchema : ReviewerVerdictSchema;
   if (!Value.Check(schema, verdictValue)) return { status: 'invalid_verdict', errors: schemaValidationErrors(schema, verdictValue) };
 
   const verdict = verdictValue as Static<typeof schema>;
   const errors: string[] = [];
   const answer = normalizeCitation(learnerAnswer);
-  const expectedIds = new Set(criterionIds);
+  const kept = new Set(keptCriterionIds);
+  const expectedIds = new Set(criterionIds.filter((id) => !kept.has(id)));
   const verdictById = new Map<string, ReviewerVerdict['criteria'][number]>();
   for (const criterion of verdict.criteria) {
     if (verdictById.has(criterion.id)) errors.push(`criterion ${criterion.id} appears more than once`);
@@ -855,12 +886,24 @@ export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAns
   }
   if (errors.length > 0) return { status: 'invalid_verdict', errors };
 
-  const criteria = criterionIds.map((id) => ({ id, met: verdictById.get(id)?.met === true }));
+  const unanswered = verdict.flags.some((flag) => flag === 'empty' || flag === 'off_topic');
+  const contradicted = new Set(verdict.misconceptions.flatMap((misconception) => 'criterionId' in misconception && misconception.criterionId !== null ? [misconception.criterionId] : []));
+  const notAsked = new Set(unanswered ? [] : verdict.criteria.flatMap((criterion) =>
+    !criterion.met && criterion.request === null && !contradicted.has(criterion.id) ? [criterion.id] : []));
+  const criteria = criterionIds.filter((id) => !notAsked.has(id)).map((id) => ({ id, met: kept.has(id) || verdictById.get(id)?.met === true }));
+  if (criteria.length === 0) return { status: 'invalid_verdict', errors: ['the exercise asks for none of its criteria'] };
+  const asked = normalizeCitation(question);
+  const criterionVerdicts = verdict.criteria.map((criterion) => {
+    if (criterion.met || criterion.request === undefined || notAsked.has(criterion.id)) return criterion;
+    const words = criterion.request === null ? '' : normalizeCitation(criterion.request);
+    if (words && asked.includes(words)) return criterion;
+    return { id: criterion.id, met: criterion.met, quote: criterion.quote };
+  });
   return {
     status: 'scored',
     outcome: outcomeOfCriteria(criteria, verdict.flags),
     criteria,
-    detail: { criterionVerdicts: verdict.criteria, flags: verdict.flags, misconceptions: verdict.misconceptions },
+    detail: { criterionVerdicts, flags: verdict.flags, misconceptions: verdict.misconceptions },
   };
 }
 
@@ -869,6 +912,7 @@ export function evaluateReviewerVerdict(
   learnerAnswer: string,
   verdictValue: unknown,
   reviewerVersion: string,
+  keptCriterionIds: readonly string[] = [],
 ): ReviewerEvaluationResult {
   // The item is the administered copy: its references were verified at admission against `snapshotId`, never re-read (G19).
   const itemValidation = validateExerciseItem(itemValue, { admittedReferences: true });
@@ -879,7 +923,8 @@ export function evaluateReviewerVerdict(
   if (reviewerVersion.trim().length === 0) {
     return { status: 'invalid_verdict', errors: ['reviewerVersion must not be blank'] };
   }
-  const score = scoreReviewerVerdict(itemValidation.item.evaluation.criteria.map(({ id }) => id), learnerAnswer, verdictValue, reviewerVersion);
+  const score = scoreReviewerVerdict(itemValidation.item.evaluation.criteria.map(({ id }) => id), learnerAnswer, verdictValue,
+    { reviewerVersion, question: itemValidation.item.prompt, keptCriterionIds });
   if (score.status === 'invalid_verdict') return score;
   return { ...score, reviewerVersion, engineVersion: EXERCISE_ENGINE_VERSION };
 }

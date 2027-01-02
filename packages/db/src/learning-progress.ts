@@ -1,4 +1,4 @@
-import { calculateLearningState, classifyPretest, memoryChronology, probeVerifiedTargetIds, projectEvidenceValidity } from '@mentat/engine';
+import { calculateLearningState, classifyPretest, memoryChronology, missingPointsOf, probeVerifiedTargetIds, projectEvidenceValidity } from '@mentat/engine';
 import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, RecallOutcome, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
@@ -182,8 +182,8 @@ async function readEvidenceRows(client: Queryable, projectId: string, linked = t
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
-    detail: { flags?: readonly string[] }; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
-    item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; answer_sequence: number; pretest: boolean; review: boolean;
+    detail: { flags?: readonly string[] }; criteria: { id: string; met: boolean }[]; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
+    item: { itemId: string; type: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number; answer_sequence: number; pretest: boolean; review: boolean;
   }>(
     `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence, COALESCE(answer.seq, w.completed_seq, 0)::int AS answer_sequence,
             COALESCE(r.kind = 'pretest', false) AS pretest, COALESCE(s.kind = 'review', false) AS review
@@ -204,6 +204,7 @@ async function readEvidenceRows(client: Queryable, projectId: string, linked = t
     if (group) group.push(criterion); else bySource.set(criterion.evidence_id, [criterion]);
   }
   return rows.rows.flatMap((row) => {
+    const missingPoints = row.outcome === 'partial' && row.item.type === 'open_short' ? missingPointsOf(row.exercise_id, row.criteria, row.detail) : null;
     const primary = {
     evidence: {
       id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
@@ -214,7 +215,7 @@ async function readEvidenceRows(client: Queryable, projectId: string, linked = t
         : row.detail.flags?.includes('off_topic') ? 'off_topic' : row.outcome,
       answeredAt: row.answered_at.toISOString(), recordedAt: row.created_at.toISOString(), sequence: row.sequence,
       afterClarification: row.after_clarification, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
-      engineVersion: row.engine_version, policyVersion: row.policy_version,
+      engineVersion: row.engine_version, policyVersion: row.policy_version, ...(missingPoints ? { missingPoints } : {}),
     },
     rating: row.fsrs_rating, recallOutcome: row.recall_outcome, review: row.review, answerSequence: row.answer_sequence,
     } satisfies { evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null; review: boolean; answerSequence: number };

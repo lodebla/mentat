@@ -88,6 +88,13 @@ const verdict = (met: Met, quote: string, flags: string[] = []) => ({
   misconceptions: quote.includes('Un NULL vale sempre zero.') ? [{ text: 'equates NULL with zero', quote: 'Un NULL vale sempre zero.', criterionId: null }] : [], flags,
 });
 
+/** The verdict the author of a Reviewer scenario expects. */
+const scenarioVerdict = ({ input, met, flag }: (typeof REVIEWER_SCENARIOS)[number]) => ({
+  ...verdict([false, false], input.learnerAnswer, flag ? [flag] : []),
+  criteria: input.criteria.map(({ id }) => met[id] ? { id, met: true, quote: input.learnerAnswer }
+    : { id, met: false, quote: null, request: met[id] === null ? null : input.prompt }),
+});
+
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -97,10 +104,10 @@ const provider = createServer((request, response) => {
     const tool = input.tools[0]!.function.name;
     if (!input.model.startsWith('reviewer')) { response.writeHead(500).end(); return; }
     reviewerModels.push(input.model);
-    // The author's five checks are answered as the author expects: the configuration stays suitable and the cases run.
+    // The author's checks are answered as the author expects: the configuration stays suitable and the cases run.
     const scenario = REVIEWER_SCENARIOS.find((entry) => body.includes(JSON.stringify(entry.input.learnerAnswer).slice(1, -1)));
     if (scenario) {
-      streamCall(response, input.model, tool, verdict([scenario.met.c1!, scenario.met.c2!], scenario.input.learnerAnswer, scenario.flag ? [scenario.flag] : []));
+      streamCall(response, input.model, tool, scenarioVerdict(scenario));
       return;
     }
     // The longest marker first: «CASO-1» is also a prefix of «CASO-10».

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { countCorrectOptions, type ExerciseItem } from '@mentat/engine';
+import { countCorrectOptions, type ExerciseItem, type MissingPoints } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_SCOPE_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL,
   type ExerciseSelectionRecord, type PerceivedDifficultyChoice, type SubmitExerciseAnswerRequest } from '@mentat/contract';
 import { atSubmission, closeDifficulty, reportedConfidence, type SubmissionSelfAssessment } from './self-assessment';
@@ -225,6 +225,7 @@ interface AdministrationRow {
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
   answer_draft: string | null;
+  completes: MissingPoints | null;
   selection_decision?: (Record<string, unknown> & { notes?: string[]; selfAssessment?: 'difficulty' | 'confidence' }) | null;
 }
 
@@ -321,6 +322,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     version: row.version,
     ...(row.administered_seq === null ? {} : { administeredSeq: Number(row.administered_seq) }),
     item: learnerItem(row.item as ExerciseItem),
+    ...(row.completes ? { completes: { exerciseId: row.completes.exerciseId, keptCriterionIds: [...row.completes.keptCriterionIds], requests: row.completes.missing.map(({ request }) => request) } } : {}),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
     ...(row.selection_decision ? { selection: selectionRecordView(row.selection_decision) } : {}),

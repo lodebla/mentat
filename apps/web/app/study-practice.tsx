@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { ExerciseView, ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { missingPointsOf } from '@mentat/engine';
 import { practiceGate, practiceOrder, stalePracticeOrder, type PracticeDelivery, type PracticeOrder, type PracticeRefusal } from './practice-request';
 import { ExercisePreparationStatus, preparationStop } from './exercise-preparation-status';
 import { Badge } from './ui';
@@ -17,6 +18,8 @@ export interface PracticeTarget {
   readonly level: 1 | 2 | 3;
   readonly requiredLevel: number;
   readonly state: 'ready' | 'preparing' | 'unavailable' | 'none';
+  /** The next exercise asks again only for the points the last answer missed. */
+  readonly completes?: true;
   readonly latest?: {
     readonly outcome: 'pass' | 'partial' | 'fail' | 'dont_know';
     readonly exclusion: 'clarification' | 'contestation' | null;
@@ -27,7 +30,7 @@ export interface PracticeTarget {
 
 /**
  * The goals of a node as practice, at the level the code would ask each one: «ready» is a validated exercise at that level the learner
- * has not seen yet. The panel used to list only what was being prepared or had failed, so a ready exercise made it disappear and nothing
+ * has not seen yet, or the last one to complete. The panel used to list only what was being prepared or had failed, so a ready exercise made it disappear and nothing
  * told the learner that it was there.
  */
 export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | undefined): PracticeTarget[] {
@@ -58,7 +61,10 @@ export function practiceTargets(snapshot: ProjectSnapshot, conceptId: string | u
       outcome: last.answer.kind === 'dont_know' ? 'dont_know' : last.evidence.outcome,
       exclusion: last.contestation ? 'contestation' : last.evidence.afterClarification ? 'clarification' : null,
     } : undefined;
-    return { targetId: target.id, revision: target.revision, statement: target.statement, requiredLevel: target.requiredLevel, level, state,
+    // After an answer «In parte» the next exercise is the same question, only for what it missed: nothing has to be prepared.
+    const completes = state !== 'preparing' && last !== undefined && latest?.outcome === 'partial' && latest.exclusion === null && last.item?.type === 'open_short'
+      && last.item.level === level && missingPointsOf(last.exerciseId, last.evidence.criteria, last.evidence.detail) !== null;
+    return { targetId: target.id, revision: target.revision, statement: target.statement, requiredLevel: target.requiredLevel, level, state: completes ? 'ready' : state, ...(completes ? { completes } : {}),
       covered: snapshot.coveredTargets?.includes(target.id) ?? false, ...(latest ? { latest } : {}) };
   });
 }
@@ -193,7 +199,7 @@ export function StudyPractice({ snapshot, conceptId, client, onReload, disabled,
           ? <span className="study-check-wait" role="status">In preparazione…</span>
           : target.state !== 'unavailable' && <button type="button" className="small" data-testid={`practice-start-${target.targetId}`} disabled={locked}
             aria-label={`${target.state === 'ready' ? 'Inizia l’esercizio' : 'Prepara un esercizio'}: ${target.statement}`} onClick={() => practice.start(target, 'trial')}>
-            {target.state === 'ready' ? target.latest ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
+            {target.completes ? 'Completa la risposta' : target.state === 'ready' ? target.latest ? 'Un altro' : 'Inizia' : 'Prepara un esercizio'}
           </button>}
       </div>
       {target.state === 'unavailable' && <ExercisePreparationStatus snapshot={snapshot} targetId={target.targetId} level={target.level} client={client} onReload={onReload} />}

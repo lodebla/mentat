@@ -1,4 +1,5 @@
 import { PROVIDER_ROLE_NAMES, type ProviderRole } from '@mentat/contract';
+import type { ReviewerVerdict } from '@mentat/engine';
 import { describe, expect, it } from 'vitest';
 import {
   chatgptRequestViolations,
@@ -36,13 +37,13 @@ const allowed = { strictTools: true, parallelToolCallsDisabled: true };
 
 describe('role verification suites', () => {
   it('declares its scenarios with three evaluable runs and the invocation cap for each suite role', () => {
-    for (const [role, scenarios] of [['tutor', 20], ['reviewer', 5], ['solver', 5]] as const) {
+    for (const [role, scenarios] of [['tutor', 20], ['reviewer', 8], ['solver', 5]] as const) {
       const consumption = declaredVerificationConsumption(role);
       expect(consumption).toMatchObject({ scenarios, runsPerScenario: 3 });
       expect(consumption.maxInvocations).toBeGreaterThanOrEqual(15);
     }
     // Reviewer and solver: one request per run, at most 3 evaluable + 3 unevaluable runs per scenario.
-    expect(declaredVerificationConsumption('reviewer').maxInvocations).toBe(30);
+    expect(declaredVerificationConsumption('reviewer').maxInvocations).toBe(48);
     expect(declaredVerificationConsumption('continuity_summary')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
   });
 
@@ -231,6 +232,20 @@ describe('role verification suites', () => {
       criteria: [{ id: 'c1', met: true, quote: 'conserva tutte le righe della tabella di sinistra' }, { id: 'c2', met: false, quote: null }],
       misconceptions: [{ text: 'contradicts preservation', quote: 'conserva tutte le righe', criterionId: 'c1' }], flags: [],
     })).not.toBeNull();
+  });
+
+  it('asks the Reviewer for the words of a missing point, and not to count a criterion never asked for', () => {
+    const scenario = (id: string) => REVIEWER_SCENARIOS.find((entry) => entry.id === id)!;
+    const verdict = (...criteria: ReviewerVerdict['criteria']) => ({ criteria, misconceptions: [], flags: [] });
+    const left = { id: 'c1', met: true as const, quote: 'A sinistra c’è' };
+    const noWords = { id: 'c2', met: false as const, quote: null };
+    expect(evaluateReviewerScenario(scenario('missing_point'), verdict(left, { ...noWords, request: 'quale valore compare nelle colonne degli ordini' }))).toBeNull();
+    expect(evaluateReviewerScenario(scenario('missing_point'), verdict(left, noWords))).toMatch(/parole della domanda/);
+    const nulls = { id: 'c2', met: true as const, quote: 'compare NULL' };
+    const inner = { id: 'c3', met: false as const, quote: null };
+    expect(evaluateReviewerScenario(scenario('unrequested_criterion'), verdict(left, nulls, { ...inner, request: null }))).toBeNull();
+    expect(evaluateReviewerScenario(scenario('unrequested_criterion'), verdict(left, nulls, { ...inner, request: 'quale valore compare' }))).toMatch(/c3 non soddisfatto/);
+    expect(evaluateReviewerScenario(scenario('completion'), verdict(nulls))).toBeNull();
   });
 
   it('requires the separate claim even in the author case where both criteria pass', () => {
